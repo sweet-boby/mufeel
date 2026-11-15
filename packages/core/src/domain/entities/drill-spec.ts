@@ -9,7 +9,7 @@
  */
 
 import { pitchToNoteName } from '../value-objects/note-name';
-import type { PitchRange } from '../value-objects/pitch';
+import type { PitchRange, Semitones } from '../value-objects/pitch';
 
 /** 一局练习出多少道题。 */
 export const DEFAULT_EXERCISE_COUNT = 10;
@@ -37,6 +37,13 @@ export interface DrillSpec {
   readonly spanPattern: PitchSpanPattern;
   /** 出题允许使用的音域。 */
   readonly range: PitchRange;
+  /**
+   * 可选的「允许音集」：给了就只从这些音高里出题，音域与跨度规则照旧生效。
+   *
+   * 用途是带伴奏的听感训练：目标音必须和伴奏处在同一个调里，否则随机半音撞上和弦会很难听。
+   * 不给这一项时，候选音就是音域内的每一个半音——这正是原有各关的行为。
+   */
+  readonly pool?: readonly Semitones[];
   /** 一局的题数。 */
   readonly exerciseCount: number;
   /** 每题允许重听几次。 */

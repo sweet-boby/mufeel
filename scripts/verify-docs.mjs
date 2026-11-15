@@ -106,6 +106,8 @@ function checkScript(doc, name, known) {
 }
 
 function checkLink(doc, target) {
+  // Markdown permits angle-bracket destinations, including paths with spaces.
+  target = target.trim().replace(/^<([^>]+)>$/, '$1');
   if (/^(https?:|#|mailto:)/.test(target)) {
     return;
   }

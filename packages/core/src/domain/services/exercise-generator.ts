@@ -47,12 +47,40 @@ function sampleIndices(slotCount: number, count: number, random: RandomSource): 
   return chosen.sort((a, b) => a - b);
 }
 
+/**
+ * 限定音集出题：先枚举「窗口内候选音够 n 个」的窗口，再在窗口里不重复地取 n 个。
+ * 窗口的宽度仍由跨度规则决定，所以「八度内」在这里同样成立。
+ */
+function generateFromPool(spec: DrillSpec, pool: readonly Semitones[], random: RandomSource): Semitones[] {
+  const span = maxSpanOf(spec);
+  const inRange = [...new Set(pool)]
+    .filter((value) => value >= spec.range.min && value <= spec.range.max)
+    .sort((a, b) => a - b);
+  const candidates: Semitones[][] = [];
+  for (let start = spec.range.min; start <= spec.range.max; start += 1) {
+    const inWindow = inRange.filter((value) => value >= start && value <= start + span);
+    // 只收「以 start 为最低候选」的窗口，避免同一组候选被重复计数而偏向某个区域。
+    if (inWindow.length >= spec.noteCount && inWindow[0] === start) {
+      candidates.push(inWindow);
+    }
+  }
+  if (candidates.length === 0) {
+    throw new Error(`允许音集里放不下 ${spec.noteCount} 个互不相同的音`);
+  }
+  const pitchWindow = candidates[Math.min(Math.floor(random.next() * candidates.length), candidates.length - 1)] as Semitones[];
+  return sampleIndices(pitchWindow.length, spec.noteCount, random).map((index) => pitchWindow[index] as Semitones);
+}
+
 export function createExerciseGenerator(random: RandomSource): ExerciseGenerator {
   return {
     generate(spec: DrillSpec, id: string): Exercise {
       const noteCount = spec.noteCount;
       if (noteCount < 2) {
         throw new Error(`每道题至少要有 2 个音，收到 ${noteCount}`);
+      }
+
+      if (spec.pool !== undefined) {
+        return { id, pitches: shuffle(generateFromPool(spec, spec.pool, random), random) };
       }
 
       const windows = enumerateWindows(spec);

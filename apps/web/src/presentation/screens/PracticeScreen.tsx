@@ -1,7 +1,7 @@
 /**
- * 练习页：题面、播放、四种作答方式、反馈与结算。
+ * 练习页：题面、播放、六种作答方式、反馈与结算。
  *
- * 四种作答对应四种题型：
+ * 作答对应六种题型（含末尾反馈的连续测试 test 与模唱自评 sing）：
  *   choice   选项按钮（比高低 / 音程 / 和弦 / 音阶 / 音级）
  *   sequence 逐槽填级数（和弦进行）
  *   melody   屏幕键盘弹回旋律（听写）
@@ -20,7 +20,12 @@ import { useT } from '../../i18n';
 import * as Progress from '../../infrastructure/progress';
 import { pianoEngine } from '../../infrastructure/audio/piano-engine';
 import { moduleColor } from '../components/Chrome';
+import { ContourChart } from '../components/ContourChart';
+import { NoteTicker } from '../components/NoteTicker';
 import { Piano, type PianoHandle } from '../components/Piano';
+import { RankGrid } from '../components/RankGrid';
+import { SingRound } from '../components/SingRound';
+import { TestRound } from '../components/TestRound';
 import { go, useProgressVersion } from '../hooks';
 import { useSession, type Session, type SessionConfig } from '../useSession';
 
@@ -101,6 +106,8 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
       if (state.overlay !== 'none') {
         return;
       }
+      // 测试与模唱使用原生按钮键盘操作，不让全局空格/回车吞掉焦点按钮的点击。
+      if (q?.kind === 'test' || q?.kind === 'sing') return;
       if (event.key === 'r' || event.key === 'R') {
         session.play();
         return;
@@ -226,7 +233,7 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
   const score =
     cfg.mode === 'daily'
       ? `${state.dailyDone}/${cfg.dailyTotal ?? DAILY_TOTAL} · ✓ ${state.correctCount}`
-      : `${t('practice.score')} ${state.correctCount}/${state.answeredCount}`;
+      : `${q.kind === 'sing' ? t('sing.selfLabel') : t('practice.score')} ${state.correctCount}/${state.answeredCount}`;
 
   return (
     <div className="session" style={moduleColor(mod?.color ?? color)}>
@@ -234,15 +241,21 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
 
       <main className="s-body">
         <div className="s-stage">
-          <button
-            type="button"
-            className={state.playing ? 'playbtn playing' : 'playbtn'}
-            onClick={session.play}
-            disabled={session.replayDisabled}
-            aria-label={t('practice.replay')}
-          >
-            {state.playing ? '…' : state.everPlayed ? '↻' : '▶'}
-          </button>
+          {q.kind === 'test' || q.kind === 'sing' ? null : (
+            <button
+              type="button"
+              className={state.playing ? 'playbtn playing' : 'playbtn'}
+              onClick={session.play}
+              disabled={session.replayDisabled}
+              aria-label={t('practice.replay')}
+            >
+              {state.playing ? '…' : state.everPlayed ? '↻' : '▶'}
+            </button>
+          )}
+          {q.kind === 'rank' ? (
+            <NoteTicker count={q.noteCount} stepMs={q.noteStepMs} runId={state.replays + (state.everPlayed ? 1 : 0)} playing={state.playing} />
+          ) : null}
+          {q.kind === 'rank' && q.cue !== null ? <div className="cue">{q.cue}</div> : null}
           {cfg.mode === 'daily' && mod !== undefined ? (
             <div className="s-chip">
               {mod.icon} {t(mod.titleKey)}
@@ -265,6 +278,10 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
             <SequenceAnswer session={session} />
           ) : q.kind === 'melody' ? (
             <MelodyAnswer session={session} pianoRef={pianoRef} />
+          ) : q.kind === 'test' ? (
+            <TestRound key={state.questionSerial} session={session} question={q} />
+          ) : q.kind === 'sing' ? (
+            <SingRound key={state.questionSerial} session={session} question={q} />
           ) : (
             <RankAnswer session={session} question={q} />
           )}
@@ -273,11 +290,17 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
         <div className="s-feedback">
           {result !== null ? (
             <div className={result.correct ? 'fb good' : 'fb bad'}>
-              <div className="fb-line">{result.correct ? t('practice.correct') : t('practice.notQuite')}</div>
+              <div className="fb-line">
+                {q.kind === 'sing'
+                  ? result.correct ? t('sing.rated.good') : t('sing.rated.again')
+                  : result.correct ? t('practice.correct') : t('practice.notQuite')}
+              </div>
               {q.kind === 'choice' ? <ChoiceFeedback session={session} /> : null}
               {q.kind === 'sequence' ? <SequenceFeedback session={session} /> : null}
               {q.kind === 'melody' ? <MelodyFeedback session={session} pianoRef={pianoRef} /> : null}
               {q.kind === 'rank' ? <RankFeedback session={session} question={q} /> : null}
+              {q.kind === 'test' ? <div className="fb-detail">{t('test.passRule', { need: q.passNeed, total: q.groups.length })}</div> : null}
+              {q.kind === 'sing' ? <div className="fb-detail">{t('sing.selfNote')}</div> : null}
             </div>
           ) : null}
         </div>
@@ -583,51 +606,18 @@ function RankAnswer({
   const t = useT();
   const judgment = session.state.judgment;
   const noteCount = question.noteCount;
-  // 档位梯从上到下：数字大的（更高的音）在上面，和听感方向一致。
-  const ranks = Array.from({ length: noteCount }, (_, index) => noteCount - index);
 
   return (
     <>
-      <div className="rank-board">
-        {Array.from({ length: noteCount }, (_, noteIndex) => {
-          const selected = session.state.rankDraft[noteIndex] ?? null;
-          const detail = judgment?.details[noteIndex];
-          const classes = ['rank-col'];
-          if (detail !== undefined) classes.push(detail.isCorrect ? 'is-correct' : 'is-wrong');
-          return (
-            <div key={noteIndex} className={classes.join(' ')}>
-              <span className="rank-col-label">{t('practice.noteIndex', { n: noteIndex + 1 })}</span>
-              <div className="rank-track">
-                {ranks.map((rank) => {
-                  const cellClasses = ['rank-cell'];
-                  if (selected === rank) cellClasses.push('is-selected');
-                  if (detail !== undefined) {
-                    if (detail.correctRank === rank) cellClasses.push('is-correct');
-                    else if (detail.answeredRank === rank) cellClasses.push('is-wrong');
-                  }
-                  return (
-                    <button
-                      key={rank}
-                      type="button"
-                      className={cellClasses.join(' ')}
-                      // 答完之前每一格都能点：自己选过的可以改，别的音占着的点了就是两个音互换——
-                      // 「被占了怎么办」的规则在 core 的 assignRank 里，这里只把点击交回去。
-                      // 一旦按「别人占着就禁用」，填满之后整块板子就没有一格能改（选中格点了也是原地不动）。
-                      disabled={session.state.answered}
-                      onClick={() => session.assign(noteIndex, rank)}
-                    >
-                      {rank}
-                    </button>
-                  );
-                })}
-              </div>
-              <span className={selected === null ? 'rank-value is-empty' : 'rank-value'}>
-                {selected === null ? t('practice.noPick') : t('practice.rankValue', { n: selected })}
-              </span>
-            </div>
-          );
-        })}
-      </div>
+      <RankGrid
+        noteCount={noteCount}
+        selected={session.state.rankDraft}
+        disabled={session.state.answered}
+        details={judgment?.details}
+        // 答完之前每一格都能点：自己选过的可以改，别的音占着的点了就是两个音互换——
+        // 「被占了怎么办」的规则在 core 的 assignRank 里，这里只把点击交回去。
+        onAssign={(noteIndex, rank) => session.assign(noteIndex, rank)}
+      />
 
       {/* 反馈阶段：每个音一行铺满宽度——挤在窄列里会把「与上一个音相差 N 个半音」折成三行 */}
       {judgment === null ? null : (
@@ -705,6 +695,12 @@ function RankFeedback({
           {t('practice.rankMatched', { matched: judgment.matchedCount, total: judgment.noteCount })}
         </div>
       )}
+      {judgment === null ? null : (
+        <ContourChart
+          yours={judgment.details.map((detail) => detail.answeredRank)}
+          correct={judgment.details.map((detail) => detail.correctRank)}
+        />
+      )}
       <div className="fb-detail">
         {t('practice.truthOrder')}: {truth.map((item) => item.name).join(' → ')}
         {` · ${t('practice.span', { n: question.spanSemitones })}`}
@@ -778,4 +774,3 @@ function DailyOverlay({ session, total }: { session: Session; total: number }): 
     </div>
   );
 }
-

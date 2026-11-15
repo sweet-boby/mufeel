@@ -19,8 +19,9 @@ import {
   type Judgment,
   type RankSequence,
 } from '@yuegan/core';
-import { MODULES, moduleById } from '../course/curriculum';
+import { MODULES, levelRule, moduleById } from '../course/curriculum';
 import { generate, resetPickState, type Question } from '../questions';
+import { resetSingKeys } from '../questions/sing';
 import type { QuestionResult } from '../questions/types';
 import { PianoEngineAudioPlayer } from '../infrastructure/audio/core-audio-player';
 import { pianoEngine } from '../infrastructure/audio/piano-engine';
@@ -38,6 +39,7 @@ export interface SessionConfig {
 
 interface SessionState {
   q: Question | null;
+  questionSerial: number;
   answered: boolean;
   result: QuestionResult | null;
   judgment: Judgment | null;
@@ -56,6 +58,10 @@ interface SessionState {
   pendingCelebration: boolean;
   /** 排序题的作答草稿（core 的 AnswerDraft）。 */
   rankDraft: readonly (number | null)[];
+  /** 连续测试交卷后的逐组判分（揭晓用）；其它题型为 null。 */
+  testReveal: { judgments: readonly Judgment[]; correctGroups: number } | null;
+  /** 模唱自评的结果：true 唱准了 / false 还差一点；还没评为 null。 */
+  singRating: boolean | null;
   /** 主动重听用掉几次。 */
   replays: number;
   everPlayed: boolean;
@@ -69,7 +75,14 @@ type Action =
   | { type: 'question'; q: Question }
   | { type: 'playing'; value: boolean }
   | { type: 'played' }
-  | { type: 'answered'; result: QuestionResult; judgment: Judgment | null; justCompleted: boolean }
+  | {
+      type: 'answered';
+      result: QuestionResult;
+      judgment: Judgment | null;
+      justCompleted: boolean;
+      testReveal?: { judgments: readonly Judgment[]; correctGroups: number };
+      singRating?: boolean;
+    }
   | { type: 'choice-pick'; id: string }
   | { type: 'seq-pick'; seq: readonly (string | null)[] }
   | { type: 'melody-pick'; notes: readonly number[] }
@@ -80,6 +93,7 @@ type Action =
 
 const initialState: SessionState = {
   q: null,
+  questionSerial: 0,
   answered: false,
   result: null,
   judgment: null,
@@ -90,6 +104,8 @@ const initialState: SessionState = {
   overlay: 'none',
   pendingCelebration: false,
   rankDraft: [],
+  testReveal: null,
+  singRating: null,
   replays: 0,
   everPlayed: false,
   choicePick: null,
@@ -107,6 +123,7 @@ function reducer(state: SessionState, action: Action): SessionState {
         correctCount: state.correctCount,
         dailyDone: state.dailyDone,
         q: action.q,
+        questionSerial: state.questionSerial + 1,
         rankDraft: action.q.kind === 'rank' ? createAnswerDraft(action.q.noteCount) : [],
         // 序列题一开始就要有「每槽都空着」的草稿，否则 fillSlot 找不到第一个空槽
         seqPick: action.q.kind === 'sequence' ? action.q.answerSeq.map(() => null) : [],
@@ -132,12 +149,16 @@ function reducer(state: SessionState, action: Action): SessionState {
     case 'answered': {
       // 排序题的反馈信息量最大（真实顺序 + 逐音你填/正确/真实音高），
       // 所以本关达成也不立刻盖浮层，改成等用户点「看结果」。
-      const deferCelebration = action.justCompleted && state.q?.kind === 'rank';
+      const deferCelebration =
+        action.justCompleted &&
+        (state.q?.kind === 'rank' || state.q?.kind === 'test' || state.q?.kind === 'sing');
       return {
         ...state,
         answered: true,
         result: action.result,
         judgment: action.judgment,
+        testReveal: action.testReveal ?? null,
+        singRating: action.singRating ?? null,
         answeredCount: state.answeredCount + 1,
         correctCount: state.correctCount + (action.result.correct ? 1 : 0),
         dailyDone: state.dailyDone + 1,
@@ -172,6 +193,8 @@ export interface Session {
   playMelodyNote: (midi: number) => void;
   undoMelodyNote: () => void;
   assign: (noteIndex: number, rank: number) => void;
+  submitTest: (answers: readonly RankSequence[]) => void;
+  rateSing: (gotIt: boolean) => void;
   submitRank: () => void;
   canSubmitRank: boolean;
   next: () => void;
@@ -186,6 +209,7 @@ export function useSession(cfg: SessionConfig): Session {
   const [loadProgress, setLoadProgress] = useState(() => (pianoEngine.isReady() ? 1 : 0));
   const [started, setStarted] = useState(false);
   const autoTimer = useRef<number | null>(null);
+  const submittedQuestion = useRef<Question | null>(null);
 
   // 排序题的播放走 core 的 AudioPlayer 端口；其余题型直接给采样引擎事件（需要和弦与终止式）。
   const corePlayer = useMemo(() => new PianoEngineAudioPlayer(), []);
@@ -216,14 +240,22 @@ export function useSession(cfg: SessionConfig): Session {
   /** 出下一题；第一题之前不会自动播（用户还没点过，浏览器也不让出声）。 */
   const nextQuestion = useCallback(() => {
     clearAuto();
+    pianoEngine.stopNow();
     const moduleId =
       cfg.mode === 'level'
         ? (cfg.moduleId ?? 'pitch')
         : pickDailyModule();
-    const levelIdx =
+    let levelIdx =
       cfg.mode === 'level'
         ? (cfg.levelIdx ?? 0)
         : Progress.currentLevelIndex(moduleId);
+    if (cfg.mode === 'daily') {
+      // 每日混合是十几道短题：整轮测试和模唱太重，往前退到最近一关普通题。
+      const levels = moduleById(moduleId)?.levels ?? [];
+      while (levelIdx > 0 && (levels[levelIdx]?.kind === 'test' || levels[levelIdx]?.kind === 'sing')) {
+        levelIdx -= 1;
+      }
+    }
     const question = generate(moduleId, levelIdx, ctx);
     if (question === null) {
       return;
@@ -233,7 +265,8 @@ export function useSession(cfg: SessionConfig): Session {
 
   const play = useCallback(() => {
     const question = state.q;
-    if (question === null || state.playing) {
+    // 测试轮与模唱有各自的播放按钮（每组/每个阶段单独放），不走这条总入口。
+    if (question === null || state.playing || question.kind === 'test' || question.kind === 'sing') {
       return;
     }
     // 重听上限对所有入口生效（按钮、键盘 R、自动播放之后的每一次主动播放）：
@@ -258,6 +291,7 @@ export function useSession(cfg: SessionConfig): Session {
   useEffect(() => {
     if (started && audioReady && state.q === null) {
       resetPickState();
+      resetSingKeys();
       nextQuestion();
     }
   }, [audioReady, nextQuestion, started, state.q]);
@@ -281,11 +315,19 @@ export function useSession(cfg: SessionConfig): Session {
   }, [cfg.dailyTotal, cfg.mode, state.dailyDone, state.overlay]);
 
   const finish = useCallback(
-    (result: QuestionResult, judgment: Judgment | null) => {
+    (
+      result: QuestionResult,
+      judgment: Judgment | null,
+      extra: {
+        testReveal?: { judgments: readonly Judgment[]; correctGroups: number };
+        singRating?: boolean;
+      } = {},
+    ) => {
       const question = state.q;
-      if (question === null) {
+      if (question === null || submittedQuestion.current === question) {
         return;
       }
+      submittedQuestion.current = question;
       const { justCompleted } = Progress.recordAnswer(
         question.moduleId,
         question.levelIdx,
@@ -293,9 +335,34 @@ export function useSession(cfg: SessionConfig): Session {
         result.correct,
         result.confusion,
       );
-      dispatch({ type: 'answered', result, judgment, justCompleted });
+      dispatch({ type: 'answered', result, judgment, justCompleted, ...extra });
     },
     [state.q],
+  );
+
+  /** 连续测试交卷：一轮一次判分，只有整轮通过才算这一「题」答对。 */
+  const submitTest = useCallback(
+    (answers: readonly RankSequence[]) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'test' || state.answered) {
+        return;
+      }
+      const { result, judgments, correctGroups } = current.gradeRound(answers);
+      finish(result, null, { testReveal: { judgments, correctGroups } });
+    },
+    [finish, state.answered, state.q],
+  );
+
+  /** 模唱自评：唱准了 / 还差一点。自评也记进存档，但文案上写明不是客观判分。 */
+  const rateSing = useCallback(
+    (gotIt: boolean) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'sing' || state.answered) {
+        return;
+      }
+      finish(current.grade(gotIt), null, { singRating: gotIt });
+    },
+    [finish, state.answered, state.q],
   );
 
   const choose = useCallback(
@@ -445,6 +512,8 @@ export function useSession(cfg: SessionConfig): Session {
       state.result?.correct === true &&
       // 排序题不自动走：它的反馈要读，读多久由用户决定（设置里的「自动下一题」对其它题型照常生效）
       state.q?.kind !== 'rank' &&
+      state.q?.kind !== 'test' &&
+      state.q?.kind !== 'sing' &&
       !state.pendingCelebration &&
       Progress.getState().settings.autoAdvance
     ) {
@@ -457,7 +526,10 @@ export function useSession(cfg: SessionConfig): Session {
     return undefined;
   }, [clearAuto, nextQuestion, state.answered, state.overlay, state.pendingCelebration, state.q, state.result]);
 
-  useEffect(() => () => clearAuto(), [clearAuto]);
+  useEffect(() => () => {
+    clearAuto();
+    pianoEngine.stopNow();
+  }, [clearAuto]);
 
   // 开发期后门：让浏览器控制台与自动化脚本读到**真实领域状态**，而不是从 DOM 反推。
   // `truth()` 给出当前排序题的真实音高与正确答案（等于旧版的 window.__yueganRunner.getState().forge）。
@@ -511,8 +583,11 @@ export function useSession(cfg: SessionConfig): Session {
     if (stats.completedAt !== null) {
       return t('practice.freePractice');
     }
-    const got = stats.recent.slice(-mod.window).reduce((a, b) => a + b, 0);
-    return t('practice.goal', { need: mod.need, window: mod.window, got });
+    const rule = levelRule(mod, cfg.levelIdx);
+    const got = stats.recent.slice(-rule.window).reduce((a, b) => a + b, 0);
+    const kind = mod.levels[cfg.levelIdx]?.kind;
+    const goalKey = kind === 'sing' ? 'sing.goal' : kind === 'test' ? 'test.goal' : 'practice.goal';
+    return t(goalKey, { need: rule.need, window: rule.window, got });
   }, [cfg.levelIdx, cfg.mode, cfg.moduleId, state.answeredCount, t]);
 
   return {
@@ -541,6 +616,8 @@ export function useSession(cfg: SessionConfig): Session {
     playMelodyNote,
     undoMelodyNote,
     assign,
+    submitTest,
+    rateSing,
     submitRank,
     canSubmitRank,
     next,

@@ -7,8 +7,10 @@
  */
 
 import type { Dict } from './types';
+import { pitchCourseZh } from './pitch-course-zh';
 
 export const zh: Dict = {
+  ...pitchCourseZh,
   // ── 应用 / 导航 / 通用 ─────────────────────────────────────────────────────
   'app.name': '乐感练习',
   'nav.guide': '指南',

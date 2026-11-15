@@ -95,10 +95,62 @@ export interface RankQuestion extends QuestionCommon {
   readonly noteNames: readonly string[];
   /** 仅反馈阶段使用：整题跨度（半音）。 */
   readonly spanSemitones: number;
+  /** 相邻两个目标音的起音间隔（毫秒）：界面据此在播放时轮流点亮「第几个音」，只提示序号、不泄露音高。 */
+  readonly noteStepMs: number;
+  /** 干扰关的一句提示（「现在是低音干扰，只排上方的高声部」）；纯排序关为 null。 */
+  readonly cue: string | null;
   grade(ranks: RankSequence): { result: QuestionResult; judgment: Judgment };
 }
 
-export type Question = ChoiceQuestion | SequenceQuestion | MelodyQuestion | RankQuestion;
+/** 连续测试里的一组：一道排序题，自带整段播放（目标音 + 伴奏）与只放目标音的校对重放。 */
+export interface TestGroup {
+  readonly exercise: Exercise;
+  readonly noteNames: readonly string[];
+  readonly play: () => Promise<void>;
+  readonly playTargetsOnly: () => Promise<void>;
+  /** 这一组的干扰描述（揭晓时显示）。 */
+  readonly cue: string | null;
+}
+
+/**
+ * 连续测试：一轮若干组，每组排一次序，中途不给对错，全部交完才揭晓。
+ * 每组的出题、判分仍是 core 的那一份；这里只负责把一轮的结果汇总成一道「题」。
+ */
+export interface TestQuestion extends QuestionCommon {
+  readonly kind: 'test';
+  readonly noteCount: number;
+  readonly groups: readonly TestGroup[];
+  /** 每组最多听几遍（含第一遍）。 */
+  readonly playLimit: number;
+  readonly passNeed: number;
+  readonly noteStepMs: number;
+  gradeRound(answers: readonly RankSequence[]): {
+    result: QuestionResult;
+    judgments: Judgment[];
+    correctGroups: number;
+  };
+}
+
+/** 模唱：示范 → 留白自唱 → 重听校对。自评，不录音、不检测音准。 */
+export interface SingQuestion extends QuestionCommon {
+  readonly kind: 'sing';
+  /** 这一遍的起始音名（反馈阶段才显示）。 */
+  readonly rootName: string;
+  readonly noteNames: readonly string[];
+  /** 这一遍练的材料名（「大六度」「大调音阶」…）；记忆类为 null。 */
+  readonly materialLabel: string | null;
+  /** 起始音是十二个调里的第几个（用于「本轮第 n/12 个起始音」）。 */
+  readonly keyIndex: number;
+  grade(gotIt: boolean): QuestionResult;
+}
+
+export type Question =
+  | ChoiceQuestion
+  | SequenceQuestion
+  | MelodyQuestion
+  | RankQuestion
+  | TestQuestion
+  | SingQuestion;
 
 /** 出题上下文：语言、权重、播放、以及几个影响出题的设置项。 */
 export interface GenerateContext {

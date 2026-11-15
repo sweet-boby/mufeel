@@ -30,6 +30,8 @@ export * from './domain/services/exercise-generator';
 export * from './domain/services/judge';
 export * from './domain/services/voicing';
 export * from './domain/services/melody';
+export * from './domain/services/training';
+export * from './domain/services/accompaniment';
 
 export * from './domain/ports/audio-player';
 export * from './domain/ports/drill-record-repository';

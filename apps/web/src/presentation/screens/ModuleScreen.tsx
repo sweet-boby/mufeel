@@ -5,7 +5,7 @@
 import type { JSX } from 'react';
 import { moduleById, type LevelDef } from '../../course/curriculum';
 import { CHORDS, DEGREES, INTERVALS } from '@yuegan/core';
-import { scaleNameKey } from '../../i18n/domain-labels';
+import { scaleNameKey, INTERVAL_NAME_KEYS, SCALE_NAME_KEYS } from '../../i18n/domain-labels';
 import { useT } from '../../i18n';
 import * as Progress from '../../infrastructure/progress';
 import { Ring, TopBar, formatPct, moduleColor } from '../components/Chrome';
@@ -48,7 +48,16 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
   const chipsFor = (level: LevelDef): string[] => {
     // 排序关卡的筹码是「几个音 · 哪一档」，这正是它练的东西。
     if (level.kind === 'rank') {
-      return [t('module.pitch.rank.chip', { n: level.noteCount }), t(`tier.${level.tier}`)];
+      return level.accompaniment === undefined
+        ? [t('module.pitch.rank.chip', { n: level.noteCount }), t(`tier.${level.tier}`)]
+        : [t('module.pitch.rank.chip', { n: level.noteCount }), t('module.pitch.chip.accompanied')];
+    }
+    if (level.kind === 'test') {
+      return [t('module.pitch.chip.test', { total: level.groupCount }), t('module.pitch.chip.pass', { need: level.passNeed })];
+    }
+    if (level.kind === 'sing') {
+      const base = level.ids.length === 0 ? [] : level.ids.map((id) => t((level.material === 'scale' ? SCALE_NAME_KEYS : INTERVAL_NAME_KEYS)[id] ?? id));
+      return [...base, t('module.pitch.chip.sing', { n: level.rounds })];
     }
     if ('items' in level) return level.items.map(itemLabel);
     if ('pool' in level) return level.pool.map(itemLabel);
@@ -76,6 +85,15 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
 
       <div className="level-list">
         {mod.levels.map((level, index) => {
+          const section = level.sectionKey ?? null;
+          const previousSection = mod.levels[index - 1]?.sectionKey ?? null;
+          const sectionHeader =
+            section !== null && section !== previousSection ? (
+              <div className="lv-section" key={`section-${section}`}>
+                <h2>{t(section)}</h2>
+                {level.sectionTipKey === undefined ? null : <p className="muted">{t(level.sectionTipKey)}</p>}
+              </div>
+            ) : null;
           const unlocked = Progress.isLevelUnlocked(moduleId, index);
           const complete = Progress.isLevelComplete(moduleId, index);
           const stats = Progress.levelStats(moduleId, index);
@@ -89,7 +107,8 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
             <span className="lv-status locked">🔒</span>
           );
 
-          const className = `card level-row${unlocked ? '' : ' locked'}${complete ? ' complete' : ''}`;
+          const isCurrent = index === Progress.currentLevelIndex(moduleId);
+          const className = `card level-row kind-${level.kind}${unlocked ? '' : ' locked'}${complete ? ' complete' : ''}${isCurrent ? ' is-current' : ''}`;
           const body = (
             <>
               <div className="lv-num">{index + 1}</div>
@@ -107,24 +126,27 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
                 ) : null}
               </div>
               <div className="lv-side">
-                {stats.a > 0 ? <span className="lv-acc">{formatPct(stats.c, stats.a)}</span> : null}
+                {stats.a > 0 ? <span className="lv-acc">{level.kind === 'sing' ? t('sing.selfLabel') : ''} {formatPct(stats.c, stats.a)}</span> : null}
                 {status}
               </div>
             </>
           );
 
-          return unlocked ? (
-            <button
-              key={level.id}
-              type="button"
-              className={className}
-              onClick={() => go(`#/practice/${moduleId}/${index}`)}
-            >
-              {body}
-            </button>
-          ) : (
-            <div key={level.id} className={className}>
-              {body}
+          return (
+            <div className="lv-entry" key={level.id}>
+              {sectionHeader}
+              {unlocked ? (
+                <button type="button" className={className} onClick={() => go(`#/practice/${moduleId}/${index}`)}>
+                  {body}
+                </button>
+              ) : (
+                <div className={className}>{body}</div>
+              )}
+              {Progress.shouldReviewPrevious(moduleId, index) ? (
+                <button type="button" className="btn small review-hint" onClick={() => go(`#/practice/${moduleId}/${index - 1}`)}>
+                  {t('module.pitch.reviewPrevious')}
+                </button>
+              ) : null}
             </div>
           );
         })}

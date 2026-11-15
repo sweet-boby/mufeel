@@ -20,6 +20,20 @@ const NOTE_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A'
 export const midiName = (midi: number): string =>
   `${NOTE_NAMES[((midi % 12) + 12) % 12] ?? 'C'}${Math.floor(midi / 12) - 1}`;
 
+const SHARP_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+const FLAT_NAMES = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'];
+
+/**
+ * 一整句旋律统一一种拼写：从升号起点就全用 ♯，从降号起点就全用 ♭。
+ * 单音的 `midiName` 对每个黑键固定一种写法，放进同一段音阶里会出现「C♯ E♭ F♯ A♭」这种混排，
+ * 看着像是音错了。这里只管显示，不涉及任何音乐判断。
+ */
+export function midiNamesFrom(root: number, midis: readonly number[]): string[] {
+  const flatRoots = new Set([3, 5, 8, 10]); // E♭ F A♭ B♭
+  const table = flatRoots.has(((root % 12) + 12) % 12) ? FLAT_NAMES : SHARP_NAMES;
+  return midis.map((midi) => `${table[((midi % 12) + 12) % 12] ?? 'C'}${Math.floor(midi / 12) - 1}`);
+}
+
 /**
  * core 的音高（C4 = 0）与 MIDI（C4 = 60）之间的换算。
  * 规则跑在 core 的半音坐标里，而播放事件与屏幕键盘用 MIDI 号；

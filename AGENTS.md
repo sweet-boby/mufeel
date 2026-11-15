@@ -46,8 +46,8 @@
 ## 代码住在哪
 
 - **课程的形状**：`apps/web/src/course/curriculum.ts`（模块、关卡、解锁路径、每关练什么）。
-- **题怎么出**：`apps/web/src/questions/`。四个题型（`choice` / `sequence` / `melody` / `rank`）的协议在
-  `types.ts`，按模块派发在 `index.ts`；`rank.ts` 是排序题接 core 的适配层。
+- **题怎么出**：`apps/web/src/questions/`。六个题型（`choice` / `sequence` / `melody` / `rank` / `test` / `sing`）的协议在
+  `types.ts`，按模块派发在 `index.ts`；`rank.ts` 是排序题接 core 的适配层，`test` 为六组末尾反馈测试，`sing` 为模唱自评而非自动判唱。
 - **练习怎么推进**：`apps/web/src/presentation/useSession.ts`（reducer 状态机：出题 → 播放 → 作答 → 判分 → 下一题）。
 - **界面**：`apps/web/src/presentation/screens/`、`apps/web/src/presentation/components/`；页面路由在 `apps/web/src/app/App.tsx`。
 - **音乐内容（事实与算法）**：`packages/core/src/domain/content/`（音程/和弦/音阶/音级/级数的半音结构）

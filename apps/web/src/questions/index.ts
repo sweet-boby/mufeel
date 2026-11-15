@@ -11,6 +11,8 @@ import { generateInterval, generateChord, generateScale } from './choice-modules
 import { generateDegree, generateProgression } from './functional-modules';
 import { generateMelody } from './melodies';
 import { generateRank } from './rank';
+import { generateSing } from './sing';
+import { generateTestRound } from './test-round';
 import type { GenerateContext, Question } from './types';
 
 export { resetPickState } from './shared';
@@ -22,6 +24,10 @@ function dispatch(mod: ModuleDef, level: LevelDef, levelIdx: number, ctx: Genera
       return generateCompare(mod, level, levelIdx, ctx);
     case 'rank':
       return generateRank(level, levelIdx, ctx);
+    case 'test':
+      return generateTestRound(level, levelIdx, ctx);
+    case 'sing':
+      return generateSing(level, levelIdx, ctx);
     case 'intervals':
       return generateInterval(mod, level, levelIdx, ctx);
     case 'chords':

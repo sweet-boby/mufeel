@@ -9,7 +9,7 @@
  * 这样答题热路径上不需要深拷贝整棵状态树。
  */
 
-import { MODULES, moduleById } from '../course/curriculum';
+import { MODULES, levelRule, moduleById } from '../course/curriculum';
 import type { Lang } from '../i18n/types';
 import { DEFAULT_LANG, isLang } from '../i18n/languages';
 
@@ -245,6 +245,8 @@ export function recordAnswer(
     state.confusions[confusionKey] = (state.confusions[confusionKey] ?? 0) + 1;
   }
 
+  // 模唱的自评保留在关卡和 sg: 技能项，但不混入全站客观正确率。
+  const selfAssessed = moduleById(moduleId)?.levels[levelIdx]?.kind === 'sing';
   const day = today();
   const activity = state.activity[day] ?? { a: 0, c: 0 };
   activity.a += 1;
@@ -253,9 +255,11 @@ export function recordAnswer(
   }
   state.activity[day] = activity;
 
-  state.totals.a += 1;
-  if (correct) {
-    state.totals.c += 1;
+  if (!selfAssessed) {
+    state.totals.a += 1;
+    if (correct) {
+      state.totals.c += 1;
+    }
   }
   state.lastPracticed = moduleId;
   bumpStreak();
@@ -263,18 +267,28 @@ export function recordAnswer(
   // 关卡完成口径：答满 window 题之后，最近 window 题里对够 need 题。
   const mod = moduleById(moduleId);
   let justCompleted = false;
-  if (mod !== undefined && stats.completedAt === null && stats.a >= mod.window) {
-    const window = stats.recent.slice(-mod.window);
-    const got = window.reduce((a, b) => a + b, 0);
-    if (got >= mod.need) {
-      stats.completedAt = Date.now();
-      justCompleted = true;
+  if (mod !== undefined) {
+    const rule = levelRule(mod, levelIdx);
+    if (stats.completedAt === null && stats.a >= rule.window) {
+      const window = stats.recent.slice(-rule.window);
+      const got = window.reduce((a, b) => a + b, 0);
+      if (got >= rule.need) {
+        stats.completedAt = Date.now();
+        justCompleted = true;
+      }
     }
   }
 
   save();
   emit();
   return { justCompleted };
+}
+
+/** 最近十二次客观作答不超过五次正确时，建议退回上一关；不强制倒退、不用于模唱自评。 */
+export function shouldReviewPrevious(moduleId: string, idx: number): boolean {
+  if (idx <= 0 || moduleById(moduleId)?.levels[idx]?.kind === 'sing') return false;
+  const recent = levelStats(moduleId, idx).recent.slice(-12);
+  return recent.length === 12 && recent.reduce((sum, value) => sum + value, 0) <= 5;
 }
 
 /** 关卡进度 0..1，用于圆环。 */
@@ -287,9 +301,10 @@ export function levelProgress(moduleId: string, idx: number): number {
   if (stats.completedAt !== null) {
     return 1;
   }
-  const window = stats.recent.slice(-mod.window);
+  const rule = levelRule(mod, idx);
+  const window = stats.recent.slice(-rule.window);
   const got = window.reduce((a, b) => a + b, 0);
-  return Math.min(got / mod.need, 0.97); // 完成之前永远不显示满环
+  return Math.min(got / rule.need, 0.97); // 完成之前永远不显示满环
 }
 
 export function isLevelComplete(moduleId: string, idx: number): boolean {

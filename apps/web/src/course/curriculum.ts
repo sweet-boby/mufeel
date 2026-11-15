@@ -14,7 +14,13 @@
  *   * 每关的目标都用一句人话说清：「最近 WINDOW 题里答对 NEED 题」。
  */
 
-import type { DifficultyTier } from '@yuegan/core';
+import type {
+  AccompanimentDistance,
+  AccompanimentSide,
+  AccompanimentTexture,
+  DifficultyTier,
+  ProgressionStyle,
+} from '@yuegan/core';
 
 export type ModuleId =
   | 'pitch'
@@ -25,8 +31,11 @@ export type ModuleId =
   | 'progressions'
   | 'melodies';
 
-/** 题型：三种沿袭 earpath，`rank` 是 yuegan 的排序题。 */
-export type QuestionKind = 'choice' | 'sequence' | 'melody' | 'rank';
+/**
+ * 题型：三种沿袭 earpath，`rank` 是 yuegan 的排序题；
+ * `test` 是六组连续测试（中途不给反馈），`sing` 是示范后自唱自评。
+ */
+export type QuestionKind = 'choice' | 'sequence' | 'melody' | 'rank' | 'test' | 'sing';
 
 export type ModuleColor = 'sky' | 'violet' | 'amber' | 'emerald' | 'rose' | 'cyan' | 'fuchsia';
 
@@ -38,6 +47,20 @@ interface LevelCommon {
   /** 覆盖模块级题面/做法说明（排序关卡用它，因为题面与「比高低」不同）。 */
   readonly promptKey?: string;
   readonly howToKey?: string;
+  /**
+   * 单独覆盖模块的完成口径（最近 window 题里答对 need 题）。
+   *
+   * 模唱与连续测试的「一题」是一整轮，比普通排序题重得多，套用模块默认的 12/10
+   * 会让一关要练十轮。口径本身仍是产品规则（ADR 0003），所以留在这里而不是 core。
+   */
+  readonly window?: number;
+  readonly need?: number;
+  /**
+   * 分段：同一段里的关卡在模块页归为一组，显示段的标题与要点。
+   * 段只影响呈现顺序与文案，不改变解锁规则——解锁仍然是「上一关完成」。
+   */
+  readonly sectionKey?: string;
+  readonly sectionTipKey?: string;
 }
 
 /** 两个音比高低（earpath 的 Pitch 前四关）。 */
@@ -99,6 +122,40 @@ export interface RankLevel extends LevelCommon {
   readonly kind: 'rank';
   readonly noteCount: number;
   readonly tier: DifficultyTier;
+  /**
+   * 有伴奏的干扰关：目标音取同一调的五声音阶，伴奏按这一项规划（规则在 core 的 accompaniment.ts）。
+   * 没有这一项就是原来的纯排序关，出题与判分完全不变。
+   */
+  readonly accompaniment?: {
+    readonly side: AccompanimentSide;
+    readonly texture: AccompanimentTexture;
+    readonly distance: AccompanimentDistance;
+    readonly progression: ProgressionStyle;
+  };
+}
+
+/** 连续测试：一轮若干组，中途不给反馈，全部交完才揭晓。 */
+export interface TestLevel extends LevelCommon {
+  readonly kind: 'test';
+  readonly noteCount: number;
+  readonly groupCount: number;
+  /** 一轮里至少排对几组才算这一轮通过（产品规则，视频没有给出确切数字）。 */
+  readonly passNeed: number;
+  /** 这一轮用哪种干扰；mixed 表示两种交替出现。 */
+  readonly interference: 'none' | AccompanimentSide | 'mixed';
+  readonly texture: AccompanimentTexture;
+  readonly distance: AccompanimentDistance;
+  readonly progression: ProgressionStyle;
+}
+
+/** 模唱：听示范 → 留白自唱 → 重听校对，自评。材料 id 由 core 的内容表给出。 */
+export interface SingLevel extends LevelCommon {
+  readonly kind: 'sing';
+  readonly material: 'memory' | 'scale' | 'interval';
+  readonly ids: readonly string[];
+  readonly noteCount: number;
+  /** 一轮要做几遍；起始音由这一轮自动轮流给出，用户不选。 */
+  readonly rounds: number;
 }
 
 export type LevelDef =
@@ -109,7 +166,9 @@ export type LevelDef =
   | DegreeLevel
   | ProgressionLevel
   | MelodyLevel
-  | RankLevel;
+  | RankLevel
+  | TestLevel
+  | SingLevel;
 
 export interface ModuleDef {
   readonly id: ModuleId;
@@ -136,6 +195,8 @@ const compareLevel = (
   id,
   nameKey: `module.pitch.level.${id}.name`,
   hintKey: `module.pitch.level.${id}.hint`,
+  sectionKey: 'pitch.section.compare',
+  sectionTipKey: 'pitch.section.compare.tip',
   gap,
   ...(allowSame ? { allowSame: true } : {}),
 });
@@ -153,6 +214,82 @@ const rankLevel = (
   hintKey: `module.pitch.level.${id}.hint`,
   promptKey: 'module.pitch.rank.prompt',
   howToKey: 'module.pitch.rank.howTo',
+  sectionKey: 'pitch.section.rank',
+  sectionTipKey: 'pitch.section.rank.tip',
+});
+
+const nameKey = (id: string): string => `module.pitch.level.${id}.name`;
+const hintKey = (id: string): string => `module.pitch.level.${id}.hint`;
+
+/** 带伴奏的干扰关：五声音阶目标音 + 同调伴奏。先立低音干扰，再立高音干扰。 */
+const accompaniedLevel = (
+  id: string,
+  noteCount: number,
+  side: AccompanimentSide,
+  texture: AccompanimentTexture,
+  distance: AccompanimentDistance,
+  progression: ProgressionStyle,
+): RankLevel => ({
+  kind: 'rank',
+  id,
+  noteCount,
+  tier: 'standard',
+  nameKey: nameKey(id),
+  hintKey: hintKey(id),
+  promptKey: `module.pitch.accompanied.${side}.prompt`,
+  howToKey: `module.pitch.accompanied.${side}.howTo`,
+  sectionKey: `pitch.section.${side}`,
+  sectionTipKey: `pitch.section.${side}.tip`,
+  accompaniment: { side, texture, distance, progression },
+});
+
+const testLevel = (
+  id: string,
+  interference: TestLevel['interference'],
+  texture: AccompanimentTexture,
+  progression: ProgressionStyle,
+): TestLevel => ({
+  kind: 'test',
+  id,
+  noteCount: 5,
+  groupCount: 6,
+  passNeed: 5,
+  interference,
+  texture,
+  distance: 'near',
+  progression,
+  nameKey: nameKey(id),
+  hintKey: hintKey(id),
+  promptKey: 'module.pitch.test.prompt',
+  howToKey: 'module.pitch.test.howTo',
+  sectionKey: 'pitch.section.test',
+  sectionTipKey: 'pitch.section.test.tip',
+  // 一「题」是一整轮：最近 3 轮里通过 2 轮。
+  window: 3,
+  need: 2,
+});
+
+const singLevel = (
+  id: string,
+  material: SingLevel['material'],
+  ids: readonly string[],
+  noteCount: number,
+): SingLevel => ({
+  kind: 'sing',
+  id,
+  material,
+  ids,
+  noteCount,
+  rounds: 6,
+  nameKey: nameKey(id),
+  hintKey: hintKey(id),
+  promptKey: 'module.pitch.sing.prompt',
+  howToKey: 'module.pitch.sing.howTo',
+  sectionKey: 'pitch.section.sing',
+  sectionTipKey: 'pitch.section.sing.tip',
+  // 自评：每一遍自己判「唱准了」，最近 6 遍里 5 遍。口径仍是产品规则，不是客观判分。
+  window: 6,
+  need: 5,
 });
 
 export const MODULES: readonly ModuleDef[] = [
@@ -180,6 +317,35 @@ export const MODULES: readonly ModuleDef[] = [
       rankLevel('order5Wide', 5, 'wide'),
       rankLevel('order4Octave', 4, 'octave'),
       rankLevel('order5Octave', 5, 'octave'),
+      // ↓ 视频 006/007：干扰下听目标声部。一关只升一级——距离、质感、音数轮流加。
+      accompaniedLevel('lowDroneFar', 3, 'low', 'drone', 'far', 'classic'),
+      accompaniedLevel('lowDroneNear', 3, 'low', 'drone', 'near', 'classic'),
+      accompaniedLevel('lowDrone5', 5, 'low', 'drone', 'near', 'classic'),
+      accompaniedLevel('lowChordsFar', 5, 'low', 'chords', 'far', 'pop'),
+      accompaniedLevel('lowChordsNear', 5, 'low', 'chords', 'near', 'classic'),
+      accompaniedLevel('lowArpeggio', 5, 'low', 'arpeggio', 'near', 'pop'),
+      accompaniedLevel('highDroneFar', 3, 'high', 'drone', 'far', 'classic'),
+      accompaniedLevel('highDroneNear', 3, 'high', 'drone', 'near', 'classic'),
+      accompaniedLevel('highDrone5', 5, 'high', 'drone', 'near', 'classic'),
+      accompaniedLevel('highChordsFar', 5, 'high', 'chords', 'far', 'pop'),
+      accompaniedLevel('highChordsNear', 5, 'high', 'chords', 'near', 'classic'),
+      accompaniedLevel('highMelody', 5, 'high', 'melody', 'near', 'pop'),
+      // ↓ 视频 008–010：连续测试轮，中途不揭晓。
+      testLevel('testNone', 'none', 'drone', 'classic'),
+      testLevel('testLow', 'low', 'arpeggio', 'pop'),
+      testLevel('testHigh', 'high', 'melody', 'pop'),
+      testLevel('testMixed', 'mixed', 'arpeggio', 'pop'),
+      // ↓ 视频 011–019：示范 → 留白自唱 → 重听校对。起始音由系统在十二个调里轮流给出。
+      singLevel('singMemory3', 'memory', [], 3),
+      singLevel('singInput6', 'memory', [], 6),
+      singLevel('singMajor', 'scale', ['major'], 8),
+      singLevel('singMinor', 'scale', ['natmin'], 8),
+      singLevel('singOctave', 'interval', ['P8'], 2),
+      singLevel('singPerfect', 'interval', ['P4', 'P5', 'P8'], 2),
+      singLevel('singSixths', 'interval', ['M6', 'm6'], 2),
+      singLevel('singMajorSeventh', 'interval', ['M7', 'M3'], 2),
+      singLevel('singMinorSeventh', 'interval', ['m7', 'm3'], 2),
+      singLevel('singSeconds', 'interval', ['m2', 'M2', 'TT'], 2),
     ],
   },
   {
@@ -320,6 +486,12 @@ export const MODULES: readonly ModuleDef[] = [
     ],
   },
 ];
+
+/** 一关的完成口径：关卡自己有就用关卡的，否则用模块的。 */
+export function levelRule(mod: ModuleDef, idx: number): { window: number; need: number } {
+  const level = mod.levels[idx];
+  return { window: level?.window ?? mod.window, need: level?.need ?? mod.need };
+}
 
 export const moduleById = (id: string): ModuleDef | undefined => MODULES.find((m) => m.id === id);
 

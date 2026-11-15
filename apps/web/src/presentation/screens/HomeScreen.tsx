@@ -62,6 +62,9 @@ export function HomeScreen(): JSX.Element {
         ) : null}
       </section>
 
+      <section className="hero-row">
+        <a className="card continue-card" href="#/module/pitch"><div className="cc-icon">♫</div><div className="cc-text"><div className="cc-title">{t('home.pitchCourse')}</div><div className="cc-sub">{t('home.pitchCourseSub')}</div></div></a>
+      </section>
       <section className="module-grid">
         {MODULES.map((mod) => {
           const done = Progress.moduleCompletedCount(mod.id);

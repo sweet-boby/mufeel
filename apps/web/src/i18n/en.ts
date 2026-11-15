@@ -9,8 +9,10 @@
  */
 
 import type { Dict } from './types';
+import { pitchCourseEn } from './pitch-course-en';
 
 export const en: Dict = {
+  ...pitchCourseEn,
   // ── app / nav / common ─────────────────────────────────────────────────────
   'app.name': 'yuegan',
   'nav.guide': 'Guide',
