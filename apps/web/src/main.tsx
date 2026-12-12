@@ -11,6 +11,7 @@ import { I18nProvider } from './i18n';
 import { pianoEngine } from './infrastructure/audio/piano-engine';
 import * as Progress from './infrastructure/progress';
 import './styles/global.css';
+import './styles/pitch-course.css';
 
 Progress.load();
 pianoEngine.setVolume(Progress.getState().settings.volume);

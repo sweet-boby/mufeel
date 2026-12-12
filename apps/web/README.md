@@ -7,7 +7,7 @@ kind: "package-library"
 
 ## Summary
 
-`@yuegan/web` 是产品装配层，不是库：没有别的包 import 它，它的产物是一个网页。它用 React 19.3.0 渲染八个模块的课程（音高 / 音程 / 和弦 / 音阶与调式 / 音级 / 和弦进行 / 旋律 / 盲听盲弹），用一套钢琴采样（外加可选 Web MIDI 电钢琴直连）播放与交互，用 localStorage 存技能项与关卡两级进度，并支持中英双语（默认中文）。课程结构、七种题型的思路与界面样式移植自 [abeage1/earpath-app](https://github.com/abeage1/earpath-app)（MIT）；本项目在它之上加了 **n 个音排序**练习（音高模块第 5–10 关）、**盲听盲弹**（Web MIDI + 指法渐隐）与双语。
+`@yuegan/web` 是产品装配层，不是库：没有别的包 import 它，它的产物是一个网页。它用 React 19.3.0 渲染八个模块的课程（音高 / 音程 / 和弦 / 音阶与调式 / 音级 / 和弦进行 / 旋律 / 盲听盲弹），用一套钢琴采样（外加可选 Web MIDI 电钢琴直连）播放与交互，用 localStorage 存技能项与关卡两级进度，并支持中英双语（默认中文）。课程结构与界面样式移植自 [abeage1/earpath-app](https://github.com/abeage1/earpath-app)（MIT）；本项目在它之上加了 **n 个音排序**与音高 36 关、**盲听盲弹**（Web MIDI + 指法渐隐）与双语；音高模块视频方法改编见[听感训练映射](<../../docs/listening-training.md>)与[ADR 0005](<../../docs/adr/0005-listening-training-in-pitch-course.md>)。
 
 音乐判断一条都不在这里：排序题的出题、正确答案与判分全部来自 `@yuegan/core`；这一层只做「音高 → 播放事件 / 音名」的翻译与渲染。课程层面的规则（一关要连对几题、技能项权重、每日混合题数）是产品概念，住在 `src/course/curriculum.ts` 与 `src/infrastructure/progress.ts`，core 里没有对应物。依赖方向是单向的——`apps/web` → `@yuegan/core`，core 不知道 web 存在。
 
@@ -61,9 +61,9 @@ pnpm test     # 跑 i18n 门禁（vitest）
 | [`src/app/App.tsx`](src/app/App.tsx) | hash 路由（`#/module/:id`、`#/practice/:id/:level`、`#/daily`、`#/stats`、`#/settings`、`#/guide`）与入门引导浮层 |
 | [`src/course/curriculum.ts`](src/course/curriculum.ts) | 模块、关卡、解锁路径与每关练什么；Pitch 模块的排序关卡在这里把「音数 + 难度档」交给 core |
 | [`src/i18n/domain-labels.ts`](src/i18n/domain-labels.ts) | 领域 id → 文案的映射（名字、参考曲目、方向）与音名/MIDI 换算；音乐事实本身在 core |
-| [`src/questions/`](src/questions/) | 五种题型的生成器（`choice` / `sequence` / `melody` / `rank` / `blindplay`）、题型协议、播放事件构造器；`rank.ts` 与 `blindplay.ts` 分别把排序与盲弹指法/流式状态机接到 core |
+| [`src/questions/`](src/questions/) | 七种题型的生成器（`choice` / `sequence` / `melody` / `rank` / `test` / `sing` / `blindplay`）、题型协议、播放事件构造器；`rank.ts` 与 `blindplay.ts` 分别把排序与盲弹指法/流式状态机接到 core |
 | [`src/presentation/useSession.ts`](src/presentation/useSession.ts) | 练习会话状态机（reducer）：出题 → 播放 → 作答 → 判分 → 下一题，含重听上限、自动前进与结算浮层 |
-| [`src/presentation/screens/`](src/presentation/screens/) | 首页、模块页、练习页（五种作答 UI）、统计页、设置页、指南页 |
+| [`src/presentation/screens/`](src/presentation/screens/) | 首页、模块页、练习页（七种作答 UI）、统计页、设置页、指南页 |
 | [`src/presentation/components/`](src/presentation/components/) | 顶栏、进度圆环、屏幕键盘、入门引导、双手指法图、盲听盲弹视图 |
 | [`src/infrastructure/audio/piano-engine.ts`](src/infrastructure/audio/piano-engine.ts) | 全站唯一的网页发声通道：采样加载与事件调度（事件构造器在 [`questions/events.ts`](src/questions/events.ts)，它是纯数据，不碰 Web Audio） |
 | [`src/infrastructure/audio/core-audio-player.ts`](src/infrastructure/audio/core-audio-player.ts) | 给 core 的 `AudioPlayer` 端口做的适配器：**排序题的播放走它**，其余题型直接给采样引擎事件（需要和弦与终止式） |
@@ -85,7 +85,7 @@ pnpm test     # 跑 i18n 门禁（vitest）
 
 界面上「哪一格已被别的音占用」是把 core 的草稿按列反查出来的（`useSession` 的 `takenRanks`），不是另写一套规则。
 
-### 五种作答方式
+### 七种作答方式
 
 | 题型 | 作答 UI | 判分要点 |
 |---|---|---|
@@ -94,12 +94,20 @@ pnpm test     # 跑 i18n 门禁（vitest）
 | `melody` | 屏幕键盘（听写），弹满即提交 | 逐音对错，可「在键盘上显示」正确答案 |
 | `rank` | n 列档位梯（每列一个音，数字越大 = 音越高） | core 的判分器；反馈逐音给出「你填 / 正确 / 真实音高 / 与上一个音差几个半音」 |
 | `blindplay` | 窗口化流式盲盒槽 + 歌词提词器 + 琴上全息动态双手 Canvas 舞台（L1 引导、L1+ 首音锚定、L2 仅动态指法、L3 全隐），支持分句/跟弹/独奏三态、12 调实时移调、A-B 选段循环、柔和木鱼节拍器与 `.mid` 导入 | core 的 `planSongPhrase`、`planFullSong`、`planParsedPieceFull`、`parseMidiBytesToPiece` 与 `summarizeBlindStream`（含自适应节奏与时值评分）；反馈揭晓真实音名、指法、节奏标签、慢速回放及「单练此句 / 专练错句」 |
+| `test` | 六组五音排序，全部提交后统一反馈 | 单组调用core全对判分；每轮至少5/6组正确才通过，练满3轮且最近3轮2轮通过才完成关卡 |
+| `sing` | 听示范 → 留白自唱/自行弹回 → 重听校对 → 自评 | 练满6遍且最近6遍5遍自评唱准才完成；不录音、不检测音准，不是客观判唱 |
+
+### 音高36关与旧入口
+
+前10关的顺序、id和规则保留：1–4两音比高低，5–10排序。11–16低音伴奏干扰、17–22高音伴奏干扰，课程固定远/近持续音、和弦、琶音或独立旋律；23–26为无干扰、低音、高音、低高交替六组测试；27–36为记忆、音阶与音程模唱。普通题沿用模块默认完成窗口，测试和模唱各自覆盖，见[课程表](<src/course/curriculum.ts>)。
+
+旧 `#/listening` 仅跳转 `#/module/pitch`，独立页已删除。所有关卡共用课程壳与 `yuegan.progress.v1` 进度，不清空旧10关记录。模唱材料由关卡决定，起始音由系统十二调抽签不放回，用完再洗牌，无选择器；十二调周期独立于六遍自评窗口。测试每组最多播放两遍，中途不揭晓答案。这些编排、参数与通过门槛是**产品规则，不是视频原话**；视频时间点、短序列与一分钟描图的差异见[证据与改编边界](<../../docs/listening-training.md>)。
 
 ### 会话状态机
 
 `useSession` 是一个 reducer：`question` / `playing` / `played` / `answered` 等动作驱动，所有作答草稿（`rankDraft`、`seqPick`、`melodyPick`）都在 reducer 里更新——**这一点是刻意的**：档位分配必须在最新草稿上计算，否则快速连点两格时第二次会拿渲染期的旧草稿做基准而互相覆盖。
 
-几个关键时序：音频未就绪时先显示「点一下开始」（用户手势同时也满足浏览器对 AudioContext 的要求）；首题在采样加载完成后自动播放，且**不计入重听**；答对且开了自动前进时，1.1 秒后自己走——**排序题例外**：它的反馈（真实顺序 + 逐音「你填/正确/真实音高」）是这道题最该看的东西，永远停下来等用户点「下一题」，本关达成时也先把按钮换成「看结果」，点了才弹庆祝浮层；答完题还会把操作区滚进视野（排序题与旋律题的作答区很高，反馈一出现「下一题」就会被挤到首屏之外）；每日混合满 15 题弹小结。
+几个关键时序：音频未就绪时先显示「点一下开始」（用户手势同时也满足浏览器对 AudioContext 的要求）；首题在采样加载完成后自动播放，且**不计入重听**；答对且开了自动前进时，1.1 秒后自己走——**排序、六组测试与模唱例外**：反馈后停下来等用户点「下一题」；排序显示真实顺序与逐音明细，测试统一揭晓六组结果，模唱显示本遍自评，本关达成时也先把按钮换成「看结果」，点了才弹庆祝浮层；答完题还会把操作区滚进视野（排序题与旋律题的作答区很高，反馈一出现「下一题」就会被挤到首屏之外）；每日混合满 15 题弹小结。
 
 ### 进度模型
 
@@ -129,13 +137,14 @@ pnpm test     # 跑 i18n 门禁（vitest）
 
 ## Known Limitations and Deferred Work
 
-- **测试只有 i18n 门禁**——`src/i18n/i18n.test.ts` 覆盖文案一致性；会话状态机、四种作答 UI、进度模型没有单元测试，靠浏览器里真的点一遍验证（`pnpm test` 里 web 侧只有这 6 个用例）。
+- **单元测试不能代替交互验证**——[i18n门禁](<src/i18n/i18n.test.ts>)覆盖文案一致性，[音高课程测试](<src/course/pitch-course.test.ts>)覆盖36关顺序、分段与完成口径；播放、六种作答 UI 及完整课程推进仍需浏览器真实操作验证。
 - **core 的 `DrillRunner` 在 web 上没有装配点**——「一局固定题数」的形态如今只被 core 自己的测试覆盖（排序题只用到 core 的领域服务与 `AudioPlayer` 端口，不用它编排会话）；要重新启用它就要自己写 `DrillRecordRepository` 实现并接进某个页面。
 - **改 core 后 Vite 的模块缓存可能不刷新**——HMR 有时不会重新加载 `packages/core`，浏览器里跑的还是旧逻辑，甚至整页空白；重启 `pnpm dev` 并删掉 `node_modules/.vite`。
 - **进度只在本机**——存在 localStorage 的 `yuegan.progress.v1` 下，换设备或清空浏览器数据不会带走（设置页可导出 / 导入 JSON）。
 - **采样是打包死的**——28 个 mp3 随仓库发布，换音色要同时改采样目录与 core 里的采样映射表，两边有测试核对。
 - **首题前要等采样加载完**——没有按需加载或流式播放：点「开始」后 28 个文件全部 decode 完才出第一题（首次约 1.8 MB）。
-- **音数上限固定**——排序题每题最多 5 个音（core 的 `MAX_NOTE_COUNT`），课程里也只排到 5 个。
+- **排序音数上限固定**——排序题每题最多5个音（core 的 `MAX_NOTE_COUNT`）；六音跟哼、八音音阶属于模唱材料，不受排序列数限制。
+- **模唱仅自评**——自评写入课程进度，但没有麦克风、录音或自动音准检测，不应解释为客观音准正确率。
 
 ### Dev Note
 

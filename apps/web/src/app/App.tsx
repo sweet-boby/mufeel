@@ -20,6 +20,13 @@ import { ModuleScreen } from '../presentation/screens/ModuleScreen';
 import { SettingsScreen } from '../presentation/screens/SettingsScreen';
 import { StatsScreen } from '../presentation/screens/StatsScreen';
 
+function RedirectToPitch(): JSX.Element {
+  useEffect(() => {
+    location.replace('#/module/pitch');
+  }, []);
+  return <></>;
+}
+
 export function App(): JSX.Element {
   useProgressVersion();
   const route = useHashRoute();
@@ -42,6 +49,10 @@ export function App(): JSX.Element {
           levelParam={route.b ?? '0'}
         />
       );
+      break;
+    case 'listening':
+      // 旧的独立听感页已并入音高模块；保留这条路由只是让旧链接不失效。
+      screen = <RedirectToPitch />;
       break;
     case 'daily':
       screen = <DailyScreen />;

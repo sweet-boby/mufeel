@@ -124,6 +124,7 @@ export function StatsScreen(): JSX.Element {
           let answered = 0;
           let correct = 0;
           for (let i = 0; i < mod.levels.length; i += 1) {
+            if (mod.levels[i]?.kind === 'sing') continue;
             const levelStats = Progress.levelStats(mod.id, i);
             answered += levelStats.a;
             correct += levelStats.c;

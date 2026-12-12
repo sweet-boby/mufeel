@@ -1,0 +1,158 @@
+/* 音高模块第 11–36 关与界面精修。叠加在 global.css 之上，只新增、不改原有规则。
+ * 动效全部遵守 global.css 里的 prefers-reduced-motion 总开关。 */
+
+/* ── 全站细节：卡片与按钮的层次 ── */
+.card { box-shadow: 0 1px 0 rgba(255, 255, 255, 0.02) inset, 0 6px 18px -12px rgba(0, 0, 0, 0.6); }
+.btn { box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset; }
+.btn.primary { box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--mc, var(--accent)) 80%, transparent); }
+.btn:disabled { opacity: 0.45; filter: none; transform: none; }
+
+/* ── 模块页：分段与路线 ── */
+.lv-section { margin: 1.4rem 0 0.7rem; padding-left: 0.2rem; }
+.lv-entry:first-child .lv-section { margin-top: 0.2rem; }
+.lv-section h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  color: var(--text);
+}
+.lv-section h2::before {
+  content: '';
+  width: 4px; height: 1.05em;
+  border-radius: 2px;
+  background: var(--mc, var(--accent));
+}
+.lv-section p { margin: 0.2rem 0 0 0.85rem; font-size: 0.85rem; }
+.lv-entry { position: relative; }
+.level-row.is-current { border-color: var(--mc, var(--accent)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--mc, var(--accent)) 12%, transparent); }
+.review-hint { margin-top: 0.4rem; }
+.lv-entry + .lv-entry { margin-top: 0.6rem; }
+.level-row { position: relative; }
+.level-row.complete { border-color: color-mix(in srgb, var(--good) 35%, var(--border)); }
+.level-row.kind-test .lv-num,
+.level-row.kind-sing .lv-num { border-radius: 10px; }
+.level-row.kind-test { background: color-mix(in srgb, var(--c-amber) 5%, var(--surface)); }
+.level-row.kind-sing { background: color-mix(in srgb, var(--c-fuchsia) 5%, var(--surface)); }
+
+/* ── 排序阶梯：播放时逐列点亮 ── */
+.rank-col { transition: transform 0.15s; }
+.rank-col.is-active { transform: translateY(-3px); }
+.rank-col.is-active .rank-track {
+  border-color: var(--mc, var(--accent));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mc, var(--accent)) 25%, transparent);
+}
+.rank-cell.is-selected { transition: box-shadow 0.2s; }
+.rank-track { transition: border-color 0.15s, box-shadow 0.15s; }
+
+/* 播放中的音符序号：按序号错开点亮，不显示任何音高 */
+.ticker { display: flex; justify-content: center; gap: 0.5rem; margin: 0.3rem 0 0.2rem; min-height: 1.9rem; }
+.tick {
+  width: 1.9rem; height: 1.9rem;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-dim);
+  font-size: 0.8rem; font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.tick.is-running {
+  animation: tick-glow var(--tick-dur, 1.6s) ease-out var(--tick-delay, 0ms) forwards;
+}
+@keyframes tick-glow {
+  0%   { background: var(--mc, var(--accent)); color: #0b0e14; border-color: transparent; transform: scale(1.18);
+         box-shadow: 0 0 0 5px color-mix(in srgb, var(--mc, var(--accent)) 30%, transparent); }
+  75%  { transform: scale(1); }
+  100% { background: var(--surface-2); color: var(--text-dim); border-color: var(--border); transform: scale(1); box-shadow: none; }
+}
+.tick.is-running { background: var(--surface-2); }
+
+/* 干扰关提示条 */
+.cue {
+  display: inline-block;
+  margin: 0.4rem auto 0;
+  padding: 0.3rem 0.8rem;
+  border-radius: 999px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--mc, var(--accent)) 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--mc, var(--accent)) 35%, var(--border));
+  color: var(--text);
+}
+
+/* ── 走向对比图 ── */
+.contour { margin: 0.6rem auto 0.3rem; max-width: 280px; }
+.contour svg { width: 100%; height: auto; display: block; }
+.contour-grid { stroke: var(--border); stroke-width: 1; stroke-dasharray: 2 4; }
+.contour-line { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.contour-line.is-correct { stroke: var(--good); opacity: 0.85; }
+.contour-line.is-yours { stroke: var(--mc, var(--accent)); stroke-dasharray: 5 4; }
+.contour-dot.is-correct { fill: var(--good); }
+.contour-dot.is-yours { fill: var(--mc, var(--accent)); }
+.contour figcaption { display: flex; justify-content: center; gap: 1rem; font-size: 0.74rem; color: var(--text-dim); margin-top: 0.2rem; }
+.legend::before { content: ''; display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 0.35rem; vertical-align: middle; }
+.legend.is-correct::before { background: var(--good); }
+.legend.is-yours::before { background: var(--mc, var(--accent)); }
+
+/* ── 连续测试 ── */
+.test-run { display: flex; flex-direction: column; align-items: center; gap: 0.7rem; width: 100%; }
+.test-progress { display: flex; gap: 0.45rem; flex-wrap: wrap; justify-content: center; }
+.test-pip {
+  width: 2.1rem; height: 2.1rem; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--surface-2);
+  font-weight: 700; font-size: 0.9rem; color: var(--text-dim);
+}
+.test-pip.is-done { border-color: color-mix(in srgb, var(--mc, var(--accent)) 60%, var(--border)); color: var(--text); }
+.test-pip.is-current { background: var(--mc, var(--accent)); color: #0b0e14; border-color: transparent; }
+.test-play { display: flex; align-items: center; gap: 0.8rem; }
+.test-nav { display: flex; gap: 0.7rem; flex-wrap: wrap; justify-content: center; }
+.test-reveal { width: 100%; }
+.test-score { font-size: 1.6rem; font-weight: 800; text-align: center; }
+.test-score.is-pass { color: var(--good); }
+.test-reveal > .muted { text-align: center; margin: 0.2rem 0 1rem; }
+.test-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.8rem; }
+.test-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 0.8rem; display: flex; flex-direction: column; gap: 0.4rem; align-items: stretch;
+}
+.test-card.is-correct { border-color: color-mix(in srgb, var(--good) 40%, var(--border)); }
+.test-card.is-wrong { border-color: color-mix(in srgb, var(--bad) 40%, var(--border)); }
+.test-card-head { display: flex; justify-content: space-between; align-items: center; }
+.test-card .btn { align-self: flex-start; }
+
+/* ── 模唱 ── */
+.sing { width: 100%; max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 0.8rem; align-items: stretch; }
+.sing-steps { list-style: none; margin: 0; padding: 0; display: flex; justify-content: center; gap: 0.5rem; flex-wrap: wrap; }
+.sing-steps li {
+  display: flex; align-items: center; gap: 0.4rem;
+  padding: 0.3rem 0.8rem 0.3rem 0.35rem; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--text-dim); font-size: 0.86rem; font-weight: 600;
+}
+.sing-step-no {
+  width: 1.4rem; height: 1.4rem; border-radius: 50%; display: grid; place-items: center;
+  background: var(--surface-2); font-size: 0.75rem;
+}
+.sing-steps li.is-current { color: var(--text); border-color: var(--mc, var(--accent)); }
+.sing-steps li.is-current .sing-step-no { background: var(--mc, var(--accent)); color: #0b0e14; }
+.sing-steps li.is-done .sing-step-no { background: color-mix(in srgb, var(--good) 30%, var(--surface-2)); color: var(--good); }
+.sing-key { text-align: center; font-size: 0.8rem; }
+.sing-panel {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 1rem; display: flex; flex-direction: column; gap: 0.7rem; align-items: center; text-align: center;
+}
+.sing-panel p { margin: 0; }
+.sing-now { font-size: 1.1rem; font-weight: 700; color: var(--mc, var(--accent)); }
+.sing-notes { display: flex; flex-wrap: wrap; gap: 0.4rem; justify-content: center; }
+.note-chip {
+  padding: 0.2rem 0.6rem; border-radius: 8px; font-weight: 700; font-size: 0.85rem;
+  background: color-mix(in srgb, var(--mc, var(--accent)) 14%, var(--surface-2));
+}
+.sing-rate { display: flex; gap: 0.7rem; flex-wrap: wrap; justify-content: center; }
+
+@media (max-width: 560px) {
+  .ticker { gap: 0.35rem; }
+  .tick { width: 1.6rem; height: 1.6rem; font-size: 0.72rem; }
+  .test-grid { grid-template-columns: 1fr; }
+}
