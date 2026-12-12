@@ -102,10 +102,10 @@ const QHC_V2_6 = rhPhrase('qhc_v2_6', [4, 2, 4, 7, 4], [0.5, 0.5, 1, 1.5, 3]);
 const QHC_V2_7 = rhPhrase('qhc_v2_7', [4, 4, 4, 4, 2, 2, 2], [0.5, 0.5, 1, 0.5, 0.5, 1, 2]);
 const QHC_V2_8 = rhPhrase('qhc_v2_8', [2, 4, 2, 0, 0], [0.5, 0.5, 1.5, 1, 3]);
 
-const QHC_C2_3 = rhPhrase('qhc_c2_3', [7, 7, 4, 2, 4, -5], [0.5, 0.5, 1, 0.5, 1.5, 3]);
-const QHC_C2_4 = rhPhrase('qhc_c2_4', [2, 4, 7, 2, 4], [0.5, 0.5, 1.5, 1, 3.5]);
-const QHC_C2_5 = rhPhrase('qhc_c2_5', [0, 2, 4, 7, 9, 9, 7], [0.5, 0.5, 1, 0.5, 0.5, 1, 2]);
-const QHC_C2_6 = rhPhrase('qhc_c2_6', [4, 7, 4, 7, 2], [0.5, 0.5, 1, 1.5, 3]);
+const QHC_C2_3 = rhPhrase('qhc_c2_3', [7, 7, 4, 2, 4, -5], [0.5, 0.5, 1, 1, 1, 3]);
+const QHC_C2_4 = rhPhrase('qhc_c2_4', [2, 4, 7, 2, 0], [0.5, 0.5, 1, 1, 3.5]);
+const QHC_C2_5 = rhPhrase('qhc_c2_5', [0, 2, 4, 7, 9, 7], [0.5, 0.5, 1, 1, 1, 2]);
+const QHC_C2_6 = rhPhrase('qhc_c2_6', [4, 7, 4, 7, 4, 2], [0.5, 0.5, 1, 0.5, 1, 3]);
 
 const QHC_INTER_1 = rhPhrase('qhc_inter1', [4, 7, 9, 7, 4, 2, 4], [0.5, 0.5, 1.5, 0.5, 1, 1, 2.5]);
 const QHC_INTER_2 = rhPhrase('qhc_inter2', [7, 4, 2, 0, -3, 0], [1, 0.5, 0.5, 1, 1, 3]);
@@ -291,15 +291,15 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
   qhc_v2_both7: withBass('qhc_v2_both7', QHC_V2_7, { 0: -22, 4: -22 }),
   qhc_v2_both8: withBass('qhc_v2_both8', QHC_V2_8, { 0: -17, 4: -12 }),
 
-  // ── 《青花瓷》副歌右手旋律（还原真实前十六切分律动：0.5=十六分，1=八分，1.5=附点八分，3=长拖尾）──
-  qhc_c1: rhPhrase('qhc_c1', [7, 7, 4, 2, 4, -3], [0.5, 0.5, 1, 0.5, 1.5, 3]),
-  qhc_c2: rhPhrase('qhc_c2', [2, 4, 7, 4, 2], [0.5, 0.5, 1.5, 1, 3.5]),
-  qhc_c3: rhPhrase('qhc_c3', [7, 7, 4, 2, 4, -5], [0.5, 0.5, 1, 0.5, 1.5, 3]),
-  qhc_c4: rhPhrase('qhc_c4', [2, 4, 7, 2, 4], [0.5, 0.5, 1.5, 1, 3.5]),
-  qhc_c5: rhPhrase('qhc_c5', [0, 2, 4, 7, 9, 7], [0.5, 0.5, 1, 0.5, 1, 2]),
+  // ── 《青花瓷》副歌右手旋律（按原曲简谱校准：5 5 3 2 3 6, / 2 3 5 3 2 / 5 5 3 2 3 5, / 2 3 5 2 1 / 5 3 2 2 1）──
+  qhc_c1: rhPhrase('qhc_c1', [7, 7, 4, 2, 4, -3], [0.5, 0.5, 1, 1, 1, 3]),
+  qhc_c2: rhPhrase('qhc_c2', [2, 4, 7, 4, 2], [0.5, 0.5, 1, 1, 3.5]),
+  qhc_c3: rhPhrase('qhc_c3', [7, 7, 4, 2, 4, -5], [0.5, 0.5, 1, 1, 1, 3]),
+  qhc_c4: rhPhrase('qhc_c4', [2, 4, 7, 2, 0], [0.5, 0.5, 1, 1, 3.5]),
+  qhc_c5: rhPhrase('qhc_c5', [0, 2, 4, 7, 9, 7], [0.5, 0.5, 1, 1, 1, 2]),
   qhc_c6: rhPhrase('qhc_c6', [4, 7, 4, 7, 4, 2], [0.5, 0.5, 1, 0.5, 1, 3]),
   qhc_c7: rhPhrase('qhc_c7', [0, 2, 0, 2, 0, 2, 4, 7, 4], [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 1, 1.5, 3]),
-  qhc_c8: rhPhrase('qhc_c8', [-5, 4, 2, 2, 0], [0.5, 1.5, 1, 1, 3.5]),
+  qhc_c8: rhPhrase('qhc_c8', [7, 4, 2, 2, 0], [1, 1, 1, 1, 3.5]),
 
   // ── 《青花瓷》副歌下半段（月色被打捞起…自顾自美丽）──
   qhc_c2_3: QHC_C2_3,
@@ -344,8 +344,8 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
       { lh: -19, rh: 7, lhFinger: 5, durBeats: 0.5 },
       { lh: -12, rh: 7, lhFinger: 1, durBeats: 0.5 },
       { rh: 4, durBeats: 1 },
-      { lh: -17, rh: 2, lhFinger: 5, durBeats: 0.5 },
-      { lh: -10, rh: 4, lhFinger: 2, durBeats: 1.5 },
+      { lh: -17, rh: 2, lhFinger: 5, durBeats: 1 },
+      { lh: -10, rh: 4, lhFinger: 2, durBeats: 1 },
       { lh: -15, rh: -3, lhFinger: 5, durBeats: 3 },
     ],
   },
@@ -354,7 +354,7 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
     steps: [
       { lh: -8, rh: 2, lhFinger: 1, durBeats: 0.5 },
       { rh: 4, durBeats: 0.5 },
-      { lh: -22, rh: 7, lhFinger: 5, durBeats: 1.5 },
+      { lh: -22, rh: 7, lhFinger: 5, durBeats: 1 },
       { lh: -15, rh: 4, lhFinger: 1, durBeats: 1 },
       { lh: -17, rh: 2, lhFinger: 4, durBeats: 3.5 },
     ],
@@ -365,8 +365,8 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
       { lh: -19, rh: 7, lhFinger: 5, durBeats: 0.5 },
       { lh: -12, rh: 7, lhFinger: 1, durBeats: 0.5 },
       { rh: 4, durBeats: 1 },
-      { lh: -17, rh: 2, lhFinger: 5, durBeats: 0.5 },
-      { lh: -10, rh: 4, lhFinger: 2, durBeats: 1.5 },
+      { lh: -17, rh: 2, lhFinger: 5, durBeats: 1 },
+      { lh: -10, rh: 4, lhFinger: 2, durBeats: 1 },
       { lh: -20, rh: -5, lhFinger: 5, durBeats: 3 },
     ],
   },
@@ -375,9 +375,9 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
     steps: [
       { lh: -13 + 1, rh: 2, lhFinger: 1, durBeats: 0.5 }, // -12 (C3) < D4(+2)
       { rh: 4, durBeats: 0.5 },
-      { lh: -22, rh: 7, lhFinger: 5, durBeats: 1.5 },
+      { lh: -22, rh: 7, lhFinger: 5, durBeats: 1 },
       { lh: -15, rh: 2, lhFinger: 1, durBeats: 1 },
-      { lh: -12, rh: 4, lhFinger: 3, durBeats: 3.5 },
+      { lh: -12, rh: 0, lhFinger: 3, durBeats: 3.5 },
     ],
   },
   qhc_arp5: {
@@ -386,7 +386,7 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
       { lh: -19, rh: 0, lhFinger: 5, durBeats: 0.5 },
       { lh: -12, rh: 2, lhFinger: 1, durBeats: 0.5 },
       { lh: -7, rh: 4, lhFinger: 1, durBeats: 1 },
-      { lh: -17, rh: 7, lhFinger: 5, durBeats: 0.5 },
+      { lh: -17, rh: 7, lhFinger: 5, durBeats: 1 },
       { lh: -10, rh: 9, lhFinger: 2, durBeats: 1 },
       { rh: 7, durBeats: 2 },
     ],
@@ -419,8 +419,8 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
   qhc_arp8: {
     id: 'qhc_arp8',
     steps: [
-      { lh: -15, rh: -5, lhFinger: 5, durBeats: 0.5 },
-      { lh: -19, rh: 4, lhFinger: 5, durBeats: 1.5 },
+      { lh: -15, rh: 7, lhFinger: 5, durBeats: 1 },
+      { lh: -19, rh: 4, lhFinger: 5, durBeats: 1 },
       { lh: -12, rh: 2, lhFinger: 1, durBeats: 1 },
       { lh: -17, rh: 2, lhFinger: 5, durBeats: 1 },
       { lh: -12, rh: 0, lhFinger: 1, durBeats: 3.5 },
@@ -489,8 +489,8 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
       { rh: 7, durBeats: 0.5 },
       { rh: 7, durBeats: 0.5 },
       { rh: 4, durBeats: 1 },
-      { lh: -19, rh: 2, durBeats: 0.5 },
-      { rh: 4, durBeats: 1.5 },
+      { lh: -19, rh: 2, durBeats: 1 },
+      { rh: 4, durBeats: 1 },
       { lh: -15, rh: -3, durBeats: 3 },
     ],
   },
@@ -499,7 +499,7 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
     steps: [
       { rh: 2, durBeats: 0.5 },
       { rh: 4, durBeats: 0.5 },
-      { lh: -22, rh: 7, durBeats: 1.5 },
+      { lh: -22, rh: 7, durBeats: 1 },
       { rh: 4, durBeats: 1 },
       { lh: -17, rh: 2, durBeats: 3.5 },
     ],
@@ -510,8 +510,8 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
       { rh: 7, durBeats: 0.5 },
       { rh: 7, durBeats: 0.5 },
       { rh: 4, durBeats: 1 },
-      { lh: -19, rh: 2, durBeats: 0.5 },
-      { rh: 4, durBeats: 1.5 },
+      { lh: -19, rh: 2, durBeats: 1 },
+      { rh: 4, durBeats: 1 },
       { lh: -20, rh: -5, durBeats: 3 },
     ],
   },
@@ -520,9 +520,9 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
     steps: [
       { rh: 2, durBeats: 0.5 },
       { rh: 4, durBeats: 0.5 },
-      { lh: -22, rh: 7, durBeats: 1.5 },
+      { lh: -22, rh: 7, durBeats: 1 },
       { rh: 2, durBeats: 1 },
-      { lh: -12, rh: 4, durBeats: 3.5 },
+      { lh: -12, rh: 0, durBeats: 3.5 },
     ],
   },
   qhc_both5: {
@@ -531,7 +531,7 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
       { lh: -19, rh: 0, durBeats: 0.5 },
       { rh: 2, durBeats: 0.5 },
       { rh: 4, durBeats: 1 },
-      { lh: -17, rh: 7, durBeats: 0.5 },
+      { lh: -17, rh: 7, durBeats: 1 },
       { rh: 9, durBeats: 1 },
       { rh: 7, durBeats: 2 },
     ],
@@ -564,8 +564,8 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
   qhc_both8: {
     id: 'qhc_both8',
     steps: [
-      { rh: -5, durBeats: 0.5 },
-      { lh: -19, rh: 4, durBeats: 1.5 },
+      { rh: 7, durBeats: 1 },
+      { lh: -19, rh: 4, durBeats: 1 },
       { rh: 2, durBeats: 1 },
       { lh: -17, rh: 2, durBeats: 1 },
       { lh: -12, rh: 0, durBeats: 3.5 },
