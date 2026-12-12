@@ -681,4 +681,22 @@ describe('人体工学指法引擎 v2（10 对解剖跨度、短指避黑、二�
       }
     }
   });
+
+  it('全部 19 套内置曲谱的乐句总拍数均严格对齐整数拍网格，杜绝全曲连播小节间异常停顿', () => {
+    for (const [pieceId, piece] of Object.entries(BLIND_PIECES)) {
+      const isTripleEighth = piece.songId === 'fur_elise';
+      for (let idx = 0; idx < piece.phraseIds.length; idx += 1) {
+        const phraseId = piece.phraseIds[idx]!;
+        const phrase = SONG_PHRASES[phraseId]!;
+        const sum = phrase.steps.reduce((acc, s) => acc + s.durBeats, 0);
+        // 4/4 或 3/4 曲目每句必须对齐整四分拍（2 的倍数）；3/8 拍（致爱丽丝）除第 1 句带 2 个弱起十六分外皆对齐 3 的倍数
+        if (isTripleEighth) {
+          const expectedRem = idx === 0 ? 2 : 0;
+          expect(sum % 3, `${pieceId}/${phraseId} sum=${sum}`).toBe(expectedRem);
+        } else {
+          expect(sum % 2, `${pieceId}/${phraseId} sum=${sum}`).toBe(0);
+        }
+      }
+    }
+  });
 });
