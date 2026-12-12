@@ -19,10 +19,19 @@ import { generateTestRound } from './test-round';
 import type { GenerateContext, Question } from './types';
 
 export { resetPickState } from './shared';
-export { clearBlindLevelScopes, generateCustomMidiBlindPlay } from './blindplay';
+export {
+  clearBlindLevelScopes,
+  generateCustomMidiBlindPlay,
+  generateOpenRepertoireBlindPlay,
+} from './blindplay';
 export type { GenerateContext, Question } from './types';
 
-function dispatch(mod: ModuleDef, level: LevelDef, levelIdx: number, ctx: GenerateContext): Question {
+function dispatch(
+  mod: ModuleDef,
+  level: LevelDef,
+  levelIdx: number,
+  ctx: GenerateContext,
+): Question | null {
   switch (level.kind) {
     case 'compare':
       return generateCompare(mod, level, levelIdx, ctx);

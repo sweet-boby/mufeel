@@ -1057,4 +1057,132 @@ export const en: Dict = {
   'song.iLoveYou': 'I Love You (Cole Porter)',
   'song.rainbow': 'Somewhere Over the Rainbow',
   'song.willowWeep': 'Willow Weep for Me',
+
+  // ── GitHub POP909 Open-Source Repertoire (All 909 Songs) ───────────────────
+  'module.blindplay.pop909Title':
+    '🎹 GitHub POP909 Open-Source Piano Repertoire (All 909 Songs)',
+  'module.blindplay.pop909Sub':
+    '100% unmodified 3-track studio MIDIs (MELODY + BRIDGE + PIANO + CC64 sustain pedal), dynamically sliced along beat_midi.txt barlines into 1 / 2 / 4 / 8-bar ear-to-hand drills.',
+  'module.blindplay.pop909Badge': 'GitHub POP909 Raw Multi-Track',
+  'module.blindplay.pop909PerQuizBarsFirst': '{n} bar/phrase',
+  'module.blindplay.pop909PerQuizBars': '{n} bars',
+  'module.blindplay.pop909ModeFollow': 'Follow Song',
+  'module.blindplay.pop909ModePhrase': 'Phrase Drill',
+  'module.blindplay.pop909SearchPlaceholder':
+    'Search all 909 songs by title, artist, or 3-digit ID (e.g. 516 / Jay Chou)',
+  'module.blindplay.pop909ArtistFilterLabel': 'Quick artist filter',
+  'module.blindplay.pop909FilterAll': 'All ({n})',
+  'module.blindplay.pop909FilterPracticed': 'Practiced',
+  'module.blindplay.pop909Artist.jaychou': 'Jay Chou',
+  'module.blindplay.pop909Artist.jjlin': 'JJ Lin',
+  'module.blindplay.pop909Artist.eason': 'Eason Chan',
+  'module.blindplay.pop909Artist.teresa': 'Teresa Teng',
+  'module.blindplay.pop909Artist.faye': 'Faye Wong',
+  'module.blindplay.pop909Artist.jacky': 'Jacky Cheung',
+  'module.blindplay.pop909Artist.stefanie': 'Stefanie Sun',
+  'module.blindplay.pop909Artist.mayday': 'Mayday',
+  'module.blindplay.pop909Loading': 'Loading 909-song open repertoire index…',
+  'module.blindplay.pop909LoadError': 'Could not load repertoire index.',
+  'module.blindplay.pop909NoMatch':
+    'No matching songs found — try another title, artist, or ID.',
+  'module.blindplay.pop909Bars': '{n} bars',
+  'module.blindplay.pop909SliceChip': '{n} bars/phrase',
+  'module.blindplay.pop909MasteredCount': '{done} clean',
+  'module.blindplay.pop909ShowingCount': 'Showing {shown} of {total} songs',
+  'module.blindplay.pop909ShowMore': 'Show more',
+  'blindplay.barsPerPhraseLabel': 'Bars per phrase',
+  'blindplay.barsPerPhraseShort': '{n}-bar',
+  'blindplay.repertoire.barSingle': 'Bar {bar}',
+  'blindplay.repertoire.barRange': 'Bar {start}–{end}',
+  'blindplay.repertoire.roleBridge': 'Intro/Bridge',
+  'blindplay.repertoire.roleAccomp': 'Piano Segment',
+  'blindplay.repertoire.loadingSong': 'Loading raw multi-track MIDI & bar annotations…',
+  'blindplay.repertoire.loadFailed': 'Failed to load repertoire MIDI',
+  'blindplay.repertoire.retry': 'Retry',
+  'module.blindplay.section.pop909Starter':
+    'Stage 1 · Classic Mandopop Starters (Raw POP909 Multi-Track · 2-Bar Slices)',
+  'module.blindplay.section.pop909Jay':
+    'Stage 2 · Jay Chou Studio Anthology (Raw POP909 3-Track Piano)',
+  'module.blindplay.section.pop909Mandopop':
+    'Stage 3 · Mandopop Ballads & Two-Hand Advancement (Raw POP909)',
+  'module.blindplay.level.pop640Tianmimi.name':
+    'Teresa Teng — Tian Mi Mi · POP909 #640 Raw Multi-Track',
+  'module.blindplay.level.pop640Tianmimi.hint':
+    'Bright D-major pentatonic vocal line with live original POP909 piano & bridge accompaniment.',
+  'module.blindplay.level.pop905Xiaocheng.name':
+    'Teresa Teng — Small Town Story · POP909 #905 Raw Multi-Track',
+  'module.blindplay.level.pop905Xiaocheng.hint':
+    'Smooth stepwise pentatonic phrasing in 2-bar breaths — ideal for eyes-free key spacing.',
+  'module.blindplay.level.pop526Yueliang.name':
+    'The Moon Represents My Heart · POP909 #526 Raw Multi-Track',
+  'module.blindplay.level.pop526Yueliang.hint':
+    'Expressive legato ballad over warm pedaled arpeggios from the original studio MIDI.',
+  'module.blindplay.level.pop428Wozhizaihu.name':
+    'Teresa Teng — I Only Care About You · POP909 #428 Raw Multi-Track',
+  'module.blindplay.level.pop428Wozhizaihu.hint':
+    'Lyrical verse-to-chorus contour combining stepwise motion and expressive sixth leaps.',
+  'module.blindplay.level.pop893Danyuan.name':
+    'Faye Wong — Wishing We Last Forever · POP909 #893 Raw Multi-Track',
+  'module.blindplay.level.pop893Danyuan.hint':
+    'Poetic pentatonic melody supported by translucent original piano voicings.',
+  'module.blindplay.level.pop702Jiandanai.name':
+    'Jay Chou — Simple Love · POP909 #702 Raw Multi-Track',
+  'module.blindplay.level.pop702Jiandanai.hint':
+    'Upbeat syncopated eighth-note groove — switchable between 1 / 2 / 4 / 8 bars or two hands anytime.',
+  'module.blindplay.level.pop516Qingtian.name':
+    'Jay Chou — Sunny Day (Qingtian) · POP909 #516 Raw Multi-Track',
+  'module.blindplay.level.pop516Qingtian.hint':
+    'Complete 77-bar G-major original 3-track studio MIDI from iconic intro through chorus.',
+  'module.blindplay.level.pop074Dongfengpo.name':
+    'Jay Chou — East Wind Breaks (Dongfengpo) · POP909 #074 Raw Multi-Track',
+  'module.blindplay.level.pop074Dongfengpo.hint':
+    '94-bar China-wind pentatonic classic featuring authentic BRIDGE counter-melodies.',
+  'module.blindplay.level.pop757Juhuatai.name':
+    'Jay Chou — Chrysanthemum Terrace · POP909 #757 Raw Multi-Track',
+  'module.blindplay.level.pop757Juhuatai.hint':
+    'Lyrical F-major ballad training B♭ black-key touch landmarks and sweeping chorus phrases.',
+  'module.blindplay.level.pop761Pugongying.name':
+    'Jay Chou — Dandelion Promise · POP909 #761 Raw Multi-Track',
+  'module.blindplay.level.pop761Pugongying.hint':
+    'Singing piano-led ballad with rich original POP909 accompaniment textures.',
+  'module.blindplay.level.pop063Mimi.name':
+    'Jay Chou — Secret · POP909 #063 (4-Bar Phrases)',
+  'module.blindplay.level.pop063Mimi.hint':
+    '4-bar extended phrase memory drill with smooth position shifts across registers.',
+  'module.blindplay.level.pop292Yequ.name':
+    'Jay Chou — Nocturne · POP909 #292 (Two-Hand Ensemble)',
+  'module.blindplay.level.pop292Yequ.hint':
+    'Iconic minor-key pop classic opening in two-hand melody + bass coordination.',
+  'module.blindplay.level.pop714Hongdou.name':
+    'Faye Wong — Red Bean · POP909 #714 Raw Multi-Track',
+  'module.blindplay.level.pop714Hongdou.hint':
+    'Delicate syncopations nestled inside lush seventh-chord piano voicings.',
+  'module.blindplay.level.pop220Shinian.name':
+    'Eason Chan — Ten Years (Shinian) · POP909 #220 Raw Multi-Track',
+  'module.blindplay.level.pop220Shinian.hint':
+    'Builds from intimate low verse register to soaring chorus across the keyboard.',
+  'module.blindplay.level.pop609Aiqing.name':
+    'Eason Chan — Love Transfer · POP909 #609 (4-Bar Phrases)',
+  'module.blindplay.level.pop609Aiqing.hint':
+    'Flowing sixteenth-note narrative lines over descending harmonic sequences.',
+  'module.blindplay.level.pop210Yongqi.name':
+    'Fish Leong — Courage · POP909 #210 Raw Multi-Track',
+  'module.blindplay.level.pop210Yongqi.hint':
+    'Clear major-key melodic arcs with balanced studio piano accompaniment.',
+  'module.blindplay.level.pop019Yiqiannian.name':
+    'JJ Lin — A Thousand Years Later · POP909 #019 (4-Bar Phrases)',
+  'module.blindplay.level.pop019Yiqiannian.hint':
+    'Grand piano ballad in 4-bar phrases to stretch tonal memory and phrasing.',
+  'module.blindplay.level.pop149Xiulian.name':
+    'JJ Lin — Practice Love · POP909 #149 (Two-Hand Ensemble)',
+  'module.blindplay.level.pop149Xiulian.hint':
+    'Two-hand pop harmony workout — toggle RH/LH anytime for hands-separate practice.',
+  'module.blindplay.level.pop684Turan.name':
+    'Mayday — Suddenly Missing You · POP909 #684 (4-Bar Phrases)',
+  'module.blindplay.level.pop684Turan.hint':
+    'Wide dynamic arc from intimate verse whispers to anthemic chorus leaps.',
+  'module.blindplay.level.pop412Chengdu.name':
+    'Zhao Lei — Chengdu · POP909 #412 (Two-Hand Ensemble)',
+  'module.blindplay.level.pop412Chengdu.hint':
+    'Warm folk-ballad two-hand finale — or pick any of the 909 songs in the browser above.',
 };

@@ -1040,4 +1040,110 @@ export const zh: Dict = {
   'song.iLoveYou': '《I Love You》（Cole Porter）',
   'song.rainbow': '《飞越彩虹》',
   'song.willowWeep': '《Willow Weep for Me》',
+
+  // ── GitHub POP909 开源原版钢琴曲库（909 首） ───────────────────────────────
+  'module.blindplay.pop909Title': '🎹 GitHub POP909 开源原版钢琴曲库（全部 909 首）',
+  'module.blindplay.pop909Sub':
+    '100% 原始未修改三轨 MIDI（人声主旋律 + 副旋律 + 双手钢琴伴奏 + 真实踏板），按 beat_midi.txt 小节线实时切分为 1 / 2 / 4 / 8 小节渐进盲弹题。',
+  'module.blindplay.pop909Badge': 'GitHub POP909 原谱分轨',
+  'module.blindplay.pop909PerQuizBarsFirst': '每题 {n} 小节',
+  'module.blindplay.pop909PerQuizBars': '{n} 小节',
+  'module.blindplay.pop909ModeFollow': '跟弹全曲',
+  'module.blindplay.pop909ModePhrase': '分句精练',
+  'module.blindplay.pop909SearchPlaceholder':
+    '搜索全部 909 首原版曲目：输入歌名、歌手或编号（如 周杰伦 / 晴天 / 516）',
+  'module.blindplay.pop909ArtistFilterLabel': '按歌手快速筛选',
+  'module.blindplay.pop909FilterAll': '全部 ({n})',
+  'module.blindplay.pop909FilterPracticed': '已练过',
+  'module.blindplay.pop909Artist.jaychou': '周杰伦',
+  'module.blindplay.pop909Artist.jjlin': '林俊杰',
+  'module.blindplay.pop909Artist.eason': '陈奕迅',
+  'module.blindplay.pop909Artist.teresa': '邓丽君',
+  'module.blindplay.pop909Artist.faye': '王菲',
+  'module.blindplay.pop909Artist.jacky': '张学友',
+  'module.blindplay.pop909Artist.stefanie': '孙燕姿',
+  'module.blindplay.pop909Artist.mayday': '五月天',
+  'module.blindplay.pop909Loading': '正在读取 909 首开源曲库目录…',
+  'module.blindplay.pop909LoadError': '读取曲库目录失败，请重试。',
+  'module.blindplay.pop909NoMatch': '没有匹配的曲目，换个歌名、歌手或编号试试。',
+  'module.blindplay.pop909Bars': '{n} 小节',
+  'module.blindplay.pop909SliceChip': '每句 {n} 小节',
+  'module.blindplay.pop909MasteredCount': '已掌握 {done} 句',
+  'module.blindplay.pop909ShowingCount': '当前显示 {shown} / {total} 首原谱曲目',
+  'module.blindplay.pop909ShowMore': '显示更多',
+  'blindplay.barsPerPhraseLabel': '每句切分小节数',
+  'blindplay.barsPerPhraseShort': '{n}小节',
+  'blindplay.repertoire.barSingle': '第 {bar} 小节',
+  'blindplay.repertoire.barRange': '第 {start}–{end} 小节',
+  'blindplay.repertoire.roleBridge': '前奏/间奏',
+  'blindplay.repertoire.roleAccomp': '钢琴伴奏段',
+  'blindplay.repertoire.loadingSong': '正在加载原始多轨 MIDI 与小节标注…',
+  'blindplay.repertoire.loadFailed': '加载曲库 MIDI 失败',
+  'blindplay.repertoire.retry': '重试',
+  'module.blindplay.section.pop909Starter':
+    '第一阶 · 华语经典慢歌入门（POP909 原始多轨 MIDI · 2 小节切分）',
+  'module.blindplay.section.pop909Jay':
+    '第二阶 · 周杰伦原谱钢琴精选（POP909 原始三轨录音室分轨）',
+  'module.blindplay.section.pop909Mandopop':
+    '第三阶 · 华语时代金曲进阶（POP909 原始多轨 · 长句与双手合奏）',
+  'module.blindplay.level.pop640Tianmimi.name': '邓丽君《甜蜜蜜》· POP909 #640 原版分轨',
+  'module.blindplay.level.pop640Tianmimi.hint':
+    'D 大调明快五声主旋律，右手盲弹原曲人声轨，系统实时叠加原谱钢琴与副旋律伴奏。',
+  'module.blindplay.level.pop905Xiaocheng.name': '邓丽君《小城故事》· POP909 #905 原版分轨',
+  'module.blindplay.level.pop905Xiaocheng.hint':
+    '流畅级进五声线条，每 2 小节一呼吸，最适合建立不看琴键的手指步距感。',
+  'module.blindplay.level.pop526Yueliang.name': '《月亮代表我的心》· POP909 #526 原版分轨',
+  'module.blindplay.level.pop526Yueliang.hint':
+    '宽广抒情连奏慢歌，聆听原谱半踏板琶音托底下的旋律起伏与落音。',
+  'module.blindplay.level.pop428Wozhizaihu.name': '邓丽君《我只在乎你》· POP909 #428 原版分轨',
+  'module.blindplay.level.pop428Wozhizaihu.hint':
+    '叙事感十足的流行主副歌推进，练习大小度级进与六度跳进盲摸定位。',
+  'module.blindplay.level.pop893Danyuan.name': '王菲《但愿人长久》· POP909 #893 原版分轨',
+  'module.blindplay.level.pop893Danyuan.hint':
+    '清透温润的古风流行线条，随原版多轨伴奏感受乐句呼吸。',
+  'module.blindplay.level.pop702Jiandanai.name': '周杰伦《简单爱》· POP909 #702 原版分轨',
+  'module.blindplay.level.pop702Jiandanai.hint':
+    '轻快律动八分切分旋律，支持随时在顶部一键切换 1 / 2 / 4 / 8 小节或双手模式。',
+  'module.blindplay.level.pop516Qingtian.name': '周杰伦《晴天》· POP909 #516 原版分轨',
+  'module.blindplay.level.pop516Qingtian.hint':
+    'G 大调经典前奏间奏与主副歌原版三轨 MIDI，零删减还原完整 77 小节。',
+  'module.blindplay.level.pop074Dongfengpo.name': '周杰伦《东风破》· POP909 #074 原版分轨',
+  'module.blindplay.level.pop074Dongfengpo.hint':
+    '国风五声经典 94 小节完整原谱，体验副旋律 BRIDGE 与主旋律交织。',
+  'module.blindplay.level.pop757Juhuatai.name': '周杰伦《菊花台》· POP909 #757 原版分轨',
+  'module.blindplay.level.pop757Juhuatai.hint':
+    'F 大调深情慢板，含降 B 黑键支点盲摸定位与宽广副歌高潮。',
+  'module.blindplay.level.pop761Pugongying.name': '周杰伦《蒲公英的约定》· POP909 #761 原版分轨',
+  'module.blindplay.level.pop761Pugongying.hint':
+    '极具钢琴歌唱性的校园抒情名曲，原谱钢琴织体温暖细腻。',
+  'module.blindplay.level.pop063Mimi.name': '周杰伦《不能说的秘密》· POP909 #063（4 小节长句）',
+  'module.blindplay.level.pop063Mimi.hint':
+    '进阶 4 小节整句听记跟弹，考验完整乐思记忆与跨把位平滑换指。',
+  'module.blindplay.level.pop292Yequ.name': '周杰伦《夜曲》· POP909 #292（原谱双手合奏）',
+  'module.blindplay.level.pop292Yequ.hint':
+    '小调流行经典，默认开启双手（右手主旋律 + 左手原谱低音根音对位）。',
+  'module.blindplay.level.pop714Hongdou.name': '王菲《红豆》· POP909 #714 原版分轨',
+  'module.blindplay.level.pop714Hongdou.hint':
+    '细腻切分与连音呼吸，在丰满七和弦原谱伴奏中听准每一个旋律音级。',
+  'module.blindplay.level.pop220Shinian.name': '陈奕迅《十年》· POP909 #220 原版分轨',
+  'module.blindplay.level.pop220Shinian.hint':
+    '从低音区沉稳叙事一路推进至高音副歌，训练大跨度八度内盲摸手感。',
+  'module.blindplay.level.pop609Aiqing.name': '陈奕迅《爱情转移》· POP909 #609（4 小节长句）',
+  'module.blindplay.level.pop609Aiqing.hint':
+    '绵密十六分叙事走句配经典下行和声进行，4 小节连续听记实战。',
+  'module.blindplay.level.pop210Yongqi.name': '梁静茹《勇气》· POP909 #210 原版分轨',
+  'module.blindplay.level.pop210Yongqi.hint':
+    '抒情大调标准级进与跳进结合，原版钢琴伴奏声部层次极清晰。',
+  'module.blindplay.level.pop019Yiqiannian.name': '林俊杰《一千年以后》· POP909 #019（4 小节长句）',
+  'module.blindplay.level.pop019Yiqiannian.hint':
+    '大气钢琴抒情曲风，4 小节长乐句训练调性记忆与情绪推进。',
+  'module.blindplay.level.pop149Xiulian.name': '林俊杰《修炼爱情》· POP909 #149（原谱双手合奏）',
+  'module.blindplay.level.pop149Xiulian.hint':
+    '双手配合原版复杂流行和声走向，可随时切回单手分练再合手。',
+  'module.blindplay.level.pop684Turan.name': '五月天《突然好想你》· POP909 #684（4 小节长句）',
+  'module.blindplay.level.pop684Turan.hint':
+    '从轻柔主歌到爆发力副歌的动态跨度盲弹训练。',
+  'module.blindplay.level.pop412Chengdu.name': '赵雷《成都》· POP909 #412（原谱双手合奏）',
+  'module.blindplay.level.pop412Chengdu.hint':
+    '温暖民谣律动双手终极合奏，亦可前往顶部 909 首完整曲库任选心仪歌曲。',
 };

@@ -2,7 +2,7 @@
  * 模块页：一关一关的阶梯，带进度圆环、筹码与解锁状态。
  */
 
-import { useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX } from 'react';
+import { useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX } from 'react';
 import { moduleById, type LevelDef } from '../../course/curriculum';
 import {
   BLIND_PIECES,
@@ -11,6 +11,8 @@ import {
   INTERVALS,
   TEXT_NOTATION_PRESETS,
   type MidiInspection,
+  type OpenRepertoireSongMeta,
+  type RepertoireBarsPerPhrase,
   type TextNotationFormat,
   type TextNotationPresetDef,
 } from '@yuegan/core';
@@ -28,6 +30,15 @@ import {
   subscribeCustomMidi,
 } from '../../infrastructure/midi/custom-midi-store';
 import * as Progress from '../../infrastructure/progress';
+import {
+  getPreferredBarsPerPhrase,
+  getPreferredRepertoireScope,
+  pop909PieceId,
+  retryPop909Catalog,
+  setPreferredBarsPerPhrase,
+  setPreferredRepertoireScope,
+  usePop909Catalog,
+} from '../../infrastructure/repertoire/open-repertoire-store';
 import { Ring, TopBar, formatPct, moduleColor } from '../components/Chrome';
 import { go, useProgressVersion } from '../hooks';
 
@@ -41,16 +52,94 @@ interface PendingMidiDraft {
   readonly richChords: boolean;
 }
 
+type ArtistFilterId =
+  | 'all'
+  | 'jaychou'
+  | 'jjlin'
+  | 'eason'
+  | 'teresa'
+  | 'faye'
+  | 'jacky'
+  | 'stefanie'
+  | 'mayday'
+  | 'practiced';
+
+const ARTIST_FILTERS: readonly {
+  readonly id: ArtistFilterId;
+  readonly labelKey: string;
+  readonly matchArtist?: string;
+}[] = [
+  { id: 'all', labelKey: 'module.blindplay.pop909FilterAll' },
+  { id: 'jaychou', labelKey: 'module.blindplay.pop909Artist.jaychou', matchArtist: '\u5468\u6770\u4f26' },
+  { id: 'jjlin', labelKey: 'module.blindplay.pop909Artist.jjlin', matchArtist: '\u6797\u4fca\u6770' },
+  { id: 'eason', labelKey: 'module.blindplay.pop909Artist.eason', matchArtist: '\u9648\u5955\u8fc5' },
+  { id: 'teresa', labelKey: 'module.blindplay.pop909Artist.teresa', matchArtist: '\u9093\u4e3d\u541b' },
+  { id: 'faye', labelKey: 'module.blindplay.pop909Artist.faye', matchArtist: '\u738b\u83f2' },
+  { id: 'jacky', labelKey: 'module.blindplay.pop909Artist.jacky', matchArtist: '\u5f20\u5b66\u53cb' },
+  { id: 'stefanie', labelKey: 'module.blindplay.pop909Artist.stefanie', matchArtist: '\u5b59\u71d5\u59ff' },
+  { id: 'mayday', labelKey: 'module.blindplay.pop909Artist.mayday', matchArtist: '\u4e94\u6708\u5929' },
+  { id: 'practiced', labelKey: 'module.blindplay.pop909FilterPracticed' },
+];
+
+const REPERTOIRE_BAR_OPTIONS: readonly RepertoireBarsPerPhrase[] = [1, 2, 4, 8];
+const REPERTOIRE_PAGE_STEP = 36;
+
+function formatRepertoireKey(rawKey: string | undefined): string | null {
+  if (rawKey === undefined || rawKey.trim().length === 0 || rawKey === 'N') {
+    return null;
+  }
+  return rawKey.replace(':maj', '').replace(':min', 'm');
+}
+
+function isSongPracticed(songId: string): boolean {
+  const rec = Progress.getBlindPieceRecord(pop909PieceId(songId));
+  return rec.bestAccuracyPct > 0 || Object.keys(rec.phraseMastery).length > 0;
+}
+
 export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
   const t = useT();
   useProgressVersion();
   const customMidiList = useSyncExternalStore(subscribeCustomMidi, getCustomMidiSnapshot);
+  const pop909Catalog = usePop909Catalog();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [pendingMidi, setPendingMidi] = useState<PendingMidiDraft | null>(null);
   const [notationOpen, setNotationOpen] = useState(false);
   const [notationTitle, setNotationTitle] = useState('');
   const [notationFormat, setNotationFormat] = useState<TextNotationFormat>('auto');
+  const [repQuery, setRepQuery] = useState('');
+  const [repArtistFilter, setRepArtistFilter] = useState<ArtistFilterId>('all');
+  const [repVisibleCount, setRepVisibleCount] = useState(REPERTOIRE_PAGE_STEP);
+
+  const preferredBars = getPreferredBarsPerPhrase();
+  const preferredScope = getPreferredRepertoireScope();
+
+  const filteredPop909Songs = useMemo((): readonly OpenRepertoireSongMeta[] => {
+    if (moduleId !== 'blindplay' || pop909Catalog.songs.length === 0) {
+      return [];
+    }
+    const q = repQuery.trim().toLowerCase();
+    const activeFilter = ARTIST_FILTERS.find((f) => f.id === repArtistFilter);
+    return pop909Catalog.songs.filter((song) => {
+      if (repArtistFilter === 'practiced' && !isSongPracticed(song.id)) {
+        return false;
+      }
+      if (
+        activeFilter?.matchArtist !== undefined &&
+        !song.artist.includes(activeFilter.matchArtist)
+      ) {
+        return false;
+      }
+      if (q.length === 0) {
+        return true;
+      }
+      return (
+        song.id.toLowerCase().includes(q) ||
+        song.title.toLowerCase().includes(q) ||
+        song.artist.toLowerCase().includes(q)
+      );
+    });
+  }, [moduleId, pop909Catalog.songs, repArtistFilter, repQuery]);
   const formatPresetNotation = (preset: TextNotationPresetDef): string => {
     if (preset.id === 'songbie') {
       return preset.notation
@@ -211,11 +300,38 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
           : level.hands === 'lh'
             ? 'blindplay.handLeft'
             : 'blindplay.handBoth';
-      const phraseCount = BLIND_PIECES[level.pieceId]?.phraseIds.length ?? 0;
       const scopeKey =
         level.defaultScope === 'follow' || level.defaultScope === 'full'
           ? 'module.blindplay.chipFullSong'
           : 'module.blindplay.chipPhraseMode';
+      if (level.pop909Id !== undefined) {
+        const popMeta = pop909Catalog.byId.get(level.pop909Id);
+        const rec = Progress.getBlindPieceRecord(level.pieceId);
+        const bars = rec.barsPerPhrase ?? level.barsPerPhrase ?? preferredBars;
+        const chips = [
+          `POP909 #${level.pop909Id}`,
+          t(scopeKey),
+          t(handKey),
+          t('module.blindplay.pop909SliceChip', { n: bars }),
+        ];
+        if (popMeta?.barCount !== undefined && popMeta.barCount > 0) {
+          chips.push(t('module.blindplay.pop909Bars', { n: popMeta.barCount }));
+        }
+        const mastered = Object.values(rec.phraseMastery).filter((v) => v === 1).length;
+        if (mastered > 0) {
+          chips.push(t('module.blindplay.pop909MasteredCount', { done: mastered }));
+        }
+        if (rec.bestTier !== null && rec.bestAccuracyPct > 0) {
+          chips.push(
+            t('module.blindplay.chipBest', {
+              tier: t(`blindplay.tier.${rec.bestTier}`),
+              acc: rec.bestAccuracyPct,
+            }),
+          );
+        }
+        return chips;
+      }
+      const phraseCount = BLIND_PIECES[level.pieceId]?.phraseIds.length ?? 0;
       const chips = [t(scopeKey), t(handKey), t('module.blindplay.chipPhrases', { n: phraseCount })];
       const rec = Progress.getBlindPieceRecord(level.pieceId);
       const mastered = Object.values(rec.phraseMastery).filter((v) => v === 1).length;
@@ -261,6 +377,182 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
         <strong>{t('module.howToList')} · </strong>
         {t(mod.tipKey)}
       </div>
+
+      {moduleId === 'blindplay' ? (
+        <section className="card pop909-browser" aria-label={t('module.blindplay.pop909Title')}>
+          <div className="pop909-head">
+            <div>
+              <h2 className="pop909-title">{t('module.blindplay.pop909Title')}</h2>
+              <p className="tiny muted pop909-sub">{t('module.blindplay.pop909Sub')}</p>
+            </div>
+            <div className="pop909-slice-controls">
+              <div className="blind-seg" role="group" aria-label={t('blindplay.barsPerPhraseLabel')}>
+                {REPERTOIRE_BAR_OPTIONS.map((bars) => (
+                  <button
+                    key={bars}
+                    type="button"
+                    className={preferredBars === bars ? 'blind-seg-btn active' : 'blind-seg-btn'}
+                    onClick={() => setPreferredBarsPerPhrase(bars)}
+                  >
+                    {bars === 1
+                      ? t('module.blindplay.pop909PerQuizBarsFirst', { n: bars })
+                      : t('module.blindplay.pop909PerQuizBars', { n: bars })}
+                  </button>
+                ))}
+              </div>
+              <div className="blind-seg" role="group" aria-label={t('blindplay.scopeLabel')}>
+                {(['follow', 'phrase'] as const).map((sc) => (
+                  <button
+                    key={sc}
+                    type="button"
+                    className={preferredScope === sc ? 'blind-seg-btn active' : 'blind-seg-btn'}
+                    onClick={() => setPreferredRepertoireScope(sc)}
+                  >
+                    {t(
+                      sc === 'follow'
+                        ? 'module.blindplay.pop909ModeFollow'
+                        : 'module.blindplay.pop909ModePhrase',
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="pop909-search-row">
+            <input
+              type="search"
+              className="pop909-search-input"
+              placeholder={t('module.blindplay.pop909SearchPlaceholder')}
+              aria-label={t('module.blindplay.pop909SearchPlaceholder')}
+              value={repQuery}
+              onChange={(e) => {
+                setRepQuery(e.target.value);
+                setRepVisibleCount(REPERTOIRE_PAGE_STEP);
+              }}
+            />
+            {repQuery.length > 0 ? (
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => {
+                  setRepQuery('');
+                  setRepVisibleCount(REPERTOIRE_PAGE_STEP);
+                }}
+              >
+                ✕
+              </button>
+            ) : null}
+          </div>
+
+          <div className="pop909-filter-pills" role="group" aria-label={t('module.blindplay.pop909ArtistFilterLabel')}>
+            {ARTIST_FILTERS.map((filter) => {
+              const label =
+                filter.id === 'all'
+                  ? t(filter.labelKey, { n: pop909Catalog.songs.length || 909 })
+                  : t(filter.labelKey);
+              return (
+                <button
+                  key={filter.id}
+                  type="button"
+                  className={
+                    repArtistFilter === filter.id
+                      ? 'pop909-filter-pill active'
+                      : 'pop909-filter-pill'
+                  }
+                  onClick={() => {
+                    setRepArtistFilter(filter.id);
+                    setRepVisibleCount(REPERTOIRE_PAGE_STEP);
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+
+          {pop909Catalog.status === 'loading' || pop909Catalog.status === 'idle' ? (
+            <div className="pop909-empty muted tiny">{t('module.blindplay.pop909Loading')}</div>
+          ) : pop909Catalog.status === 'error' ? (
+            <div className="pop909-empty">
+              <span className="bad-text tiny">{t('module.blindplay.pop909LoadError')}</span>
+              <button type="button" className="btn small" onClick={retryPop909Catalog}>
+                {t('blindplay.repertoire.retry')}
+              </button>
+            </div>
+          ) : filteredPop909Songs.length === 0 ? (
+            <div className="pop909-empty muted tiny">{t('module.blindplay.pop909NoMatch')}</div>
+          ) : (
+            <>
+              <div className="pop909-grid">
+                {filteredPop909Songs.slice(0, repVisibleCount).map((song) => {
+                  const pieceId = pop909PieceId(song.id);
+                  const rec = Progress.getBlindPieceRecord(pieceId);
+                  const mastered = Object.values(rec.phraseMastery).filter((v) => v === 1).length;
+                  const cleanKey = formatRepertoireKey(song.key);
+                  return (
+                    <button
+                      key={song.id}
+                      type="button"
+                      className="pop909-card"
+                      onClick={() => {
+                        Progress.updateBlindPiecePrefs(pieceId, {
+                          barsPerPhrase: preferredBars,
+                          scope: preferredScope,
+                        });
+                        go(`#/practice/blindplay/pop909-${song.id}`);
+                      }}
+                    >
+                      <div className="pop909-card-top">
+                        <span className="pop909-id">#{song.id}</span>
+                        <span className="pop909-song-name">{song.title}</span>
+                        {rec.bestAccuracyPct > 0 ? (
+                          <span className="pop909-acc-badge">{rec.bestAccuracyPct}%</span>
+                        ) : null}
+                      </div>
+                      <div className="pop909-card-artist">{song.artist}</div>
+                      <div className="pop909-card-meta">
+                        {cleanKey !== null ? <span className="chip">{cleanKey}</span> : null}
+                        {song.bpm !== undefined && song.bpm > 0 ? (
+                          <span className="chip">{song.bpm} BPM</span>
+                        ) : null}
+                        {song.barCount !== undefined && song.barCount > 0 ? (
+                          <span className="chip">
+                            {t('module.blindplay.pop909Bars', { n: song.barCount })}
+                          </span>
+                        ) : null}
+                        {mastered > 0 ? (
+                          <span className="chip pop909-chip-good">
+                            ✓ {t('module.blindplay.pop909MasteredCount', { done: mastered })}
+                          </span>
+                        ) : null}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="pop909-footer">
+                <span className="tiny muted">
+                  {t('module.blindplay.pop909ShowingCount', {
+                    shown: Math.min(repVisibleCount, filteredPop909Songs.length),
+                    total: filteredPop909Songs.length,
+                  })}
+                </span>
+                {repVisibleCount < filteredPop909Songs.length ? (
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => setRepVisibleCount((c) => c + REPERTOIRE_PAGE_STEP)}
+                  >
+                    {t('module.blindplay.pop909ShowMore')}
+                  </button>
+                ) : null}
+              </div>
+            </>
+          )}
+        </section>
+      ) : null}
 
       {moduleId === 'blindplay' ? (
         <div className="blind-midi-import-bar">

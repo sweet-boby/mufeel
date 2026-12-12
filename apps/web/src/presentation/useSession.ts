@@ -30,6 +30,7 @@ import {
   type HarmonizeGradeSummary,
   type Judgment,
   type RankSequence,
+  type RepertoireBarsPerPhrase,
   type RhythmSummary,
 } from '@yuegan/core';
 import { MODULES, levelRule, moduleById } from '../course/curriculum';
@@ -37,10 +38,12 @@ import {
   clearBlindLevelScopes,
   generate,
   generateCustomMidiBlindPlay,
+  generateOpenRepertoireBlindPlay,
   resetPickState,
   type Question,
 } from '../questions';
 import {
+  setBlindLevelBarsPerPhrase,
   setBlindLevelHandFocus,
   setBlindLevelRange,
   setBlindLevelScope,
@@ -56,6 +59,11 @@ import { pianoEngine } from '../infrastructure/audio/piano-engine';
 import { getCustomMidiPiece } from '../infrastructure/midi/custom-midi-store';
 import { midiEngine } from '../infrastructure/midi/midi-engine';
 import * as Progress from '../infrastructure/progress';
+import {
+  getLoadedPop909Song,
+  loadPop909Song,
+  normalizePop909Id,
+} from '../infrastructure/repertoire/open-repertoire-store';
 import { useT } from '../i18n';
 
 export type SessionMode = 'level' | 'daily';
@@ -65,6 +73,7 @@ export interface SessionConfig {
   moduleId?: string;
   levelIdx?: number;
   customMidiId?: string;
+  pop909Id?: string;
   dailyTotal?: number;
 }
 
@@ -344,6 +353,10 @@ export interface Session {
   /** 音频是否就绪；false 时界面显示「准备音色」。 */
   audioReady: boolean;
   loadProgress: number;
+  /** 开源曲库原始 MIDI 是否仍在异步拉取解码中。 */
+  repertoireLoading: boolean;
+  repertoireError: string | null;
+  retryRepertoire: () => void;
   /** 音频就绪后由界面调用，出第一题并自动播放。 */
   start: () => void;
   started: boolean;
@@ -376,6 +389,7 @@ export interface Session {
   setBlindScope: (scope: BlindPracticeScope) => void;
   setBlindHandFocus: (handFocus: BlindHandFocus) => void;
   setBlindTempo: (tempoScale: Progress.BlindTempoScale, autoRamp?: boolean) => void;
+  setBlindBarsPerPhrase: (bars: RepertoireBarsPerPhrase) => void;
   jumpBlindToPhrase: (phraseIndex: number) => void;
   setBlindTranspose: (semitones: number) => void;
   setBlindPhraseRange: (start: number, end: number) => void;
@@ -397,6 +411,9 @@ export function useSession(cfg: SessionConfig): Session {
   const [audioReady, setAudioReady] = useState(() => pianoEngine.isReady());
   const [loadProgress, setLoadProgress] = useState(() => pianoEngine.progress);
   const [started, setStarted] = useState(() => pianoEngine.hasGesture());
+  const [repertoireLoading, setRepertoireLoading] = useState(false);
+  const [repertoireError, setRepertoireError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
   const autoTimer = useRef<number | null>(null);
   const autoLeadTimerRef = useRef<number | null>(null);
   const prevFollowSegRef = useRef<{ q: Question | null; segIdx: number }>({ q: null, segIdx: 0 });
@@ -445,12 +462,64 @@ export function useSession(cfg: SessionConfig): Session {
     dispatch({ type: 'playing', value: false });
   }, []);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // 提前静默预取目标 POP909 曲目的 .mid 与小节标注（用户在点「开始」前即完成解码缓存）
+  useEffect(() => {
+    const directId = cfg.pop909Id;
+    const levelObj =
+      cfg.mode === 'level' && cfg.moduleId !== undefined && cfg.levelIdx !== undefined
+        ? moduleById(cfg.moduleId)?.levels[cfg.levelIdx]
+        : undefined;
+    const levelPopId = levelObj?.kind === 'blindplay' ? levelObj.pop909Id : undefined;
+    const targetId = directId ?? levelPopId;
+    if (targetId === undefined) return;
+    if (getLoadedPop909Song(targetId) !== undefined) return;
+    void loadPop909Song(targetId).catch(() => undefined);
+  }, [cfg.levelIdx, cfg.mode, cfg.moduleId, cfg.pop909Id]);
+
   /** 出下一题；第一题之前不会自动播（用户还没点过，浏览器也不让出声）。 */
   const nextQuestion = useCallback(() => {
     clearAuto();
     stopPlayback();
+
+    const awaitAndRetryPop909 = (rawId: string): void => {
+      const id = normalizePop909Id(rawId);
+      setRepertoireLoading(true);
+      setRepertoireError(null);
+      void loadPop909Song(id)
+        .then(() => {
+          if (!mountedRef.current) return;
+          setRepertoireLoading(false);
+          setRepertoireError(null);
+          nextQuestion();
+        })
+        .catch((err: unknown) => {
+          if (!mountedRef.current) return;
+          setRepertoireLoading(false);
+          setRepertoireError(err instanceof Error ? err.message : String(err));
+        });
+    };
+
     let question: Question | null = null;
-    if (cfg.customMidiId !== undefined) {
+    if (cfg.pop909Id !== undefined) {
+      const mod = moduleById('blindplay');
+      const loaded = getLoadedPop909Song(cfg.pop909Id);
+      if (loaded === undefined) {
+        awaitAndRetryPop909(cfg.pop909Id);
+        return;
+      }
+      setRepertoireLoading(false);
+      setRepertoireError(null);
+      if (mod !== undefined) {
+        question = generateOpenRepertoireBlindPlay(mod, loaded, {}, ctx);
+      }
+    } else if (cfg.customMidiId !== undefined) {
       const mod = moduleById('blindplay');
       const customEntry = getCustomMidiPiece(cfg.customMidiId);
       if (mod !== undefined && customEntry !== undefined) {
@@ -472,6 +541,17 @@ export function useSession(cfg: SessionConfig): Session {
           levelIdx -= 1;
         }
       }
+      const targetLevel = moduleById(moduleId)?.levels[levelIdx];
+      if (
+        targetLevel?.kind === 'blindplay' &&
+        targetLevel.pop909Id !== undefined &&
+        getLoadedPop909Song(targetLevel.pop909Id) === undefined
+      ) {
+        awaitAndRetryPop909(targetLevel.pop909Id);
+        return;
+      }
+      setRepertoireLoading(false);
+      setRepertoireError(null);
       question = generate(moduleId, levelIdx, ctx);
     }
     if (question === null) {
@@ -483,7 +563,7 @@ export function useSession(cfg: SessionConfig): Session {
       settings.blindL3ErrorMode,
     );
     dispatch({ type: 'question', q: question, blindErrorMode });
-  }, [cfg.customMidiId, cfg.levelIdx, cfg.mode, cfg.moduleId, clearAuto, ctx, stopPlayback]);
+  }, [cfg.customMidiId, cfg.levelIdx, cfg.mode, cfg.moduleId, cfg.pop909Id, clearAuto, ctx, stopPlayback]);
 
   const play = useCallback(() => {
     const question = state.q;
@@ -579,13 +659,13 @@ export function useSession(cfg: SessionConfig): Session {
 
   // 音频就绪且用户点过「开始」之后，才出第一题并自动播放。
   useEffect(() => {
-    if (started && audioReady && state.q === null) {
+    if (started && audioReady && state.q === null && !repertoireLoading && repertoireError === null) {
       resetPickState();
       clearBlindLevelScopes();
       resetSingKeys();
       nextQuestion();
     }
-  }, [audioReady, nextQuestion, started, state.q]);
+  }, [audioReady, nextQuestion, repertoireError, repertoireLoading, started, state.q]);
 
   useEffect(() => {
     if (started && audioReady && state.q !== null && !state.everPlayed && !state.playing) {
@@ -623,7 +703,7 @@ export function useSession(cfg: SessionConfig): Session {
       }
       submittedQuestion.current = question;
       const { justCompleted } =
-        cfg.customMidiId !== undefined
+        cfg.customMidiId !== undefined || cfg.pop909Id !== undefined || question.levelIdx < 0
           ? { justCompleted: false }
           : Progress.recordAnswer(
               question.moduleId,
@@ -634,7 +714,7 @@ export function useSession(cfg: SessionConfig): Session {
             );
       dispatch({ type: 'answered', result, judgment, justCompleted, ...extra });
     },
-    [cfg.customMidiId, state.q],
+    [cfg.customMidiId, cfg.pop909Id, state.q],
   );
 
   /** 连续测试交卷：一轮一次判分，只有整轮通过才算这一「题」答对。 */
@@ -1132,6 +1212,34 @@ export function useSession(cfg: SessionConfig): Session {
     [nextQuestion, state.q],
   );
 
+  const setBlindBarsPerPhrase = useCallback(
+    (bars: RepertoireBarsPerPhrase) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'blindplay') {
+        return;
+      }
+      const oldBars = current.barsPerPhrase ?? 2;
+      let curPhraseIdx = current.phraseIndex;
+      if (current.scope === 'follow' || current.scope === 'full') {
+        const cursor = state.blindStream?.cursor ?? 0;
+        const seg = current.segments.find((s) => cursor >= s.startStep && cursor < s.endStep);
+        if (seg !== undefined) {
+          curPhraseIdx = seg.phraseIndex;
+        }
+      }
+      const mappedPhraseIdx = Math.max(0, Math.floor((curPhraseIdx * oldBars) / bars));
+      setBlindLevelBarsPerPhrase(current.levelId, bars);
+      setBlindPieceCursor(current.pieceId, mappedPhraseIdx);
+      Progress.updateBlindPiecePrefs(current.pieceId, {
+        barsPerPhrase: bars,
+        lastPhraseIndex: mappedPhraseIdx,
+      });
+      Progress.updateSettings({ blindBarsPerPhrase: bars });
+      nextQuestion();
+    },
+    [nextQuestion, state.blindStream?.cursor, state.q],
+  );
+
   const jumpBlindToPhrase = useCallback(
     (phraseIndex: number) => {
       const current = state.q;
@@ -1441,6 +1549,7 @@ export function useSession(cfg: SessionConfig): Session {
     if (
       cfg.mode === 'daily' ||
       cfg.customMidiId !== undefined ||
+      cfg.pop909Id !== undefined ||
       cfg.moduleId === undefined ||
       cfg.levelIdx === undefined
     ) {
@@ -1461,11 +1570,19 @@ export function useSession(cfg: SessionConfig): Session {
     return t(goalKey, { need: rule.need, window: rule.window, got });
   }, [cfg.levelIdx, cfg.mode, cfg.moduleId, state.answeredCount, t]);
 
+  const retryRepertoire = useCallback(() => {
+    setRepertoireError(null);
+    nextQuestion();
+  }, [nextQuestion]);
+
   return {
     state,
     question,
     audioReady,
     loadProgress,
+    repertoireLoading,
+    repertoireError,
+    retryRepertoire,
     started,
     start: () => {
       pianoEngine.unlock();
@@ -1500,6 +1617,7 @@ export function useSession(cfg: SessionConfig): Session {
     setBlindScope,
     setBlindHandFocus,
     setBlindTempo,
+    setBlindBarsPerPhrase,
     jumpBlindToPhrase,
     setBlindTranspose,
     setBlindPhraseRange,

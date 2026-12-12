@@ -21,6 +21,7 @@ import type {
   DifficultyTier,
   HarmonizeTier,
   ProgressionStyle,
+  RepertoireBarsPerPhrase,
   RhythmLevelTier,
 } from '@yuegan/core';
 
@@ -172,13 +173,17 @@ export interface SingLevel extends LevelCommon {
   readonly rounds: number;
 }
 
-/** 盲听盲弹关卡：真实钢琴曲谱分句 / 跟弹 / 独奏练习（连接电钢琴 MIDI 或键盘盲弹）。 */
+/** 盲听盲弹关卡：基于开源 POP909 原始多轨 MIDI 按小节切分或公版古典练习曲（连接电钢琴 MIDI 或键盘盲弹）。 */
 export interface BlindPlayLevel extends LevelCommon {
   readonly kind: 'blindplay';
   readonly pieceId: string;
   readonly hands: 'rh' | 'lh' | 'both';
-  /** 默认练习范围：前 7 关分句精练 ('phrase')，全曲与独奏编配默认跟弹全曲 ('follow')。 */
+  /** 默认练习范围：分句精练 ('phrase') / 跟弹全曲 ('follow') / 独奏 ('full')。 */
   readonly defaultScope?: 'phrase' | 'follow' | 'full';
+  /** 关联 GitHub `music-x-lab/POP909-Dataset` 原始 MIDI 曲目三位数编号（如 `'516'`）。 */
+  readonly pop909Id?: string;
+  /** 默认每句切分小节数（1 / 2 / 4 / 8 小节，练习中可随时动态重切）。 */
+  readonly barsPerPhrase?: RepertoireBarsPerPhrase;
 }
 
 /** 节奏与拍感关卡：按节拍器预备拍听节奏型并敲回。 */
@@ -536,27 +541,26 @@ export const MODULES: readonly ModuleDef[] = [
     window: 10,
     need: 7,
     levels: [
-      { kind: 'blindplay', id: 'qhcVerseRH', sectionKey: 'module.blindplay.section.qinghuaci', nameKey: 'module.blindplay.level.qhcVerseRH.name', hintKey: 'module.blindplay.level.qhcVerseRH.hint', pieceId: 'qhc-verse-rh', hands: 'rh', defaultScope: 'phrase' },
-      { kind: 'blindplay', id: 'qhcChorusRH', nameKey: 'module.blindplay.level.qhcChorusRH.name', hintKey: 'module.blindplay.level.qhcChorusRH.hint', pieceId: 'qhc-chorus-rh', hands: 'rh', defaultScope: 'phrase' },
-      { kind: 'blindplay', id: 'qhcBassLH', nameKey: 'module.blindplay.level.qhcBassLH.name', hintKey: 'module.blindplay.level.qhcBassLH.hint', pieceId: 'qhc-bass-lh', hands: 'lh', defaultScope: 'phrase' },
-      { kind: 'blindplay', id: 'qhcChorusOriginalA', nameKey: 'module.blindplay.level.qhcChorusOriginalA.name', hintKey: 'module.blindplay.level.qhcChorusOriginalA.hint', pieceId: 'qhc-chorus-a-rh', hands: 'rh', defaultScope: 'phrase' },
-      { kind: 'blindplay', id: 'qhcIntroBothAlt', nameKey: 'module.blindplay.level.qhcIntroBothAlt.name', hintKey: 'module.blindplay.level.qhcIntroBothAlt.hint', pieceId: 'qhc-intro-alt', hands: 'both', defaultScope: 'phrase' },
-      { kind: 'blindplay', id: 'qhcChorusBothDyad', nameKey: 'module.blindplay.level.qhcChorusBothDyad.name', hintKey: 'module.blindplay.level.qhcChorusBothDyad.hint', pieceId: 'qhc-chorus-both-c', hands: 'both', defaultScope: 'phrase' },
-      { kind: 'blindplay', id: 'qhcChorusBothOriginalA', nameKey: 'module.blindplay.level.qhcChorusBothOriginalA.name', hintKey: 'module.blindplay.level.qhcChorusBothOriginalA.hint', pieceId: 'qhc-chorus-both-a', hands: 'both', defaultScope: 'phrase' },
-      { kind: 'blindplay', id: 'qhcFullRHC', nameKey: 'module.blindplay.level.qhcFullRHC.name', hintKey: 'module.blindplay.level.qhcFullRHC.hint', pieceId: 'qhc-full-rh-c', hands: 'rh', defaultScope: 'follow' },
-      { kind: 'blindplay', id: 'qhcFullBothC', nameKey: 'module.blindplay.level.qhcFullBothC.name', hintKey: 'module.blindplay.level.qhcFullBothC.hint', pieceId: 'qhc-full-both-c', hands: 'both', defaultScope: 'follow' },
-      { kind: 'blindplay', id: 'qhcFullBothOriginalA', nameKey: 'module.blindplay.level.qhcFullBothOriginalA.name', hintKey: 'module.blindplay.level.qhcFullBothOriginalA.hint', pieceId: 'qhc-full-both-a', hands: 'both', defaultScope: 'follow' },
-      { kind: 'blindplay', id: 'qhcChorusArpC', nameKey: 'module.blindplay.level.qhcChorusArpC.name', hintKey: 'module.blindplay.level.qhcChorusArpC.hint', pieceId: 'qhc-chorus-arp-c', hands: 'both', defaultScope: 'follow' },
-      { kind: 'blindplay', id: 'qingtianBothG', sectionKey: 'module.blindplay.section.jaychou', nameKey: 'module.blindplay.level.qingtianBothG.name', hintKey: 'module.blindplay.level.qingtianBothG.hint', pieceId: 'qingtian-both-g', hands: 'both', defaultScope: 'follow' },
-      { kind: 'blindplay', id: 'dongfengpoBothG', nameKey: 'module.blindplay.level.dongfengpoBothG.name', hintKey: 'module.blindplay.level.dongfengpoBothG.hint', pieceId: 'dongfengpo-both-g', hands: 'both', defaultScope: 'follow' },
-      { kind: 'blindplay', id: 'juhuataiBothC', nameKey: 'module.blindplay.level.juhuataiBothC.name', hintKey: 'module.blindplay.level.juhuataiBothC.hint', pieceId: 'juhuatai-both-c', hands: 'both', defaultScope: 'follow' },
-      { kind: 'blindplay', id: 'yueliangBothC', sectionKey: 'module.blindplay.section.mandopop', nameKey: 'module.blindplay.level.yueliangBothC.name', hintKey: 'module.blindplay.level.yueliangBothC.hint', pieceId: 'yueliang-both-c', hands: 'both', defaultScope: 'follow' },
-      { kind: 'blindplay', id: 'tianmimiBothC', nameKey: 'module.blindplay.level.tianmimiBothC.name', hintKey: 'module.blindplay.level.tianmimiBothC.hint', pieceId: 'tianmimi-both-c', hands: 'both', defaultScope: 'follow' },
-      { kind: 'blindplay', id: 'shinianBothC', nameKey: 'module.blindplay.level.shinianBothC.name', hintKey: 'module.blindplay.level.shinianBothC.hint', pieceId: 'shinian-both-c', hands: 'both', defaultScope: 'follow' },
-      { kind: 'blindplay', id: 'shanghaitanBothC', nameKey: 'module.blindplay.level.shanghaitanBothC.name', hintKey: 'module.blindplay.level.shanghaitanBothC.hint', pieceId: 'shanghaitan-both-c', hands: 'both', defaultScope: 'follow' },
-      { kind: 'blindplay', id: 'yijianmeiBothC', nameKey: 'module.blindplay.level.yijianmeiBothC.name', hintKey: 'module.blindplay.level.yijianmeiBothC.hint', pieceId: 'yijianmei-both-c', hands: 'both', defaultScope: 'follow' },
-      { kind: 'blindplay', id: 'canghaiBothC', nameKey: 'module.blindplay.level.canghaiBothC.name', hintKey: 'module.blindplay.level.canghaiBothC.hint', pieceId: 'canghai-both-c', hands: 'both', defaultScope: 'follow' },
-      { kind: 'blindplay', id: 'songbieBothC', nameKey: 'module.blindplay.level.songbieBothC.name', hintKey: 'module.blindplay.level.songbieBothC.hint', pieceId: 'songbie-both-c', hands: 'both', defaultScope: 'follow' },
+      { kind: 'blindplay', id: 'pop640Tianmimi', sectionKey: 'module.blindplay.section.pop909Starter', nameKey: 'module.blindplay.level.pop640Tianmimi.name', hintKey: 'module.blindplay.level.pop640Tianmimi.hint', pieceId: 'pop909-640', pop909Id: '640', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 2 },
+      { kind: 'blindplay', id: 'pop905Xiaocheng', nameKey: 'module.blindplay.level.pop905Xiaocheng.name', hintKey: 'module.blindplay.level.pop905Xiaocheng.hint', pieceId: 'pop909-905', pop909Id: '905', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 2 },
+      { kind: 'blindplay', id: 'pop526Yueliang', nameKey: 'module.blindplay.level.pop526Yueliang.name', hintKey: 'module.blindplay.level.pop526Yueliang.hint', pieceId: 'pop909-526', pop909Id: '526', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 2 },
+      { kind: 'blindplay', id: 'pop428Wozhizaihu', nameKey: 'module.blindplay.level.pop428Wozhizaihu.name', hintKey: 'module.blindplay.level.pop428Wozhizaihu.hint', pieceId: 'pop909-428', pop909Id: '428', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 2 },
+      { kind: 'blindplay', id: 'pop893Danyuan', nameKey: 'module.blindplay.level.pop893Danyuan.name', hintKey: 'module.blindplay.level.pop893Danyuan.hint', pieceId: 'pop909-893', pop909Id: '893', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 2 },
+      { kind: 'blindplay', id: 'pop702Jiandanai', sectionKey: 'module.blindplay.section.pop909Jay', nameKey: 'module.blindplay.level.pop702Jiandanai.name', hintKey: 'module.blindplay.level.pop702Jiandanai.hint', pieceId: 'pop909-702', pop909Id: '702', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 2 },
+      { kind: 'blindplay', id: 'pop516Qingtian', nameKey: 'module.blindplay.level.pop516Qingtian.name', hintKey: 'module.blindplay.level.pop516Qingtian.hint', pieceId: 'pop909-516', pop909Id: '516', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 2 },
+      { kind: 'blindplay', id: 'pop074Dongfengpo', nameKey: 'module.blindplay.level.pop074Dongfengpo.name', hintKey: 'module.blindplay.level.pop074Dongfengpo.hint', pieceId: 'pop909-074', pop909Id: '074', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 2 },
+      { kind: 'blindplay', id: 'pop757Juhuatai', nameKey: 'module.blindplay.level.pop757Juhuatai.name', hintKey: 'module.blindplay.level.pop757Juhuatai.hint', pieceId: 'pop909-757', pop909Id: '757', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 2 },
+      { kind: 'blindplay', id: 'pop761Pugongying', nameKey: 'module.blindplay.level.pop761Pugongying.name', hintKey: 'module.blindplay.level.pop761Pugongying.hint', pieceId: 'pop909-761', pop909Id: '761', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 2 },
+      { kind: 'blindplay', id: 'pop063Mimi', nameKey: 'module.blindplay.level.pop063Mimi.name', hintKey: 'module.blindplay.level.pop063Mimi.hint', pieceId: 'pop909-063', pop909Id: '063', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 4 },
+      { kind: 'blindplay', id: 'pop292Yequ', nameKey: 'module.blindplay.level.pop292Yequ.name', hintKey: 'module.blindplay.level.pop292Yequ.hint', pieceId: 'pop909-292', pop909Id: '292', hands: 'both', defaultScope: 'follow', barsPerPhrase: 4 },
+      { kind: 'blindplay', id: 'pop714Hongdou', sectionKey: 'module.blindplay.section.pop909Mandopop', nameKey: 'module.blindplay.level.pop714Hongdou.name', hintKey: 'module.blindplay.level.pop714Hongdou.hint', pieceId: 'pop909-714', pop909Id: '714', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 2 },
+      { kind: 'blindplay', id: 'pop220Shinian', nameKey: 'module.blindplay.level.pop220Shinian.name', hintKey: 'module.blindplay.level.pop220Shinian.hint', pieceId: 'pop909-220', pop909Id: '220', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 2 },
+      { kind: 'blindplay', id: 'pop609Aiqing', nameKey: 'module.blindplay.level.pop609Aiqing.name', hintKey: 'module.blindplay.level.pop609Aiqing.hint', pieceId: 'pop909-609', pop909Id: '609', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 4 },
+      { kind: 'blindplay', id: 'pop210Yongqi', nameKey: 'module.blindplay.level.pop210Yongqi.name', hintKey: 'module.blindplay.level.pop210Yongqi.hint', pieceId: 'pop909-210', pop909Id: '210', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 2 },
+      { kind: 'blindplay', id: 'pop019Yiqiannian', nameKey: 'module.blindplay.level.pop019Yiqiannian.name', hintKey: 'module.blindplay.level.pop019Yiqiannian.hint', pieceId: 'pop909-019', pop909Id: '019', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 4 },
+      { kind: 'blindplay', id: 'pop149Xiulian', nameKey: 'module.blindplay.level.pop149Xiulian.name', hintKey: 'module.blindplay.level.pop149Xiulian.hint', pieceId: 'pop909-149', pop909Id: '149', hands: 'both', defaultScope: 'follow', barsPerPhrase: 4 },
+      { kind: 'blindplay', id: 'pop684Turan', nameKey: 'module.blindplay.level.pop684Turan.name', hintKey: 'module.blindplay.level.pop684Turan.hint', pieceId: 'pop909-684', pop909Id: '684', hands: 'rh', defaultScope: 'follow', barsPerPhrase: 4 },
+      { kind: 'blindplay', id: 'pop412Chengdu', nameKey: 'module.blindplay.level.pop412Chengdu.name', hintKey: 'module.blindplay.level.pop412Chengdu.hint', pieceId: 'pop909-412', pop909Id: '412', hands: 'both', defaultScope: 'follow', barsPerPhrase: 4 },
       { kind: 'blindplay', id: 'odeRHC', sectionKey: 'module.blindplay.section.classics', nameKey: 'module.blindplay.level.odeRHC.name', hintKey: 'module.blindplay.level.odeRHC.hint', pieceId: 'ode-rh-c', hands: 'rh', defaultScope: 'phrase' },
       { kind: 'blindplay', id: 'odeBothC', nameKey: 'module.blindplay.level.odeBothC.name', hintKey: 'module.blindplay.level.odeBothC.hint', pieceId: 'ode-both-c', hands: 'both', defaultScope: 'follow' },
       { kind: 'blindplay', id: 'minuetGBoth', nameKey: 'module.blindplay.level.minuetGBoth.name', hintKey: 'module.blindplay.level.minuetGBoth.hint', pieceId: 'minuet-g-both', hands: 'both', defaultScope: 'follow' },

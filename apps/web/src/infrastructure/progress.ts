@@ -10,7 +10,12 @@
  */
 
 import { MODULES, levelRule, moduleById } from '../course/curriculum';
-import type { BlindErrorMode, BlindGuidanceTier, BlindHandFocus } from '@yuegan/core';
+import type {
+  BlindErrorMode,
+  BlindGuidanceTier,
+  BlindHandFocus,
+  RepertoireBarsPerPhrase,
+} from '@yuegan/core';
 import type { Lang } from '../i18n/types';
 import { DEFAULT_LANG, isLang } from '../i18n/languages';
 
@@ -72,6 +77,10 @@ export interface Settings {
   blindMidiResetPhrase: number;
   /** 已连接 MIDI 电钢琴时，是否仍保留电脑字母键（Z-/ Q-=）虚拟弹音（默认关以防误触算错）。 */
   blindQwertyPianoWhenMidi: boolean;
+  /** 开源曲库默认每句切分小节数（1 / 2 / 4 / 8 小节，默认 2 小节）。 */
+  blindBarsPerPhrase: RepertoireBarsPerPhrase;
+  /** 开源曲库默认进入练习模式（跟弹全曲 vs 分句精练，默认跟弹全曲）。 */
+  blindRepertoireScope: 'phrase' | 'follow';
 }
 
 export type BlindTempoScale = 0.6 | 0.75 | 0.9 | 1 | 1.15;
@@ -82,7 +91,8 @@ export interface BlindPieceRecord {
   tempoScale: BlindTempoScale;
   autoRamp: boolean;
   scope?: 'phrase' | 'follow' | 'full';
-  handFocus: BlindHandFocus;
+  handFocus?: BlindHandFocus;
+  barsPerPhrase?: RepertoireBarsPerPhrase;
   bestTier: BlindGuidanceTier | null;
   bestAccuracyPct: number;
   bestSpeedNpm: number | null;
@@ -134,6 +144,8 @@ export const DEFAULT_SETTINGS: Settings = {
   blindMidiNextPhrase: 24,
   blindMidiResetPhrase: 22,
   blindQwertyPianoWhenMidi: false,
+  blindBarsPerPhrase: 2,
+  blindRepertoireScope: 'follow',
 };
 
 function blank(): ProgressState {
@@ -251,6 +263,17 @@ function normalizeSettings(raw: unknown): Settings {
       typeof input.blindQwertyPianoWhenMidi === 'boolean'
         ? input.blindQwertyPianoWhenMidi
         : DEFAULT_SETTINGS.blindQwertyPianoWhenMidi,
+    blindBarsPerPhrase:
+      input.blindBarsPerPhrase === 1 ||
+      input.blindBarsPerPhrase === 2 ||
+      input.blindBarsPerPhrase === 4 ||
+      input.blindBarsPerPhrase === 8
+        ? input.blindBarsPerPhrase
+        : DEFAULT_SETTINGS.blindBarsPerPhrase,
+    blindRepertoireScope:
+      input.blindRepertoireScope === 'phrase' || input.blindRepertoireScope === 'follow'
+        ? input.blindRepertoireScope
+        : DEFAULT_SETTINGS.blindRepertoireScope,
   };
 }
 
@@ -271,7 +294,6 @@ function defaultBlindRecord(): BlindPieceRecord {
     transposeSemitones: 0,
     tempoScale: 1,
     autoRamp: false,
-    handFocus: 'both',
     bestTier: null,
     bestAccuracyPct: 0,
     bestSpeedNpm: null,
@@ -294,8 +316,12 @@ function normalizeBlindRecords(raw: unknown): Record<string, BlindPieceRecord> {
         : null;
     const validScope =
       r.scope === 'phrase' || r.scope === 'follow' || r.scope === 'full' ? r.scope : undefined;
-    const validHand: BlindHandFocus =
-      r.handFocus === 'rh' || r.handFocus === 'lh' || r.handFocus === 'both' ? r.handFocus : 'both';
+    const validHand: BlindHandFocus | undefined =
+      r.handFocus === 'rh' || r.handFocus === 'lh' || r.handFocus === 'both' ? r.handFocus : undefined;
+    const validBars: RepertoireBarsPerPhrase | undefined =
+      r.barsPerPhrase === 1 || r.barsPerPhrase === 2 || r.barsPerPhrase === 4 || r.barsPerPhrase === 8
+        ? r.barsPerPhrase
+        : undefined;
     const mastery: Record<string, 0 | 1> = {};
     if (typeof r.phraseMastery === 'object' && r.phraseMastery !== null) {
       for (const [idx, m] of Object.entries(r.phraseMastery)) {
@@ -315,7 +341,8 @@ function normalizeBlindRecords(raw: unknown): Record<string, BlindPieceRecord> {
       tempoScale: clampTempoScale(r.tempoScale),
       autoRamp: typeof r.autoRamp === 'boolean' ? r.autoRamp : false,
       ...(validScope === undefined ? {} : { scope: validScope }),
-      handFocus: validHand,
+      ...(validHand === undefined ? {} : { handFocus: validHand }),
+      ...(validBars === undefined ? {} : { barsPerPhrase: validBars }),
       bestTier: validTier,
       bestAccuracyPct:
         typeof r.bestAccuracyPct === 'number'
@@ -641,7 +668,13 @@ export function updateBlindPiecePrefs(
   patch: Partial<
     Pick<
       BlindPieceRecord,
-      'lastPhraseIndex' | 'transposeSemitones' | 'tempoScale' | 'autoRamp' | 'scope' | 'handFocus'
+      | 'lastPhraseIndex'
+      | 'transposeSemitones'
+      | 'tempoScale'
+      | 'autoRamp'
+      | 'scope'
+      | 'handFocus'
+      | 'barsPerPhrase'
     >
   >,
 ): void {

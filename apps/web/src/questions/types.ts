@@ -18,6 +18,7 @@ import type {
   Judgment,
   PlaybackTiming,
   RankSequence,
+  RepertoireBarsPerPhrase,
   RhythmPattern,
   RhythmSummary,
   Semitones,
@@ -178,6 +179,10 @@ export interface BlindPlayQuestion extends QuestionCommon {
   readonly effectiveKeyRoot: number;
   readonly phraseRange: BlindPhraseRange | null;
   readonly isSubsetDrill: boolean;
+  /** 开源曲库（POP909）当前动态小节切分粒度（1 / 2 / 4 / 8 小节）；传统固定分句曲目为 undefined。 */
+  readonly barsPerPhrase?: RepertoireBarsPerPhrase;
+  /** 开源曲库（POP909）曲目编号（如 '516'），非曲库曲目为 undefined。 */
+  readonly pop909Id?: string;
   /** 八分音符拍长（秒），已按 `tempoScale` 缩放，供柔和木鱼节拍器按四分拍 `beatSec * 2` 打拍。 */
   readonly beatSec: number;
   getPlayWindow(): BlindPlayWindow | null;

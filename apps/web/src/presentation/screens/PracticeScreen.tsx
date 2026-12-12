@@ -27,6 +27,10 @@ import * as Progress from '../../infrastructure/progress';
 import { pianoEngine } from '../../infrastructure/audio/piano-engine';
 import { getCustomMidiPiece } from '../../infrastructure/midi/custom-midi-store';
 import { midiEngine } from '../../infrastructure/midi/midi-engine';
+import {
+  normalizePop909Id,
+  usePop909Catalog,
+} from '../../infrastructure/repertoire/open-repertoire-store';
 import { moduleColor } from '../components/Chrome';
 import { BlindPlayAnswer, BlindPlayFeedback } from '../components/BlindPlayView';
 import { ContourChart } from '../components/ContourChart';
@@ -51,6 +55,10 @@ export function PracticeScreen({
 }): JSX.Element {
   const t = useT();
   const mod = moduleById(moduleId);
+
+  if (moduleId === 'blindplay' && levelParam.startsWith('pop909-')) {
+    return <Pop909PracticeRoute levelParam={levelParam} />;
+  }
 
   if (moduleId === 'blindplay' && levelParam.startsWith('custom-')) {
     const customId = levelParam.slice('custom-'.length);
@@ -110,6 +118,46 @@ export function DailyScreen(): JSX.Element {
       subtitle={t('home.dailySub')}
       color="amber"
       backTo="#/"
+    />
+  );
+}
+
+function Pop909PracticeRoute({ levelParam }: { levelParam: string }): JSX.Element {
+  const t = useT();
+  const mod = moduleById('blindplay');
+  const popId = normalizePop909Id(levelParam);
+  const catalog = usePop909Catalog();
+  if (mod === undefined || !/^\d{3}$/.test(popId)) {
+    return (
+      <div className="page">
+        <p className="muted">{t('practice.notFound')}</p>
+        <button type="button" className="btn" onClick={() => go('#/module/blindplay')}>
+          {t('common.back')}
+        </button>
+      </div>
+    );
+  }
+  const meta = catalog.byId.get(popId);
+  const title =
+    meta !== undefined
+      ? meta.artist.trim().length > 0
+        ? `${meta.title} · ${meta.artist}`
+        : meta.title
+      : `POP909 #${popId}`;
+  const subParts = [`#${popId}`, t('module.blindplay.pop909Badge')];
+  if (meta?.key !== undefined && meta.key.length > 0) {
+    subParts.push(meta.key.replace(':maj', '').replace(':min', 'm'));
+  }
+  if (meta?.bpm !== undefined && meta.bpm > 0) {
+    subParts.push(`${meta.bpm} BPM`);
+  }
+  return (
+    <SessionView
+      cfg={{ mode: 'level', moduleId: 'blindplay', pop909Id: popId }}
+      title={title}
+      subtitle={subParts.join(' · ')}
+      color={mod.color}
+      backTo="#/module/blindplay"
     />
   );
 }
@@ -286,10 +334,27 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
     return (
       <div className="session" style={moduleColor(color)}>
         <SessionHead title={title} subtitle={subtitle} score="" onBack={() => go(backTo)} />
-        <main className="s-body" />
+        <main className="s-body">
+          <div className="s-stage">
+            {session.repertoireError !== null ? (
+              <>
+                <div className="s-prompt">{t('blindplay.repertoire.loadFailed')}</div>
+                <div className="s-howto">{session.repertoireError}</div>
+                <button type="button" className="btn primary" onClick={session.retryRepertoire}>
+                  {t('blindplay.repertoire.retry')}
+                </button>
+              </>
+            ) : (
+              <div className="s-prompt">{t('blindplay.repertoire.loadingSong')}</div>
+            )}
+          </div>
+        </main>
       </div>
     );
   }
+
+  const displayTitle =
+    q.kind === 'blindplay' && cfg.pop909Id !== undefined ? q.songTitle : title;
 
   const mod = moduleById(q.moduleId);
   const score =
@@ -304,7 +369,7 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
       className={isBlindPlay ? 'session session-blindplay' : 'session'}
       style={moduleColor(mod?.color ?? color)}
     >
-      <SessionHead title={title} subtitle={subtitle} score={score} onBack={() => go(backTo)} />
+      <SessionHead title={displayTitle} subtitle={subtitle} score={score} onBack={() => go(backTo)} />
 
       <main className="s-body">
         {!isBlindPlay ? (

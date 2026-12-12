@@ -1,0 +1,577 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+  advanceBlindStream,
+  buildRepertoirePracticeSession,
+  createBlindStreamState,
+  decodeRawMidiPerformance,
+  summarizeBlindStream,
+  type OpenRepertoireAnnotation,
+  type OpenRepertoireSongMeta,
+  type RepertoireBarsPerPhrase,
+} from '../src/index';
+
+const POP909_DIR = fileURLToPath(
+  new URL('../../../apps/web/public/repertoire/pop909', import.meta.url),
+);
+
+function encodeVlq(value: number): number[] {
+  let v = Math.max(0, Math.trunc(value));
+  const bytes = [v & 0x7f];
+  v >>>= 7;
+  while (v > 0) {
+    bytes.unshift((v & 0x7f) | 0x80);
+    v >>>= 7;
+  }
+  return bytes;
+}
+
+function u16be(v: number): number[] {
+  return [(v >>> 8) & 0xff, v & 0xff];
+}
+
+function u32be(v: number): number[] {
+  return [(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff];
+}
+
+interface SyntheticTrackEvent {
+  readonly tick: number;
+  readonly bytes: readonly number[];
+}
+
+function buildSmfTrack(name: string, rawEvents: readonly SyntheticTrackEvent[]): number[] {
+  const sorted = [...rawEvents].sort((a, b) => a.tick - b.tick);
+  const body: number[] = [];
+
+  if (name.length > 0) {
+    const nameBytes = Array.from(name, (ch) => ch.charCodeAt(0));
+    body.push(0x00, 0xff, 0x03, ...encodeVlq(nameBytes.length), ...nameBytes);
+  }
+
+  let prevTick = 0;
+  for (const ev of sorted) {
+    const delta = Math.max(0, ev.tick - prevTick);
+    prevTick = ev.tick;
+    body.push(...encodeVlq(delta), ...ev.bytes);
+  }
+
+  // End of Track
+  body.push(0x00, 0xff, 0x2f, 0x00);
+  return [0x4d, 0x54, 0x72, 0x6b, ...u32be(body.length), ...body];
+}
+
+function buildSmfFile(tpq: number, tracks: readonly (readonly number[])[]): Uint8Array {
+  const header = [
+    0x4d,
+    0x54,
+    0x68,
+    0x64,
+    ...u32be(6),
+    ...u16be(tracks.length > 1 ? 1 : 0),
+    ...u16be(tracks.length),
+    ...u16be(tpq),
+  ];
+  const flat: number[] = [...header];
+  for (const tr of tracks) {
+    flat.push(...tr);
+  }
+  return new Uint8Array(flat);
+}
+
+function tempoMeta(bpm: number): number[] {
+  const us = Math.round(60_000_000 / bpm);
+  return [0xff, 0x51, 0x03, (us >>> 16) & 0xff, (us >>> 8) & 0xff, us & 0xff];
+}
+
+function timeSigMeta(numerator: number, denomPow2: number): number[] {
+  return [0xff, 0x58, 0x04, numerator, denomPow2, 24, 8];
+}
+
+describe('open-repertoire: 原版多轨 MIDI 无损解码与按小节切分练习引擎', () => {
+  it('精确积分多轨变速 Tempo Map、推导拍号强拍、还原 CC64 延音踏板并过滤第 10 通道打击乐', () => {
+    const tpq = 480;
+    // Track 0: 0..960 tick 为 120 BPM (0.5s/拍，共 1.0s)，960 tick 起变为 60 BPM (1.0s/拍)，拍号 4/4
+    const conductor = buildSmfTrack('', [
+      { tick: 0, bytes: timeSigMeta(4, 2) },
+      { tick: 0, bytes: tempoMeta(120) },
+      { tick: 960, bytes: tempoMeta(60) },
+    ]);
+
+    // Track 1: MELODY，在 tick 960 (t = 1.0s) 弹奏 C6(84)，持续 480 tick (@60BPM = 1.0s)
+    // 同时混入一条 channel 9 (打击乐) 音符验证被跳过
+    const melody = buildSmfTrack('MELODY', [
+      { tick: 0, bytes: [0x99, 36, 100] },
+      { tick: 240, bytes: [0x89, 36, 0] },
+      { tick: 960, bytes: [0x90, 84, 100] },
+      { tick: 1440, bytes: [0x80, 84, 0] },
+    ]);
+
+    // Track 2: PIANO，测试 CC64 延音踏板三种行为：
+    // 1) C3(48) 在 t=0.0s 按下，t=0.25s(tick 240) 松键，但踏板踩住到 t=1.5s(tick 1200) -> rawDur=0.25s, dur=1.5s
+    // 2) G3(55) 在 t=2.0s(tick 1440) 按下，t=2.25s(tick 1560) 松键，踏板一直踩住，但 t=3.0s(tick 1920) 同音重触发 -> 第一颗 G3 截断在 t=3.0s (dur=1.0s)
+    // 3) 第二颗 G3(55) 在 t=3.25s(tick 2040) 松键，踏板踩到 t=9.0s(tick 4800) -> 踏板延长受 +3.5s 上限约束 (dur = 0.25 + 3.5 = 3.75s)
+    const piano = buildSmfTrack('PIANO', [
+      { tick: 0, bytes: [0xb1, 64, 127] }, // pedal down
+      { tick: 0, bytes: [0x91, 48, 90] },
+      { tick: 240, bytes: [0x81, 48, 0] }, // t = 0.25s
+      { tick: 1200, bytes: [0xb1, 64, 0] }, // pedal up at t = 1.0 + (240/480)*1.0 = 1.5s
+
+      { tick: 1440, bytes: [0xb1, 64, 127] }, // pedal down at t = 2.0s
+      { tick: 1440, bytes: [0x91, 55, 80] },
+      { tick: 1560, bytes: [0x81, 55, 0] }, // key up at t = 2.25s
+      { tick: 1920, bytes: [0x91, 55, 96] }, // same-pitch retrigger at t = 3.0s
+      { tick: 2040, bytes: [0x81, 55, 0] }, // key up at t = 3.25s
+      { tick: 4800, bytes: [0xb1, 64, 0] }, // pedal up at t = 9.0s
+    ]);
+
+    const smf = buildSmfFile(tpq, [conductor, melody, piano]);
+    const perf = decodeRawMidiPerformance(smf);
+
+    expect(perf.tpq).toBe(480);
+    expect(perf.initialBpm).toBe(120);
+    expect(perf.timeSigNumerator).toBe(4);
+    expect(perf.timeSigDenominator).toBe(4);
+    // Bar 1 starts at tick 0 (0.0s); Bar 2 starts at tick 1920 = 1.0s + (960/480)*1.0s = 3.0s
+    expect(perf.inferredDownbeatsSec[0]).toBeCloseTo(0, 4);
+    expect(perf.inferredDownbeatsSec[1]).toBeCloseTo(3.0, 4);
+
+    // 打击乐通道 9 的 midi=36 不应出现
+    expect(perf.notes.some((n) => n.midi === 36)).toBe(false);
+
+    const melNote = perf.notes.find((n) => n.role === 'melody');
+    expect(melNote).toBeDefined();
+    expect(melNote!.midi).toBe(84);
+    expect(melNote!.startSec).toBeCloseTo(1.0, 4);
+    expect(melNote!.durSec).toBeCloseTo(1.0, 4);
+
+    const c3 = perf.notes.find((n) => n.midi === 48);
+    expect(c3).toBeDefined();
+    expect(c3!.role).toBe('piano');
+    expect(c3!.rawDurSec).toBeCloseTo(0.25, 4);
+    expect(c3!.durSec).toBeCloseTo(1.5, 4);
+
+    const g3s = perf.notes.filter((n) => n.midi === 55);
+    expect(g3s).toHaveLength(2);
+    // 第一颗 G3 因 t=3.0s 同音重触发被干净截断在 1.0s 时长
+    expect(g3s[0]!.rawDurSec).toBeCloseTo(0.25, 4);
+    expect(g3s[0]!.durSec).toBeCloseTo(1.0, 4);
+    // 第二颗 G3 的踏板延音被限制在 rawDur(0.25s) + 3.5s = 3.75s
+    expect(g3s[1]!.rawDurSec).toBeCloseTo(0.25, 4);
+    expect(g3s[1]!.durSec).toBeCloseTo(3.75, 4);
+  });
+
+  it('支持 1/2/4/8 小节动态切分、前奏角色识别、原八度绝对音高保留与 rh/both/lh 切换', () => {
+    const tpq = 480;
+    // 120 BPM 4/4 -> 每拍 0.5s，每小节 2.0s (1920 ticks)，共构造 8 小节：
+    // Bar 1 (0..2s): BRIDGE 间奏引子 (G5=79, A5=81)
+    // Bar 2 (2..4s): PIANO 纯伴奏高音旋律 (E5=76, D5=74) + 低音 C2(36)
+    // Bar 3..8 (4..16s): MELODY 主歌（含高音 C6=84 与 D6=86，检验绝不发生八度挤压！）+ PIANO 低音伴奏
+    const conductor = buildSmfTrack('', [
+      { tick: 0, bytes: timeSigMeta(4, 2) },
+      { tick: 0, bytes: tempoMeta(120) },
+    ]);
+
+    const bridgeEvs: SyntheticTrackEvent[] = [
+      { tick: 0, bytes: [0x91, 79, 88] },
+      { tick: 480, bytes: [0x81, 79, 0] },
+      { tick: 960, bytes: [0x91, 81, 90] },
+      { tick: 1440, bytes: [0x81, 81, 0] },
+    ];
+
+    const pianoEvs: SyntheticTrackEvent[] = [
+      // Bar 1 bass
+      { tick: 0, bytes: [0x92, 43, 80] },
+      { tick: 960, bytes: [0x82, 43, 0] },
+      // Bar 2 piano solo (treble + bass C2=36)
+      { tick: 1920, bytes: [0x92, 36, 85] },
+      { tick: 2880, bytes: [0x82, 36, 0] },
+      { tick: 1920, bytes: [0x92, 76, 86] },
+      { tick: 2400, bytes: [0x82, 76, 0] },
+      { tick: 2880, bytes: [0x92, 74, 84] },
+      { tick: 3360, bytes: [0x82, 74, 0] },
+    ];
+
+    const melodyEvs: SyntheticTrackEvent[] = [];
+    const barPitches = [67, 71, 74, 79, 84, 86]; // Bar 3..8，最高到 D6(86) > 84！
+    for (let b = 0; b < 6; b += 1) {
+      const barStartTick = (b + 2) * 1920;
+      const p = barPitches[b]!;
+      melodyEvs.push(
+        { tick: barStartTick, bytes: [0x90, p, 100] },
+        { tick: barStartTick + 720, bytes: [0x80, p, 0] },
+        { tick: barStartTick + 960, bytes: [0x90, p + 2, 96] },
+        { tick: barStartTick + 1680, bytes: [0x80, p + 2, 0] },
+      );
+      pianoEvs.push(
+        { tick: barStartTick, bytes: [0x92, 43, 76] },
+        { tick: barStartTick + 900, bytes: [0x82, 43, 0] },
+        { tick: barStartTick + 960, bytes: [0x92, 50, 74] },
+        { tick: barStartTick + 1800, bytes: [0x82, 50, 0] },
+      );
+    }
+
+    const perf = decodeRawMidiPerformance(
+      buildSmfFile(tpq, [
+        conductor,
+        buildSmfTrack('MELODY', melodyEvs),
+        buildSmfTrack('BRIDGE', bridgeEvs),
+        buildSmfTrack('PIANO', pianoEvs),
+      ]),
+    );
+
+    const meta: OpenRepertoireSongMeta = {
+      id: '516',
+      title: '测试曲目',
+      artist: '测试歌手',
+      key: 'G:maj',
+      bpm: 120,
+      beatsPerBar: 4,
+    };
+    const annotation: OpenRepertoireAnnotation = {
+      downbeats: [0, 2, 4, 6, 8, 10, 12, 14],
+      chords: [
+        [0, 4, 'G:maj'],
+        [4, 8, 'E:min'],
+        [8, 12, 'C:maj'],
+        [12, 16, 'D:maj'],
+      ],
+    };
+
+    // 1) 验证 1 / 2 / 4 / 8 小节粒度切分数量与起止小节号
+    const expectedPhraseCounts: Readonly<Record<RepertoireBarsPerPhrase, number>> = {
+      1: 8,
+      2: 4,
+      4: 2,
+      8: 1,
+    };
+    for (const bars of [1, 2, 4, 8] as const) {
+      const s = buildRepertoirePracticeSession(perf, meta, annotation, {
+        barsPerPhrase: bars,
+      });
+      expect(s.pieceId).toBe('pop909-516');
+      expect(s.keyRoot).toBe(67); // G:maj -> 67
+      expect(s.pieceHands).toBe('both');
+      expect(s.totalPhrases).toBe(expectedPhraseCounts[bars]);
+      expect(s.slices).toHaveLength(expectedPhraseCounts[bars]);
+      expect(s.slices[0]!.startBar).toBe(1);
+      expect(s.slices[0]!.endBar).toBe(bars);
+    }
+
+    // 2) 验证 1 小节切分下的前奏角色分类与 includeIntroBars=false 过滤
+    const s1 = buildRepertoirePracticeSession(perf, meta, annotation, {
+      barsPerPhrase: 1,
+      handFocus: 'rh',
+    });
+    expect(s1.slices[0]!.sectionRole).toBe('intro-bridge');
+    expect(s1.slices[1]!.sectionRole).toBe('accompaniment');
+    expect(s1.slices[2]!.sectionRole).toBe('melody');
+    expect(s1.slices[0]!.chords).toEqual(['G:maj']);
+
+    const vocalOnly = buildRepertoirePracticeSession(perf, meta, annotation, {
+      barsPerPhrase: 1,
+      includeIntroBars: false,
+    });
+    expect(vocalOnly.totalPhrases).toBe(6);
+    expect(vocalOnly.slices[0]!.startBar).toBe(3);
+
+    // 3) 验证原八度真实音高绝不挤压（D6+2 = E6 = 88 保持原值 88，移调 +3 半音为 91）
+    const rhMidis = s1.plan.steps.flatMap((st) => st.notes.map((n) => n.midi));
+    expect(rhMidis).toContain(88);
+    // 右手聚焦下每步应挂载原版 PIANO/BRIDGE 伴奏事件
+    expect(s1.plan.steps.some((st) => (st.accompany?.length ?? 0) > 0)).toBe(true);
+
+    const transposed = buildRepertoirePracticeSession(perf, meta, annotation, {
+      barsPerPhrase: 2,
+      transposeSemitones: 3,
+    });
+    expect(transposed.keyRoot).toBe(70); // 67 + 3
+    expect(transposed.plan.steps.flatMap((st) => st.notes.map((n) => n.midi))).toContain(91);
+
+    // 4) 验证双手（both）与左手（lh）聚焦
+    const bothSession = buildRepertoirePracticeSession(perf, meta, annotation, {
+      barsPerPhrase: 2,
+      handFocus: 'both',
+    });
+    const dyadSteps = bothSession.plan.steps.filter((st) => st.notes.length === 2);
+    expect(dyadSteps.length).toBeGreaterThan(0);
+    for (const st of dyadSteps) {
+      expect(st.notes[0]!.hand).toBe('L');
+      expect(st.notes[1]!.hand).toBe('R');
+      expect(st.notes[0]!.midi).toBeLessThan(st.notes[1]!.midi);
+    }
+
+    const lhSession = buildRepertoirePracticeSession(perf, meta, annotation, {
+      barsPerPhrase: 2,
+      handFocus: 'lh',
+    });
+    expect(lhSession.plan.steps.every((st) => st.notes.every((n) => n.hand === 'L'))).toBe(true);
+    expect(lhSession.plan.steps.flatMap((st) => st.notes.map((n) => n.midi))).toContain(36);
+    expect(lhSession.plan.steps.some((st) => (st.accompany?.length ?? 0) > 0)).toBe(true);
+  });
+
+  it('保证原版多轨音频切片 100% 无损且与 BlindPlayView 手型动画时间轴误差 <= 1ms', () => {
+    const tpq = 480;
+    const conductor = buildSmfTrack('', [{ tick: 0, bytes: tempoMeta(96) }]);
+    // 故意制造：
+    // - 第 1 小节首拍后 1 拍主旋律才进入（测试 baseStartMs 非零时的对齐）
+    // - 第 3 小节强拍前 -15ms 的真人抢拍琶音和弦（测试 -25ms 容差不丢音、手型不漂移）
+    const barTicks = 1920; // @96 BPM: 1 beat = 0.625s, 1 bar = 2.5s
+    const melody = buildSmfTrack('MELODY', [
+      { tick: 480, bytes: [0x90, 64, 100] }, // t = 0.625s
+      { tick: 960, bytes: [0x80, 64, 0] },
+      { tick: 960, bytes: [0x90, 67, 100] }, // t = 1.250s
+      { tick: 1920, bytes: [0x80, 67, 0] },
+      // Bar 3 (tick 3840 = 5.000s)，提前 10 ticks (~13ms) 抢拍落下
+      { tick: 2 * barTicks - 10, bytes: [0x90, 72, 105] },
+      { tick: 2 * barTicks + 960, bytes: [0x80, 72, 0] },
+      { tick: 2 * barTicks + 960, bytes: [0x90, 71, 98] },
+      { tick: 2 * barTicks + 1900, bytes: [0x80, 71, 0] },
+    ]);
+    const piano = buildSmfTrack('PIANO', [
+      { tick: 0, bytes: [0x91, 48, 84] },
+      { tick: 1920, bytes: [0x81, 48, 0] },
+      { tick: 2 * barTicks - 12, bytes: [0x91, 45, 86] }, // -15.6ms anticipated bass roll
+      { tick: 3 * barTicks, bytes: [0x81, 45, 0] },
+    ]);
+
+    const perf = decodeRawMidiPerformance(buildSmfFile(tpq, [conductor, melody, piano]));
+    const meta: OpenRepertoireSongMeta = {
+      id: '999',
+      title: 'Sync Check',
+      artist: 'Test',
+      key: 'F#:min',
+      bpm: 96,
+    };
+    const annotation: OpenRepertoireAnnotation = {
+      downbeats: [0, 2.5, 5.0, 7.5],
+    };
+
+    for (const tempoScale of [0.6, 0.75, 1, 1.15] as const) {
+      const rep = buildRepertoirePracticeSession(perf, meta, annotation, {
+        barsPerPhrase: 2,
+        handFocus: 'rh',
+        tempoScale,
+      });
+      expect(rep.keyRoot).toBe(66); // F#:min -> 66
+      expect(rep.slices).toHaveLength(2);
+
+      // 1) 全曲连播示范 (fromStep = 0 .. totalSteps)
+      const fullAudio = rep.sliceRawAudioForSteps(0, rep.plan.steps.length);
+      const fullBaseStartMs = rep.stepTimings[0]!.startMs;
+      for (let k = 0; k < rep.plan.steps.length; k += 1) {
+        const targetMidi = rep.plan.steps[k]!.notes[0]!.midi;
+        const expectedStartMs = rep.stepTimings[k]!.startMs;
+        const matchingAudio = fullAudio.find(
+          (ev) =>
+            ev.role === 'melody' &&
+            ev.midi === targetMidi &&
+            Math.abs(ev.atSec * 1000 + fullBaseStartMs - expectedStartMs) <= 1.0,
+        );
+        expect(matchingAudio).toBeDefined();
+      }
+
+      // 2) 分句播放 (每个分句从 slice.startStep .. slice.endStep 独立起播)
+      for (const sl of rep.slices) {
+        const segAudio = rep.sliceRawAudioForSteps(sl.startStep, sl.endStep);
+        const segBaseStartMs = rep.stepTimings[sl.startStep]!.startMs;
+        for (let k = sl.startStep; k < sl.endStep; k += 1) {
+          const targetMidi = rep.plan.steps[k]!.notes[0]!.midi;
+          const expectedStartMs = rep.stepTimings[k]!.startMs;
+          const matchingAudio = segAudio.find(
+            (ev) =>
+              ev.role === 'melody' &&
+              ev.midi === targetMidi &&
+              Math.abs(ev.atSec * 1000 + segBaseStartMs - expectedStartMs) <= 1.0,
+          );
+          expect(matchingAudio).toBeDefined();
+        }
+      }
+
+      // 3) 第 2 句（Bar 3–4）小节线前 -15.6ms 的抢拍低音 A2(45) 不被裁切丢音
+      const phrase1Audio = rep.sliceRawAudioForPhrase(1);
+      expect(phrase1Audio.some((ev) => ev.role === 'piano' && ev.midi === 45)).toBe(true);
+    }
+  });
+
+  it('无外部标注时基于拍号自动推导强拍切分，并支持弱起音吸收、非连续错句切片与越界游标兜底', () => {
+    const tpq = 480;
+    // 3/4 华尔兹拍号 (1 bar = 1440 ticks = 1.5s @120BPM)，无轨道名双轨钢琴 SMF
+    const conductor = buildSmfTrack('', [
+      { tick: 0, bytes: timeSigMeta(3, 2) },
+      { tick: 0, bytes: tempoMeta(120) },
+    ]);
+    const unnamedTreble = buildSmfTrack('', [
+      // t = 0.5s 处为弱起音（若外部强拍在 1.5s，应自动吸收进第 1 小节）
+      { tick: 480, bytes: [0x90, 67, 92] },
+      { tick: 960, bytes: [0x80, 67, 0] },
+      { tick: 1440, bytes: [0x90, 72, 98] },
+      { tick: 2160, bytes: [0x80, 72, 0] },
+      { tick: 2880, bytes: [0x90, 74, 98] },
+      { tick: 3600, bytes: [0x80, 74, 0] },
+      { tick: 4320, bytes: [0x90, 76, 98] },
+      { tick: 5040, bytes: [0x80, 76, 0] },
+    ]);
+    const unnamedBass = buildSmfTrack('', [
+      { tick: 1440, bytes: [0x91, 48, 82] },
+      { tick: 2800, bytes: [0x81, 48, 0] },
+      { tick: 2880, bytes: [0x91, 43, 82] },
+      { tick: 4200, bytes: [0x81, 43, 0] },
+      { tick: 4320, bytes: [0x91, 45, 82] },
+      { tick: 5600, bytes: [0x81, 45, 0] },
+    ]);
+
+    const perf = decodeRawMidiPerformance(
+      buildSmfFile(tpq, [conductor, unnamedTreble, unnamedBass]),
+    );
+    expect(perf.timeSigNumerator).toBe(3);
+    expect(perf.inferredDownbeatsSec[1]).toBeCloseTo(1.5, 4);
+    expect(perf.notes.some((n) => n.role === 'melody')).toBe(true);
+    expect(perf.notes.some((n) => n.role === 'piano')).toBe(true);
+
+    // 1) 无外部 annotation 时回退使用 inferredDownbeatsSec 切分
+    const unannotated = buildRepertoirePracticeSession(perf, {
+      id: 'waltz-demo',
+      title: 'Waltz',
+      artist: 'Anon',
+    });
+    expect(unannotated.totalPhrases).toBe(2);
+    expect(unannotated.keyRoot).toBe(60);
+
+    // 2) 外部 annotation 首小节强拍在 1.5s 时，0.5s 处的弱起音 G4(67) 吸收进第 1 句
+    const withPickup = buildRepertoirePracticeSession(
+      perf,
+      { id: 'waltz-pickup', title: 'Waltz', artist: 'Anon', key: 'Bb:maj' },
+      { downbeats: [1.5, 3.0, 4.5] },
+      { barsPerPhrase: 1, handFocus: 'rh' },
+    );
+    expect(withPickup.keyRoot).toBe(70);
+    expect(withPickup.totalPhrases).toBe(3);
+    expect(withPickup.plan.steps[0]!.notes[0]!.midi).toBe(67);
+
+    // 3) 非连续错句特训 phraseIndices: [0, 2] 无缝拼接且保持同步
+    const subset = buildRepertoirePracticeSession(
+      perf,
+      { id: 'waltz-pickup', title: 'Waltz', artist: 'Anon' },
+      { downbeats: [1.5, 3.0, 4.5] },
+      { barsPerPhrase: 1, handFocus: 'rh', phraseIndices: [0, 2] },
+    );
+    expect(subset.totalPhrases).toBe(3);
+    expect(subset.allSlicesMeta).toHaveLength(3);
+    expect(subset.slices.map((s) => s.phraseIndex)).toEqual([0, 2]);
+    const subsetAudio = subset.sliceRawAudioForSteps(0, subset.plan.steps.length);
+    const baseMs = subset.stepTimings[0]!.startMs;
+    for (let k = 0; k < subset.plan.steps.length; k += 1) {
+      const m = subset.plan.steps[k]!.notes[0]!.midi;
+      const tMs = subset.stepTimings[k]!.startMs;
+      expect(
+        subsetAudio.some(
+          (ev) => ev.midi === m && Math.abs(ev.atSec * 1000 + baseMs - tMs) <= 1.0,
+        ),
+      ).toBe(true);
+    }
+
+    // 4) 越界 phraseIndices 返回空 slices 同时保留 totalPhrases 与 allSlicesMeta 供前端回绕
+    const outOfRange = buildRepertoirePracticeSession(
+      perf,
+      { id: 'waltz-pickup', title: 'Waltz', artist: 'Anon' },
+      { downbeats: [1.5, 3.0, 4.5] },
+      { barsPerPhrase: 1, phraseIndices: [99] },
+    );
+    expect(outOfRange.totalPhrases).toBe(3);
+    expect(outOfRange.allSlicesMeta).toHaveLength(3);
+    expect(outOfRange.slices).toHaveLength(0);
+    expect(outOfRange.plan.steps).toHaveLength(0);
+  });
+
+  it('在磁盘真实 GitHub POP909 原版 .mid 曲库上无损解码、切分并通过盲弹流判分闭环', () => {
+    expect(existsSync(POP909_DIR)).toBe(true);
+    const onDisk = new Set(
+      readdirSync(POP909_DIR).filter((f) => /^\d{3}\.mid$/.test(f)),
+    );
+    const flagship = ['001.mid', '074.mid', '220.mid', '516.mid', '526.mid', '640.mid', '757.mid'].filter(
+      (f) => onDisk.has(f),
+    );
+    const extra = [...onDisk].sort().slice(0, 6);
+    const midiFiles = [...new Set([...flagship, ...extra])];
+    expect(midiFiles.length).toBeGreaterThan(0);
+
+    const annotationsPath = join(POP909_DIR, 'annotations.json');
+    const annotationsMap: Record<string, OpenRepertoireAnnotation> = existsSync(annotationsPath)
+      ? ((
+          JSON.parse(readFileSync(annotationsPath, 'utf8')) as {
+            annotations?: Record<string, OpenRepertoireAnnotation>;
+          }
+        ).annotations ?? {})
+      : {};
+
+    for (const file of midiFiles) {
+      const id = file.slice(0, 3);
+      const bytes = new Uint8Array(readFileSync(join(POP909_DIR, file)));
+      const perf = decodeRawMidiPerformance(bytes);
+
+      expect(perf.notes.length).toBeGreaterThan(50);
+      expect(perf.durationSec).toBeGreaterThan(30);
+      expect(perf.notes.some((n) => n.role === 'melody')).toBe(true);
+      expect(perf.notes.some((n) => n.role === 'piano')).toBe(true);
+
+      const meta: OpenRepertoireSongMeta = {
+        id,
+        title: `POP909 #${id}`,
+        artist: 'POP909',
+      };
+      const ann = annotationsMap[id];
+
+      const sessionRh = buildRepertoirePracticeSession(perf, meta, ann, {
+        barsPerPhrase: 2,
+        handFocus: 'rh',
+      });
+      expect(sessionRh.totalPhrases).toBeGreaterThan(4);
+      expect(sessionRh.slices.length).toBe(sessionRh.totalPhrases);
+      expect(sessionRh.plan.steps.length).toBe(sessionRh.stepTimings.length);
+
+      for (const sl of sessionRh.slices) {
+        expect(sl.endStep).toBeGreaterThan(sl.startStep);
+        expect(sl.endBar).toBeGreaterThanOrEqual(sl.startBar);
+      }
+
+      for (const step of sessionRh.plan.steps) {
+        expect(step.notes.length).toBeGreaterThanOrEqual(1);
+        for (const target of step.notes) {
+          expect(target.midi).toBeGreaterThanOrEqual(21);
+          expect(target.midi).toBeLessThanOrEqual(108);
+          expect(target.finger).toBeGreaterThanOrEqual(1);
+          expect(target.finger).toBeLessThanOrEqual(5);
+        }
+      }
+
+      // 取第 1 个主旋律分句跑完整 BlindStream 作答状态机闭环
+      const melSlice =
+        sessionRh.slices.find((s) => s.sectionRole === 'melody') ?? sessionRh.slices[0]!;
+      const singleSession = buildRepertoirePracticeSession(perf, meta, ann, {
+        barsPerPhrase: 2,
+        handFocus: 'both',
+        phraseIndices: [melSlice.phraseIndex],
+      });
+      expect(singleSession.totalPhrases).toBe(sessionRh.totalPhrases || singleSession.totalPhrases);
+      expect(singleSession.slices).toHaveLength(1);
+
+      let stream = createBlindStreamState(singleSession.plan.steps, 'gate');
+      let clockMs = 1000;
+      for (const step of singleSession.plan.steps) {
+        if (step.notes.length === 2) {
+          expect(step.notes[0]!.midi).toBeLessThan(step.notes[1]!.midi);
+        }
+        for (const n of step.notes) {
+          stream = advanceBlindStream(stream, n.midi, clockMs, 92);
+        }
+        clockMs += Math.round((step.durBeats ?? 1) * singleSession.beatSec * 1000);
+      }
+      expect(stream.completed).toBe(true);
+      const summary = summarizeBlindStream(stream, clockMs - 1000);
+      expect(summary.isCorrect).toBe(true);
+      expect(summary.firstTryAccuracyPct).toBe(100);
+    }
+  });
+});

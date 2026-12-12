@@ -95,7 +95,14 @@ describe('课程表与乐理数据的 key', () => {
         if (key !== undefined && zh[key] === undefined) missing.push(key);
       }
       for (const level of mod.levels) {
-        for (const key of [level.nameKey, level.hintKey, level.promptKey, level.howToKey]) {
+        for (const key of [
+          level.nameKey,
+          level.hintKey,
+          level.promptKey,
+          level.howToKey,
+          level.sectionKey,
+          level.sectionTipKey,
+        ]) {
           if (key !== undefined && zh[key] === undefined) missing.push(key);
         }
       }
@@ -258,6 +265,20 @@ describe('课程表与乐理数据的 key', () => {
     for (const tag of ['steady', 'rushed', 'dragged', 'clipped']) {
       if (zh[`blindplay.timing.${tag}`] === undefined) {
         missing.push(`blindplay.timing.${tag}`);
+      }
+    }
+    for (const artist of [
+      'jaychou',
+      'jjlin',
+      'eason',
+      'teresa',
+      'faye',
+      'jacky',
+      'stefanie',
+      'mayday',
+    ]) {
+      if (zh[`module.blindplay.pop909Artist.${artist}`] === undefined) {
+        missing.push(`module.blindplay.pop909Artist.${artist}`);
       }
     }
 

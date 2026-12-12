@@ -30,6 +30,7 @@ import {
   type BlindStep,
   type BlindTimingTag,
   type BlindVoicingBalance,
+  type RepertoireBarsPerPhrase,
 } from '@yuegan/core';
 import { moduleById } from '../../course/curriculum';
 import { useT } from '../../i18n';
@@ -56,6 +57,8 @@ const HAND_FOCUS_OPTIONS: readonly { id: BlindHandFocus; labelKey: string }[] = 
   { id: 'both', labelKey: 'blindplay.handFocus.both' },
   { id: 'rh', labelKey: 'blindplay.handFocus.rh' },
 ];
+
+const BARS_PER_PHRASE_OPTIONS: readonly RepertoireBarsPerPhrase[] = [1, 2, 4, 8];
 
 const TEMPO_OPTIONS: readonly Progress.BlindTempoScale[] = [0.6, 0.75, 0.9, 1, 1.15];
 
@@ -856,6 +859,23 @@ export function BlindPlayAnswer({
                 </button>
               ))}
             </div>
+
+            {question.barsPerPhrase !== undefined ? (
+              <div className="blind-seg" role="group" aria-label={t('blindplay.barsPerPhraseLabel')}>
+                {BARS_PER_PHRASE_OPTIONS.map((bars) => (
+                  <button
+                    key={bars}
+                    type="button"
+                    className={
+                      question.barsPerPhrase === bars ? 'blind-seg-btn active' : 'blind-seg-btn'
+                    }
+                    onClick={() => session.setBlindBarsPerPhrase(bars)}
+                  >
+                    {t('blindplay.barsPerPhraseShort', { n: bars })}
+                  </button>
+                ))}
+              </div>
+            ) : null}
 
             {question.pieceHands === 'both' ? (
               <div className="blind-seg" role="group" aria-label={t('blindplay.handFocusLabel')}>

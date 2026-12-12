@@ -2247,3 +2247,166 @@ button.blind-midi-pill:hover {
   background: var(--good);
   box-shadow: 0 0 10px rgba(52, 211, 153, 0.8);
 }
+
+/* ── GitHub POP909 开源原版钢琴曲库（909 首） ── */
+.pop909-browser {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 0.9rem 1rem;
+  margin-bottom: 0.9rem;
+}
+.pop909-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.65rem 1rem;
+}
+.pop909-title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 800;
+  color: var(--text);
+}
+.pop909-sub {
+  margin: 0.2rem 0 0;
+  line-height: 1.45;
+}
+.pop909-slice-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.pop909-search-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.pop909-search-input {
+  flex: 1 1 auto;
+  width: 100%;
+  padding: 0.48rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.88rem;
+  font-family: var(--font);
+}
+.pop909-search-input:focus {
+  outline: 1.5px solid var(--mc, var(--accent));
+  border-color: var(--mc, var(--accent));
+}
+.pop909-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.pop909-filter-pill {
+  padding: 0.24rem 0.62rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+.pop909-filter-pill:hover {
+  border-color: var(--mc, var(--accent));
+  color: var(--text);
+}
+.pop909-filter-pill.active {
+  background: var(--mc, var(--accent));
+  border-color: transparent;
+  color: #0b0e14;
+}
+.pop909-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.52rem;
+}
+.pop909-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  padding: 0.62rem 0.75rem;
+  border-radius: 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s, transform 0.1s, background 0.12s;
+}
+.pop909-card:hover {
+  border-color: var(--mc, var(--accent));
+  background: color-mix(in srgb, var(--mc, var(--accent)) 8%, var(--surface-2));
+  transform: translateY(-1px);
+}
+.pop909-card-top {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+}
+.pop909-id {
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--mc, var(--accent));
+  flex-shrink: 0;
+}
+.pop909-song-name {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+.pop909-acc-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.06rem 0.36rem;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.16);
+  color: var(--good);
+  flex-shrink: 0;
+}
+.pop909-card-artist {
+  font-size: 0.76rem;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  width: 100%;
+}
+.pop909-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.28rem;
+  margin-top: 0.14rem;
+}
+.pop909-chip-good {
+  border-color: rgba(52, 211, 153, 0.45);
+  color: var(--good);
+}
+.pop909-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 0.25rem;
+}
+.pop909-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: 1.1rem 0.5rem;
+}
