@@ -12,18 +12,43 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
+  advanceBlindStream,
   assignRank,
   correctRanks,
   createAnswerDraft,
+  createBlindStreamState,
+  effectiveBlindErrorMode,
   isDraftSubmittable,
+  jumpBlindStreamToStep,
+  releaseBlindStreamNote,
+  undoBlindStream,
+  type BlindErrorMode,
+  type BlindGuidanceTier,
+  type BlindStreamState,
+  type BlindStreamSummary,
   type Judgment,
   type RankSequence,
 } from '@yuegan/core';
 import { MODULES, moduleById } from '../course/curriculum';
-import { generate, resetPickState, type Question } from '../questions';
-import type { QuestionResult } from '../questions/types';
+import {
+  clearBlindLevelScopes,
+  generate,
+  generateCustomMidiBlindPlay,
+  resetPickState,
+  type Question,
+} from '../questions';
+import {
+  setBlindLevelRange,
+  setBlindLevelScope,
+  setBlindLevelSubset,
+  setBlindLevelTranspose,
+  setBlindPieceCursor,
+} from '../questions/blindplay';
+import type { BlindPracticeScope, QuestionResult } from '../questions/types';
 import { PianoEngineAudioPlayer } from '../infrastructure/audio/core-audio-player';
 import { pianoEngine } from '../infrastructure/audio/piano-engine';
+import { getCustomMidiPiece } from '../infrastructure/midi/custom-midi-store';
+import { midiEngine } from '../infrastructure/midi/midi-engine';
 import * as Progress from '../infrastructure/progress';
 import { useT } from '../i18n';
 
@@ -33,6 +58,7 @@ export interface SessionConfig {
   mode: SessionMode;
   moduleId?: string;
   levelIdx?: number;
+  customMidiId?: string;
   dailyTotal?: number;
 }
 
@@ -63,17 +89,34 @@ interface SessionState {
   choicePick: string | null;
   seqPick: readonly (string | null)[];
   melodyPick: readonly number[];
+  /** 盲听盲弹的流式游标状态机、结算与节拍计时。 */
+  blindStream: BlindStreamState | null;
+  blindSummary: BlindStreamSummary | null;
+  blindFirstPressAt: number | null;
+  blindLastPressAt: number | null;
+  blindEventSeq: number;
 }
 
 type Action =
-  | { type: 'question'; q: Question }
+  | { type: 'question'; q: Question; blindErrorMode?: BlindErrorMode }
   | { type: 'playing'; value: boolean }
   | { type: 'played' }
-  | { type: 'answered'; result: QuestionResult; judgment: Judgment | null; justCompleted: boolean }
+  | {
+      type: 'answered';
+      result: QuestionResult;
+      judgment: Judgment | null;
+      blindSummary?: BlindStreamSummary | null;
+      justCompleted: boolean;
+    }
   | { type: 'choice-pick'; id: string }
   | { type: 'seq-pick'; seq: readonly (string | null)[] }
   | { type: 'melody-pick'; notes: readonly number[] }
   | { type: 'rank-assign'; noteIndex: number; rank: number }
+  | { type: 'blind-note'; midi: number; now: number }
+  | { type: 'blind-release'; midi: number; now: number; pedalHeld: boolean }
+  | { type: 'blind-undo' }
+  | { type: 'blind-jump'; cursor: number }
+  | { type: 'blind-reset'; errorMode: BlindErrorMode }
   | { type: 'overlay'; value: SessionState['overlay'] }
   | { type: 'celebrate' }
   | { type: 'daily-done' };
@@ -95,6 +138,11 @@ const initialState: SessionState = {
   choicePick: null,
   seqPick: [],
   melodyPick: [],
+  blindStream: null,
+  blindSummary: null,
+  blindFirstPressAt: null,
+  blindLastPressAt: null,
+  blindEventSeq: 0,
 };
 
 function reducer(state: SessionState, action: Action): SessionState {
@@ -110,6 +158,10 @@ function reducer(state: SessionState, action: Action): SessionState {
         rankDraft: action.q.kind === 'rank' ? createAnswerDraft(action.q.noteCount) : [],
         // 序列题一开始就要有「每槽都空着」的草稿，否则 fillSlot 找不到第一个空槽
         seqPick: action.q.kind === 'sequence' ? action.q.answerSeq.map(() => null) : [],
+        blindStream:
+          action.q.kind === 'blindplay'
+            ? createBlindStreamState(action.q.plan.steps, action.blindErrorMode ?? 'gate')
+            : null,
       };
     case 'playing':
       return { ...state, playing: action.value };
@@ -129,6 +181,62 @@ function reducer(state: SessionState, action: Action): SessionState {
     case 'rank-assign':
       // 在 reducer 里基于**最新**草稿计算：连点两个格子时，第二次不会再拿渲染期的旧草稿做基准。
       return { ...state, rankDraft: assignRank(state.rankDraft, action.noteIndex, action.rank) };
+    case 'blind-note': {
+      if (state.blindStream === null || state.answered) {
+        return state;
+      }
+      const nextStream = advanceBlindStream(state.blindStream, action.midi, action.now);
+      return {
+        ...state,
+        blindStream: nextStream,
+        blindFirstPressAt: state.blindFirstPressAt ?? action.now,
+        blindLastPressAt: action.now,
+        blindEventSeq: state.blindEventSeq + 1,
+      };
+    }
+    case 'blind-release': {
+      if (state.blindStream === null) {
+        return state;
+      }
+      return {
+        ...state,
+        blindStream: releaseBlindStreamNote(
+          state.blindStream,
+          action.midi,
+          action.now,
+          action.pedalHeld,
+        ),
+      };
+    }
+    case 'blind-undo':
+      if (state.blindStream === null || state.answered) {
+        return state;
+      }
+      return {
+        ...state,
+        blindStream: undoBlindStream(state.blindStream),
+        blindEventSeq: state.blindEventSeq + 1,
+      };
+    case 'blind-jump':
+      if (state.blindStream === null || state.answered) {
+        return state;
+      }
+      return {
+        ...state,
+        blindStream: jumpBlindStreamToStep(state.blindStream, action.cursor),
+        blindEventSeq: state.blindEventSeq + 1,
+      };
+    case 'blind-reset':
+      if (state.q === null || state.q.kind !== 'blindplay' || state.answered) {
+        return state;
+      }
+      return {
+        ...state,
+        blindStream: createBlindStreamState(state.q.plan.steps, action.errorMode),
+        blindFirstPressAt: null,
+        blindLastPressAt: null,
+        blindEventSeq: state.blindEventSeq + 1,
+      };
     case 'answered': {
       // 排序题的反馈信息量最大（真实顺序 + 逐音你填/正确/真实音高），
       // 所以本关达成也不立刻盖浮层，改成等用户点「看结果」。
@@ -138,6 +246,7 @@ function reducer(state: SessionState, action: Action): SessionState {
         answered: true,
         result: action.result,
         judgment: action.judgment,
+        blindSummary: action.blindSummary ?? null,
         answeredCount: state.answeredCount + 1,
         correctCount: state.correctCount + (action.result.correct ? 1 : 0),
         dailyDone: state.dailyDone + 1,
@@ -174,6 +283,26 @@ export interface Session {
   assign: (noteIndex: number, rank: number) => void;
   submitRank: () => void;
   canSubmitRank: boolean;
+  pressBlindNote: (midi: number) => void;
+  releaseBlindNote: (midi: number, pedalHeld?: boolean) => void;
+  undoBlindNote: () => void;
+  resetBlindPhrase: () => void;
+  resetBlindCurrentSegment: () => void;
+  hearBlindCurrentNote: () => void;
+  replayBlindCurrentPhrase: () => void;
+  advanceBlindNextPhrase: () => void;
+  goBlindPrevPhrase: () => void;
+  setBlindGuidance: (tier: BlindGuidanceTier, l3Mode?: BlindErrorMode) => void;
+  setBlindScope: (scope: BlindPracticeScope) => void;
+  setBlindTranspose: (semitones: number) => void;
+  setBlindPhraseRange: (start: number, end: number) => void;
+  clearBlindPhraseRange: () => void;
+  drillWeakBlindPhrases: (phraseIndices: readonly number[]) => void;
+  selectBlindPhrase: (phraseIndex: number) => void;
+  drillBlindPhrase: (phraseIndex: number) => void;
+  playFullBlindDemo: (fromStep?: number) => void;
+  stopPlayback: () => void;
+  repeatBlindPhrase: () => void;
   next: () => void;
   keepPracticing: () => void;
   goalText: string | null;
@@ -186,6 +315,9 @@ export function useSession(cfg: SessionConfig): Session {
   const [loadProgress, setLoadProgress] = useState(() => (pianoEngine.isReady() ? 1 : 0));
   const [started, setStarted] = useState(false);
   const autoTimer = useRef<number | null>(null);
+  const autoLeadTimerRef = useRef<number | null>(null);
+  const prevFollowSegRef = useRef<{ q: Question | null; segIdx: number }>({ q: null, segIdx: 0 });
+  const playTokenRef = useRef(0);
 
   // 排序题的播放走 core 的 AudioPlayer 端口；其余题型直接给采样引擎事件（需要和弦与终止式）。
   const corePlayer = useMemo(() => new PianoEngineAudioPlayer(), []);
@@ -194,7 +326,11 @@ export function useSession(cfg: SessionConfig): Session {
     () => ({
       t,
       weight: Progress.itemWeight,
-      play: (events: Parameters<typeof pianoEngine.playEvents>[0]) => pianoEngine.playEvents(events),
+      play: (events: Parameters<typeof pianoEngine.playEvents>[0]) => {
+        const useMidiOut =
+          Progress.getState().settings.midiOutPlayback && midiEngine.getSnapshot().hasOutput;
+        return useMidiOut ? midiEngine.playEvents(events) : pianoEngine.playEvents(events);
+      },
       playPitches: (pitches: Parameters<typeof corePlayer.playSequence>[0], timing?: Parameters<typeof corePlayer.playSequence>[1]) =>
         corePlayer.playSequence(pitches, timing),
       settings: {
@@ -211,25 +347,51 @@ export function useSession(cfg: SessionConfig): Session {
       window.clearTimeout(autoTimer.current);
       autoTimer.current = null;
     }
+    if (autoLeadTimerRef.current !== null) {
+      window.clearTimeout(autoLeadTimerRef.current);
+      autoLeadTimerRef.current = null;
+    }
+  }, []);
+
+  const stopPlayback = useCallback(() => {
+    playTokenRef.current += 1;
+    pianoEngine.stopNow();
+    midiEngine.stopNow();
+    dispatch({ type: 'playing', value: false });
   }, []);
 
   /** 出下一题；第一题之前不会自动播（用户还没点过，浏览器也不让出声）。 */
   const nextQuestion = useCallback(() => {
     clearAuto();
-    const moduleId =
-      cfg.mode === 'level'
-        ? (cfg.moduleId ?? 'pitch')
-        : pickDailyModule();
-    const levelIdx =
-      cfg.mode === 'level'
-        ? (cfg.levelIdx ?? 0)
-        : Progress.currentLevelIndex(moduleId);
-    const question = generate(moduleId, levelIdx, ctx);
+    stopPlayback();
+    let question: Question | null = null;
+    if (cfg.customMidiId !== undefined) {
+      const mod = moduleById('blindplay');
+      const customEntry = getCustomMidiPiece(cfg.customMidiId);
+      if (mod !== undefined && customEntry !== undefined) {
+        question = generateCustomMidiBlindPlay(mod, customEntry, ctx);
+      }
+    } else {
+      const moduleId =
+        cfg.mode === 'level'
+          ? (cfg.moduleId ?? 'pitch')
+          : pickDailyModule();
+      const levelIdx =
+        cfg.mode === 'level'
+          ? (cfg.levelIdx ?? 0)
+          : Progress.currentLevelIndex(moduleId);
+      question = generate(moduleId, levelIdx, ctx);
+    }
     if (question === null) {
       return;
     }
-    dispatch({ type: 'question', q: question });
-  }, [cfg.levelIdx, cfg.mode, cfg.moduleId, clearAuto, ctx]);
+    const settings = Progress.getState().settings;
+    const blindErrorMode = effectiveBlindErrorMode(
+      settings.blindTier,
+      settings.blindL3ErrorMode,
+    );
+    dispatch({ type: 'question', q: question, blindErrorMode });
+  }, [cfg.customMidiId, cfg.levelIdx, cfg.mode, cfg.moduleId, clearAuto, ctx, stopPlayback]);
 
   const play = useCallback(() => {
     const question = state.q;
@@ -246,18 +408,58 @@ export function useSession(cfg: SessionConfig): Session {
     ) {
       return;
     }
+    const token = playTokenRef.current + 1;
+    playTokenRef.current = token;
     dispatch({ type: 'playing', value: true });
     dispatch({ type: 'played' });
-    void question
-      .play()
+    const promise =
+      question.kind === 'blindplay' &&
+      (question.scope === 'follow' || question.scope === 'full') &&
+      !state.answered
+        ? state.everPlayed
+          ? question.playAtStep(state.blindStream?.cursor ?? 0)
+          : question.play()
+        : question.play();
+    void promise
       .catch((error: unknown) => console.warn('yuegan: 播放失败', error))
-      .finally(() => dispatch({ type: 'playing', value: false }));
-  }, [state.answered, state.everPlayed, state.playing, state.q, state.replays]);
+      .finally(() => {
+        if (playTokenRef.current === token) {
+          dispatch({ type: 'playing', value: false });
+        }
+      });
+  }, [state.answered, state.blindStream?.cursor, state.everPlayed, state.playing, state.q, state.replays]);
+
+  const playFullBlindDemo = useCallback(
+    (fromStep = 0) => {
+      const question = state.q;
+      if (question === null || question.kind !== 'blindplay') {
+        return;
+      }
+      if (state.playing) {
+        stopPlayback();
+        return;
+      }
+      const token = playTokenRef.current + 1;
+      playTokenRef.current = token;
+      dispatch({ type: 'playing', value: true });
+      dispatch({ type: 'played' });
+      void question
+        .playFullDemo(fromStep)
+        .catch((error: unknown) => console.warn('yuegan: 全曲示范播放失败', error))
+        .finally(() => {
+          if (playTokenRef.current === token) {
+            dispatch({ type: 'playing', value: false });
+          }
+        });
+    },
+    [state.playing, state.q, stopPlayback],
+  );
 
   // 音频就绪且用户点过「开始」之后，才出第一题并自动播放。
   useEffect(() => {
     if (started && audioReady && state.q === null) {
       resetPickState();
+      clearBlindLevelScopes();
       nextQuestion();
     }
   }, [audioReady, nextQuestion, started, state.q]);
@@ -281,21 +483,28 @@ export function useSession(cfg: SessionConfig): Session {
   }, [cfg.dailyTotal, cfg.mode, state.dailyDone, state.overlay]);
 
   const finish = useCallback(
-    (result: QuestionResult, judgment: Judgment | null) => {
+    (
+      result: QuestionResult,
+      judgment: Judgment | null,
+      blindSummary: BlindStreamSummary | null = null,
+    ) => {
       const question = state.q;
       if (question === null) {
         return;
       }
-      const { justCompleted } = Progress.recordAnswer(
-        question.moduleId,
-        question.levelIdx,
-        result.itemResults,
-        result.correct,
-        result.confusion,
-      );
-      dispatch({ type: 'answered', result, judgment, justCompleted });
+      const { justCompleted } =
+        cfg.customMidiId !== undefined
+          ? { justCompleted: false }
+          : Progress.recordAnswer(
+              question.moduleId,
+              question.levelIdx,
+              result.itemResults,
+              result.correct,
+              result.confusion,
+            );
+      dispatch({ type: 'answered', result, judgment, blindSummary, justCompleted });
     },
-    [state.q],
+    [cfg.customMidiId, state.q],
   );
 
   const choose = useCallback(
@@ -421,6 +630,390 @@ export function useSession(cfg: SessionConfig): Session {
     finish(result, judgment);
   }, [finish, state.answered, state.q, state.rankDraft]);
 
+  const pressBlindNote = useCallback(
+    (midi: number) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'blindplay' || state.answered) {
+        return;
+      }
+      if (autoLeadTimerRef.current !== null) {
+        window.clearTimeout(autoLeadTimerRef.current);
+        autoLeadTimerRef.current = null;
+      }
+      if (state.playing) {
+        stopPlayback();
+      }
+      dispatch({ type: 'blind-note', midi, now: performance.now() });
+    },
+    [state.answered, state.playing, state.q, stopPlayback],
+  );
+
+  const releaseBlindNote = useCallback(
+    (midi: number, pedalHeld = false) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'blindplay' || state.answered) {
+        return;
+      }
+      dispatch({ type: 'blind-release', midi, now: performance.now(), pedalHeld });
+    },
+    [state.answered, state.q],
+  );
+
+  const undoBlindNote = useCallback(() => {
+    if (state.answered || state.q?.kind !== 'blindplay') {
+      return;
+    }
+    dispatch({ type: 'blind-undo' });
+  }, [state.answered, state.q]);
+
+  const resetBlindPhrase = useCallback(() => {
+    if (state.answered || state.q?.kind !== 'blindplay') {
+      return;
+    }
+    stopPlayback();
+    const settings = Progress.getState().settings;
+    const errorMode = effectiveBlindErrorMode(settings.blindTier, settings.blindL3ErrorMode);
+    dispatch({ type: 'blind-reset', errorMode });
+  }, [state.answered, state.q, stopPlayback]);
+
+  const replayBlindSegmentAt = useCallback(
+    (stepIndex: number) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'blindplay') {
+        return;
+      }
+      stopPlayback();
+      const token = playTokenRef.current + 1;
+      playTokenRef.current = token;
+      dispatch({ type: 'playing', value: true });
+      dispatch({ type: 'played' });
+      void current
+        .playCurrentSegmentOnly(stepIndex)
+        .catch((error: unknown) => console.warn('yuegan: 乐句重听失败', error))
+        .finally(() => {
+          if (playTokenRef.current === token) {
+            dispatch({ type: 'playing', value: false });
+          }
+        });
+    },
+    [state.q, stopPlayback],
+  );
+
+  const hearBlindCurrentNote = useCallback(() => {
+    const current = state.q;
+    if (current === null || current.kind !== 'blindplay') {
+      return;
+    }
+    stopPlayback();
+    const cursor =
+      state.answered || state.blindStream === null
+        ? Math.max(0, current.plan.steps.length - 1)
+        : Math.min(state.blindStream.cursor, current.plan.steps.length - 1);
+    void current
+      .playStepAudio(cursor)
+      .catch((error: unknown) => console.warn('yuegan: 单音重听失败', error));
+  }, [state.answered, state.blindStream, state.q, stopPlayback]);
+
+  const replayBlindCurrentPhrase = useCallback(() => {
+    const current = state.q;
+    if (current === null || current.kind !== 'blindplay') {
+      return;
+    }
+    const cursor =
+      state.answered || state.blindStream === null
+        ? 0
+        : Math.min(state.blindStream.cursor, Math.max(0, current.plan.steps.length - 1));
+    replayBlindSegmentAt(cursor);
+  }, [replayBlindSegmentAt, state.answered, state.blindStream, state.q]);
+
+  const advanceBlindNextPhrase = useCallback(() => {
+    const current = state.q;
+    if (current === null || current.kind !== 'blindplay') {
+      return;
+    }
+    if (state.answered) {
+      clearAuto();
+      if (state.pendingCelebration) {
+        dispatch({ type: 'celebrate' });
+        return;
+      }
+      dispatch({ type: 'overlay', value: 'none' });
+      nextQuestion();
+      return;
+    }
+    if (current.scope === 'phrase') {
+      const nextIdx = (current.phraseIndex + 1) % current.totalPhrases;
+      setBlindPieceCursor(current.pieceId, nextIdx);
+      nextQuestion();
+      return;
+    }
+    const cursor = state.blindStream?.cursor ?? 0;
+    let segIdx = current.segments.findIndex((s) => cursor >= s.startStep && cursor < s.endStep);
+    if (segIdx < 0) segIdx = 0;
+    const nextSegIdx = (segIdx + 1) % current.segments.length;
+    const targetStart = current.segments[nextSegIdx]?.startStep ?? 0;
+    prevFollowSegRef.current = { q: current, segIdx: nextSegIdx };
+    dispatch({ type: 'blind-jump', cursor: targetStart });
+    replayBlindSegmentAt(targetStart);
+  }, [
+    clearAuto,
+    nextQuestion,
+    replayBlindSegmentAt,
+    state.answered,
+    state.blindStream?.cursor,
+    state.pendingCelebration,
+    state.q,
+  ]);
+
+  const repeatBlindPhrase = useCallback(() => {
+    const current = state.q;
+    if (current === null || current.kind !== 'blindplay') {
+      return;
+    }
+    clearAuto();
+    dispatch({ type: 'overlay', value: 'none' });
+    if (current.scope === 'phrase') {
+      setBlindPieceCursor(current.pieceId, current.phraseIndex);
+    }
+    nextQuestion();
+  }, [clearAuto, nextQuestion, state.q]);
+
+  const goBlindPrevPhrase = useCallback(() => {
+    const current = state.q;
+    if (current === null || current.kind !== 'blindplay') {
+      return;
+    }
+    if (state.answered || current.scope === 'phrase') {
+      clearAuto();
+      dispatch({ type: 'overlay', value: 'none' });
+      const prevIdx = (current.phraseIndex - 1 + current.totalPhrases) % current.totalPhrases;
+      setBlindPieceCursor(current.pieceId, prevIdx);
+      nextQuestion();
+      return;
+    }
+    const cursor = state.blindStream?.cursor ?? 0;
+    let segIdx = current.segments.findIndex((s) => cursor >= s.startStep && cursor < s.endStep);
+    if (segIdx < 0) segIdx = 0;
+    const prevSegIdx = (segIdx - 1 + current.segments.length) % current.segments.length;
+    const targetStart = current.segments[prevSegIdx]?.startStep ?? 0;
+    prevFollowSegRef.current = { q: current, segIdx: prevSegIdx };
+    dispatch({ type: 'blind-jump', cursor: targetStart });
+    replayBlindSegmentAt(targetStart);
+  }, [clearAuto, nextQuestion, replayBlindSegmentAt, state.answered, state.blindStream?.cursor, state.q]);
+
+  const resetBlindCurrentSegment = useCallback(() => {
+    const current = state.q;
+    if (current === null || current.kind !== 'blindplay') {
+      return;
+    }
+    if (state.answered) {
+      repeatBlindPhrase();
+      return;
+    }
+    if (current.scope === 'phrase') {
+      resetBlindPhrase();
+      replayBlindSegmentAt(0);
+      return;
+    }
+    const stream = state.blindStream;
+    const cursor = stream?.cursor ?? 0;
+    let segIdx = current.segments.findIndex((s) => cursor >= s.startStep && cursor < s.endStep);
+    if (segIdx < 0) segIdx = 0;
+    const segStart = current.segments[segIdx]?.startStep ?? 0;
+    const atFreshSegmentStart =
+      cursor === segStart &&
+      segIdx > 0 &&
+      (stream?.currentMatchedMidis.length ?? 0) === 0 &&
+      (stream?.currentPickedMidis.length ?? 0) === 0 &&
+      (stream?.mistakesByStep[cursor]?.length ?? 0) === 0;
+    const targetIdx = atFreshSegmentStart ? segIdx - 1 : segIdx;
+    const targetStart = current.segments[targetIdx]?.startStep ?? 0;
+    prevFollowSegRef.current = { q: current, segIdx: targetIdx };
+    dispatch({ type: 'blind-jump', cursor: targetStart });
+    replayBlindSegmentAt(targetStart);
+  }, [
+    repeatBlindPhrase,
+    replayBlindSegmentAt,
+    resetBlindPhrase,
+    state.answered,
+    state.blindStream,
+    state.q,
+  ]);
+
+  const setBlindGuidance = useCallback(
+    (tier: BlindGuidanceTier, l3Mode?: BlindErrorMode) => {
+      const current = Progress.getState().settings;
+      const nextL3 = l3Mode ?? current.blindL3ErrorMode;
+      Progress.updateSettings({ blindTier: tier, blindL3ErrorMode: nextL3 });
+      if (state.q?.kind === 'blindplay' && !state.answered) {
+        dispatch({
+          type: 'blind-reset',
+          errorMode: effectiveBlindErrorMode(tier, nextL3),
+        });
+      }
+    },
+    [state.answered, state.q],
+  );
+
+  const setBlindScope = useCallback(
+    (scope: BlindPracticeScope) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'blindplay') {
+        return;
+      }
+      setBlindLevelScope(current.levelId, scope);
+      if (scope === 'phrase') {
+        setBlindPieceCursor(current.pieceId, current.phraseIndex);
+      }
+      nextQuestion();
+    },
+    [nextQuestion, state.q],
+  );
+
+  const selectBlindPhrase = useCallback(
+    (phraseIndex: number) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'blindplay') {
+        return;
+      }
+      setBlindLevelScope(current.levelId, 'phrase');
+      setBlindPieceCursor(current.pieceId, phraseIndex);
+      nextQuestion();
+    },
+    [nextQuestion, state.q],
+  );
+
+  const drillBlindPhrase = useCallback(
+    (phraseIndex: number) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'blindplay') {
+        return;
+      }
+      setBlindLevelScope(current.levelId, 'phrase');
+      setBlindPieceCursor(current.pieceId, phraseIndex);
+      nextQuestion();
+    },
+    [nextQuestion, state.q],
+  );
+
+  const setBlindTranspose = useCallback(
+    (semitones: number) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'blindplay') {
+        return;
+      }
+      setBlindLevelTranspose(current.levelId, semitones);
+      if (current.scope === 'phrase') {
+        setBlindPieceCursor(current.pieceId, current.phraseIndex);
+      }
+      nextQuestion();
+    },
+    [nextQuestion, state.q],
+  );
+
+  const setBlindPhraseRange = useCallback(
+    (start: number, end: number) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'blindplay') {
+        return;
+      }
+      const lo = Math.max(0, Math.min(start, end));
+      const hi = Math.max(lo, Math.max(start, end));
+      setBlindLevelRange(current.levelId, { start: lo, end: hi });
+      if (current.scope === 'phrase') {
+        setBlindLevelScope(current.levelId, 'follow');
+      }
+      nextQuestion();
+    },
+    [nextQuestion, state.q],
+  );
+
+  const clearBlindPhraseRange = useCallback(() => {
+    const current = state.q;
+    if (current === null || current.kind !== 'blindplay') {
+      return;
+    }
+    setBlindLevelRange(current.levelId, null);
+    if (current.scope === 'phrase') {
+      setBlindPieceCursor(current.pieceId, current.phraseIndex);
+    }
+    nextQuestion();
+  }, [nextQuestion, state.q]);
+
+  const drillWeakBlindPhrases = useCallback(
+    (phraseIndices: readonly number[]) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'blindplay' || phraseIndices.length === 0) {
+        return;
+      }
+      clearAuto();
+      dispatch({ type: 'overlay', value: 'none' });
+      setBlindLevelSubset(current.levelId, phraseIndices);
+      setBlindLevelScope(current.levelId, 'follow');
+      nextQuestion();
+    },
+    [clearAuto, nextQuestion, state.q],
+  );
+
+  // 跟弹全曲模式（follow）：弹完上一句最后一个音后呼吸 240ms，自动示范下一句。
+  useEffect(() => {
+    const current = state.q;
+    if (
+      current === null ||
+      current.kind !== 'blindplay' ||
+      current.scope !== 'follow' ||
+      state.answered ||
+      state.blindStream === null ||
+      state.blindStream.completed ||
+      current.segments.length === 0
+    ) {
+      return;
+    }
+    const cursor = state.blindStream.cursor;
+    let segIdx = current.segments.findIndex((s) => cursor >= s.startStep && cursor < s.endStep);
+    if (segIdx < 0) segIdx = 0;
+
+    if (prevFollowSegRef.current.q !== current) {
+      prevFollowSegRef.current = { q: current, segIdx };
+      return;
+    }
+    if (segIdx > prevFollowSegRef.current.segIdx) {
+      prevFollowSegRef.current = { q: current, segIdx };
+      if (autoLeadTimerRef.current !== null) {
+        window.clearTimeout(autoLeadTimerRef.current);
+      }
+      const startStep = current.segments[segIdx]?.startStep ?? cursor;
+      autoLeadTimerRef.current = window.setTimeout(() => {
+        autoLeadTimerRef.current = null;
+        replayBlindSegmentAt(startStep);
+      }, 240);
+      return;
+    }
+    if (segIdx !== prevFollowSegRef.current.segIdx) {
+      prevFollowSegRef.current = { q: current, segIdx };
+    }
+  }, [replayBlindSegmentAt, state.answered, state.blindStream, state.q]);
+
+  // 盲听盲弹完成最后一步时自动判分结算
+  useEffect(() => {
+    const current = state.q;
+    if (
+      current === null ||
+      current.kind !== 'blindplay' ||
+      state.answered ||
+      state.blindStream === null ||
+      !state.blindStream.completed
+    ) {
+      return;
+    }
+    const elapsedMs =
+      state.blindFirstPressAt !== null && state.blindLastPressAt !== null
+        ? Math.max(0, state.blindLastPressAt - state.blindFirstPressAt)
+        : undefined;
+    const { result, summary } = current.grade(state.blindStream, elapsedMs);
+    finish(result, null, summary);
+  }, [finish, state.answered, state.blindFirstPressAt, state.blindLastPressAt, state.blindStream, state.q]);
+
   const next = useCallback(() => {
     clearAuto();
     // 排序题把庆祝留到这一刻：用户看完反馈点「看结果」，才弹关卡完成浮层。
@@ -443,8 +1036,9 @@ export function useSession(cfg: SessionConfig): Session {
       state.answered &&
       state.overlay === 'none' &&
       state.result?.correct === true &&
-      // 排序题不自动走：它的反馈要读，读多久由用户决定（设置里的「自动下一题」对其它题型照常生效）
+      // 排序题与盲听盲弹不自动强跳：弹完一句留在当前句复盘，方便用踏板/Tab 重弹本句或单踩下一句
       state.q?.kind !== 'rank' &&
+      state.q?.kind !== 'blindplay' &&
       !state.pendingCelebration &&
       Progress.getState().settings.autoAdvance
     ) {
@@ -457,7 +1051,15 @@ export function useSession(cfg: SessionConfig): Session {
     return undefined;
   }, [clearAuto, nextQuestion, state.answered, state.overlay, state.pendingCelebration, state.q, state.result]);
 
-  useEffect(() => () => clearAuto(), [clearAuto]);
+  useEffect(
+    () => () => {
+      clearAuto();
+      pianoEngine.stopNow();
+      pianoEngine.stopMetronome();
+      midiEngine.stopNow();
+    },
+    [clearAuto],
+  );
 
   // 开发期后门：让浏览器控制台与自动化脚本读到**真实领域状态**，而不是从 DOM 反推。
   // `truth()` 给出当前排序题的真实音高与正确答案（等于旧版的 window.__yueganRunner.getState().forge）。
@@ -482,10 +1084,16 @@ export function useSession(cfg: SessionConfig): Session {
       /** 当前排序题的真实音高与正确答案（等于旧版的 window.__yueganRunner.getState().forge）。 */
       truth: () => {
         const current = devState.current.question;
-        if (current === null || current.kind !== 'rank') {
+        if (current === null) {
           return null;
         }
-        return { pitches: current.exercise.pitches, correct: correctRanks(current.exercise) };
+        if (current.kind === 'rank') {
+          return { pitches: current.exercise.pitches, correct: correctRanks(current.exercise) };
+        }
+        if (current.kind === 'blindplay') {
+          return { anchors: current.plan.anchors, steps: current.plan.steps };
+        }
+        return null;
       },
     };
     (window as unknown as { __yueganSession?: unknown }).__yueganSession = handle;
@@ -500,7 +1108,12 @@ export function useSession(cfg: SessionConfig): Session {
     question !== null && question.kind === 'rank' ? question.replayLimit - state.replays : null;
 
   const goalText = useMemo(() => {
-    if (cfg.mode === 'daily' || cfg.moduleId === undefined || cfg.levelIdx === undefined) {
+    if (
+      cfg.mode === 'daily' ||
+      cfg.customMidiId !== undefined ||
+      cfg.moduleId === undefined ||
+      cfg.levelIdx === undefined
+    ) {
       return null;
     }
     const mod = moduleById(cfg.moduleId);
@@ -543,6 +1156,26 @@ export function useSession(cfg: SessionConfig): Session {
     assign,
     submitRank,
     canSubmitRank,
+    pressBlindNote,
+    releaseBlindNote,
+    undoBlindNote,
+    resetBlindPhrase,
+    resetBlindCurrentSegment,
+    hearBlindCurrentNote,
+    replayBlindCurrentPhrase,
+    advanceBlindNextPhrase,
+    goBlindPrevPhrase,
+    setBlindGuidance,
+    setBlindScope,
+    setBlindTranspose,
+    setBlindPhraseRange,
+    clearBlindPhraseRange,
+    drillWeakBlindPhrases,
+    selectBlindPhrase,
+    drillBlindPhrase,
+    playFullBlindDemo,
+    stopPlayback,
+    repeatBlindPhrase,
     next,
     keepPracticing,
     goalText,

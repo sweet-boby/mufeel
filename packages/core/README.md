@@ -119,7 +119,7 @@ plan.pitches                   // 四个音，全部落在 do–sol 之内；pla
 |---|---|
 | [`src/domain/value-objects/`](src/domain/value-objects/) | 音高（相对 C4 的半音数）、音名、音程与跨度、档位与名次、稀疏采样映射 |
 | [`src/domain/entities/`](src/domain/entities/) | `drill-spec`、`exercise`、`answer`、`judgment`、`drill-session`：纯数据 `interface` 加操作它们的纯函数 |
-| [`src/domain/services/`](src/domain/services/) | `exercise-generator`、`judge`——出题与判分的规则只住在这里 |
+| [`src/domain/services/`](src/domain/services/) | `exercise-generator`、`judge`、`voicing`、`melody`、`fingering`、`blind-stream`——出题、判分、声部、指法与盲弹流式规则只住在这里 |
 | [`src/domain/ports/`](src/domain/ports/) | `AudioPlayer`、`DrillRecordRepository`、`RandomSource`：只有接口，实现由平台注入 |
 | [`src/application/`](src/application/) | `drill-runner`（一局编排）、`view-model`（组装 view state）、`emitter`（订阅） |
 

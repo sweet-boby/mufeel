@@ -152,7 +152,7 @@ export const beyondTop = assignSample(covered.max + 2)          // 越界的音�
 
 界面住在 `apps/web/src/presentation/`，页面路由在 `apps/web/src/app/App.tsx`（hash 路由：`#/` 首页、`#/module/:id` 模块页、`#/practice/:id/:level` 练习页、`#/daily` 每日混合、`#/stats`、`#/settings`、`#/guide`）。
 
-一道题在界面上长什么样，由题型协议决定（`apps/web/src/questions/types.ts`）：`choice`（选项 + `grade(answeredId)`）、`sequence`（逐槽填级数序列）、`melody`（在钢琴上按出来）、`rank`（排序题：一列一个音，每列 n 个档位）。生成器都在 `apps/web/src/questions/` 下，由 `index.ts` 按**关卡**的 kind 派发（Pitch 模块内部同时有「比高低」与排序两种关卡）。生成器负责把题目该有的一切算好并闭包住——播放事件、正确答案、判分函数——界面只按协议渲染、把用户操作交回去，组件里不出现任何音乐判断。
+一道题在界面上长什么样，由题型协议决定（`apps/web/src/questions/types.ts`）：`choice`（选项 + `grade(answeredId)`）、`sequence`（逐槽填级数序列）、`melody`（在钢琴上按出来）、`rank`（排序题：一列一个音，每列 n 个档位）、`blindplay`（盲听盲弹：L1–L3 渐隐引导 + 电钢琴 MIDI / 键盘盲弹）。生成器都在 `apps/web/src/questions/` 下，由 `index.ts` 按**关卡**的 kind 派发（Pitch 模块内部同时有「比高低」与排序两种关卡）。生成器负责把题目该有的一切算好并闭包住——播放事件、正确答案、判分函数——界面只按协议渲染、把用户操作交回去，组件里不出现任何音乐判断。
 
 会话循环由 `apps/web/src/presentation/useSession.ts` 的 reducer 驱动：进练习页先显示「点一下开始」，用户点击后才加载采样（28 个 mp3，约 1.8 MB），加载完自动播第一题；之后是出题 → 播放 → 作答 → 判分 → 下一题，`assign` / `submitRank` / `choose` / `fillSlot` / `playMelodyNote` 各自转发到当前题目的协议方法。生成器拿到的 `GenerateContext` 有两条播放通道：`play(events)` 直接给采样引擎事件（earpath 侧的题型），`playPitches(pitches, timing?)` 走 core 的 `AudioPlayer` 端口（排序题），见上一节。加页面、改交互、加动画、改文案都在这一层；一旦组件里开始写「这个档位还能不能选」的推导就已经越界。
 

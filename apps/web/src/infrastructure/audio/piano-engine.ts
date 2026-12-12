@@ -19,6 +19,8 @@ export class PianoEngine {
   #active: AudioBufferSourceNode[] = [];
   #timer: ReturnType<typeof setTimeout> | null = null;
   #settle: (() => void) | null = null;
+  #metroTimer: ReturnType<typeof setInterval> | null = null;
+  #metroBeat = 0;
 
   constructor(private readonly options: { baseUrl?: string } = {}) {}
 
@@ -160,6 +162,45 @@ export class PianoEngine {
     if (ctx !== undefined && ctx.state === 'suspended') {
       void ctx.resume();
     }
+  }
+
+  /** 启动柔和木鱼拍点节拍器（四分音符一拍），练盲弹时帮忙稳住律动。 */
+  startMetronome(quarterBeatSec: number): void {
+    this.stopMetronome();
+    this.unlock();
+    const ms = Math.max(250, Math.min(2000, Math.round(quarterBeatSec * 1000)));
+    const click = (): void => {
+      const ctx = this.#samples?.context;
+      if (ctx === undefined) return;
+      const accent = this.#metroBeat % 4 === 0;
+      this.#metroBeat += 1;
+      const now = ctx.currentTime + 0.01;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(accent ? 880 : 660, now);
+      osc.frequency.exponentialRampToValueAtTime(accent ? 440 : 330, now + 0.035);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(accent ? 0.24 * this.#volume : 0.14 * this.#volume, now + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      osc.connect(gain).connect(this.#master ?? ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.07);
+    };
+    this.#metroBeat = 0;
+    click();
+    this.#metroTimer = setInterval(click, ms);
+  }
+
+  stopMetronome(): void {
+    if (this.#metroTimer !== null) {
+      clearInterval(this.#metroTimer);
+      this.#metroTimer = null;
+    }
+  }
+
+  isMetronomeRunning(): boolean {
+    return this.#metroTimer !== null;
   }
 }
 

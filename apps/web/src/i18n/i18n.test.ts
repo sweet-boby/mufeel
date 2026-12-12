@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { CHORDS, DEGREES, INTERVALS, SCALES } from '@yuegan/core';
+import { CHORDS, DEGREES, INTERVALS, SCALES, SONG_PHRASES, SONGS } from '@yuegan/core';
 import { MODULES, ONBOARDING_PATHS } from '../course/curriculum';
 import {
   CHORD_NAME_KEYS,
@@ -20,6 +20,8 @@ import {
   INTERVAL_SONG_KEYS,
   SCALE_NAME_KEYS,
   SCALE_SUB_KEYS,
+  SONG_PHRASE_CUE_KEYS,
+  SONG_TITLE_KEYS,
 } from './domain-labels';
 import { en } from './en';
 import { placeholders } from './translate';
@@ -119,6 +121,8 @@ describe('课程表与乐理数据的 key', () => {
     expectSameIds('音程', INTERVALS, INTERVAL_NAME_KEYS);
     expectSameIds('和弦', CHORDS, CHORD_NAME_KEYS);
     expectSameIds('音阶', SCALES, SCALE_NAME_KEYS);
+    expectSameIds('盲弹曲目', SONGS, SONG_TITLE_KEYS);
+    expectSameIds('盲弹乐句', SONG_PHRASES, SONG_PHRASE_CUE_KEYS);
 
     // 2) 每一条名字都要在字典里
     for (const key of [
@@ -126,6 +130,8 @@ describe('课程表与乐理数据的 key', () => {
       ...Object.values(CHORD_NAME_KEYS),
       ...Object.values(SCALE_NAME_KEYS),
       ...Object.values(SCALE_SUB_KEYS),
+      ...Object.values(SONG_TITLE_KEYS),
+      ...Object.values(SONG_PHRASE_CUE_KEYS),
       ...Object.values(DIRECTIONS).map((direction) => direction.nameKey),
     ]) {
       if (zh[key] === undefined) missing.push(key);
@@ -188,6 +194,45 @@ describe('课程表与乐理数据的 key', () => {
     for (const path of Object.values(ONBOARDING_PATHS)) {
       for (const key of [path.labelKey, path.descKey]) {
         if (zh[key] === undefined) missing.push(key);
+      }
+    }
+
+    // 5) 盲听盲弹手势动作：blindplay.gesture.* 与调校台动态选项
+    for (const gesture of ['home', 'black', 'stretch', 'cross']) {
+      if (zh[`blindplay.gesture.${gesture}`] === undefined) {
+        missing.push(`blindplay.gesture.${gesture}`);
+      }
+    }
+    for (const style of ['holo', 'wire', 'skin']) {
+      if (zh[`blindplay.tuner.style.${style}`] === undefined) {
+        missing.push(`blindplay.tuner.style.${style}`);
+      }
+    }
+    for (const zoom of ['fit', 'focus']) {
+      if (zh[`blindplay.tuner.zoom.${zoom}`] === undefined) {
+        missing.push(`blindplay.tuner.zoom.${zoom}`);
+      }
+    }
+    for (const mode of ['smart', 'phrase-first', 'sustain-only']) {
+      for (const prefix of ['pedalMode', 'pedalDesc', 'pedalShort']) {
+        if (zh[`blindplay.${prefix}.${mode}`] === undefined) {
+          missing.push(`blindplay.${prefix}.${mode}`);
+        }
+      }
+    }
+    for (const tier of ['guided', 'anchor', 'fingering', 'blind']) {
+      if (zh[`blindplay.tier.${tier}`] === undefined) {
+        missing.push(`blindplay.tier.${tier}`);
+      }
+    }
+    for (const scope of ['phrase', 'follow', 'full']) {
+      if (zh[`blindplay.scope.${scope}`] === undefined) {
+        missing.push(`blindplay.scope.${scope}`);
+      }
+    }
+    for (const tag of ['steady', 'rushed', 'dragged', 'clipped']) {
+      if (zh[`blindplay.timing.${tag}`] === undefined) {
+        missing.push(`blindplay.timing.${tag}`);
       }
     }
 

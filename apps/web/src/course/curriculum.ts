@@ -23,12 +23,13 @@ export type ModuleId =
   | 'scales'
   | 'degrees'
   | 'progressions'
-  | 'melodies';
+  | 'melodies'
+  | 'blindplay';
 
-/** 题型：三种沿袭 earpath，`rank` 是 yuegan 的排序题。 */
-export type QuestionKind = 'choice' | 'sequence' | 'melody' | 'rank';
+/** 题型：三种沿袭 earpath，`rank` 是 yuegan 的排序题，`blindplay` 是电钢琴盲听盲弹。 */
+export type QuestionKind = 'choice' | 'sequence' | 'melody' | 'rank' | 'blindplay';
 
-export type ModuleColor = 'sky' | 'violet' | 'amber' | 'emerald' | 'rose' | 'cyan' | 'fuchsia';
+export type ModuleColor = 'sky' | 'violet' | 'amber' | 'emerald' | 'rose' | 'cyan' | 'fuchsia' | 'teal';
 
 interface LevelCommon {
   /** 稳定 id，用于 i18n key 命名与将来的成绩统计。 */
@@ -101,6 +102,15 @@ export interface RankLevel extends LevelCommon {
   readonly tier: DifficultyTier;
 }
 
+/** 盲听盲弹关卡：真实钢琴曲谱分句 / 跟弹 / 独奏练习（连接电钢琴 MIDI 或键盘盲弹）。 */
+export interface BlindPlayLevel extends LevelCommon {
+  readonly kind: 'blindplay';
+  readonly pieceId: string;
+  readonly hands: 'rh' | 'lh' | 'both';
+  /** 默认练习范围：前 7 关分句精练 ('phrase')，全曲与独奏编配默认跟弹全曲 ('follow')。 */
+  readonly defaultScope?: 'phrase' | 'follow' | 'full';
+}
+
 export type LevelDef =
   | CompareLevel
   | IntervalLevel
@@ -109,7 +119,8 @@ export type LevelDef =
   | DegreeLevel
   | ProgressionLevel
   | MelodyLevel
-  | RankLevel;
+  | RankLevel
+  | BlindPlayLevel;
 
 export interface ModuleDef {
   readonly id: ModuleId;
@@ -319,6 +330,32 @@ export const MODULES: readonly ModuleDef[] = [
       { kind: 'melodies', id: 'chromaticTouches', nameKey: 'module.melodies.level.chromaticTouches.name', hintKey: 'module.melodies.level.chromaticTouches.hint', length: 7, degrees: ['do', 're', 'mi', 'fa', 'sol', 'la', 'ti'], firstGiven: false, chromatic: 0.18, upperDo: true },
     ],
   },
+  {
+    id: 'blindplay',
+    icon: '🎹',
+    color: 'teal',
+    kind: 'blindplay',
+    titleKey: 'module.blindplay.title',
+    promptKey: 'module.blindplay.prompt',
+    howToKey: 'module.blindplay.howTo',
+    blurbKey: 'module.blindplay.blurb',
+    tipKey: 'module.blindplay.tip',
+    window: 10,
+    need: 7,
+    levels: [
+      { kind: 'blindplay', id: 'qhcVerseRH', nameKey: 'module.blindplay.level.qhcVerseRH.name', hintKey: 'module.blindplay.level.qhcVerseRH.hint', pieceId: 'qhc-verse-rh', hands: 'rh', defaultScope: 'phrase' },
+      { kind: 'blindplay', id: 'qhcChorusRH', nameKey: 'module.blindplay.level.qhcChorusRH.name', hintKey: 'module.blindplay.level.qhcChorusRH.hint', pieceId: 'qhc-chorus-rh', hands: 'rh', defaultScope: 'phrase' },
+      { kind: 'blindplay', id: 'qhcBassLH', nameKey: 'module.blindplay.level.qhcBassLH.name', hintKey: 'module.blindplay.level.qhcBassLH.hint', pieceId: 'qhc-bass-lh', hands: 'lh', defaultScope: 'phrase' },
+      { kind: 'blindplay', id: 'qhcChorusOriginalA', nameKey: 'module.blindplay.level.qhcChorusOriginalA.name', hintKey: 'module.blindplay.level.qhcChorusOriginalA.hint', pieceId: 'qhc-chorus-a-rh', hands: 'rh', defaultScope: 'phrase' },
+      { kind: 'blindplay', id: 'qhcIntroBothAlt', nameKey: 'module.blindplay.level.qhcIntroBothAlt.name', hintKey: 'module.blindplay.level.qhcIntroBothAlt.hint', pieceId: 'qhc-intro-alt', hands: 'both', defaultScope: 'phrase' },
+      { kind: 'blindplay', id: 'qhcChorusBothDyad', nameKey: 'module.blindplay.level.qhcChorusBothDyad.name', hintKey: 'module.blindplay.level.qhcChorusBothDyad.hint', pieceId: 'qhc-chorus-both-c', hands: 'both', defaultScope: 'phrase' },
+      { kind: 'blindplay', id: 'qhcChorusBothOriginalA', nameKey: 'module.blindplay.level.qhcChorusBothOriginalA.name', hintKey: 'module.blindplay.level.qhcChorusBothOriginalA.hint', pieceId: 'qhc-chorus-both-a', hands: 'both', defaultScope: 'phrase' },
+      { kind: 'blindplay', id: 'qhcFullRHC', nameKey: 'module.blindplay.level.qhcFullRHC.name', hintKey: 'module.blindplay.level.qhcFullRHC.hint', pieceId: 'qhc-full-rh-c', hands: 'rh', defaultScope: 'follow' },
+      { kind: 'blindplay', id: 'qhcFullBothC', nameKey: 'module.blindplay.level.qhcFullBothC.name', hintKey: 'module.blindplay.level.qhcFullBothC.hint', pieceId: 'qhc-full-both-c', hands: 'both', defaultScope: 'follow' },
+      { kind: 'blindplay', id: 'qhcFullBothOriginalA', nameKey: 'module.blindplay.level.qhcFullBothOriginalA.name', hintKey: 'module.blindplay.level.qhcFullBothOriginalA.hint', pieceId: 'qhc-full-both-a', hands: 'both', defaultScope: 'follow' },
+      { kind: 'blindplay', id: 'qhcChorusArpC', nameKey: 'module.blindplay.level.qhcChorusArpC.name', hintKey: 'module.blindplay.level.qhcChorusArpC.hint', pieceId: 'qhc-chorus-arp-c', hands: 'both', defaultScope: 'follow' },
+    ],
+  },
 ];
 
 export const moduleById = (id: string): ModuleDef | undefined => MODULES.find((m) => m.id === id);
@@ -334,12 +371,12 @@ export const ONBOARDING_PATHS = {
   basics: {
     labelKey: 'onboarding.path.basics.label',
     descKey: 'onboarding.path.basics.desc',
-    unlocks: { pitch: 4, intervals: 4, chords: 3, scales: 1, degrees: 1, progressions: 1, melodies: 1 },
+    unlocks: { pitch: 4, intervals: 4, chords: 3, scales: 1, degrees: 1, progressions: 1, melodies: 1, blindplay: 2 },
   },
   experienced: {
     labelKey: 'onboarding.path.experienced.label',
     descKey: 'onboarding.path.experienced.desc',
-    unlocks: { pitch: 8, intervals: 9, chords: 7, scales: 4, degrees: 3, progressions: 3, melodies: 3 },
+    unlocks: { pitch: 8, intervals: 9, chords: 7, scales: 4, degrees: 3, progressions: 3, melodies: 3, blindplay: 5 },
   },
 } as const;
 

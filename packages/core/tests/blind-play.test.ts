@@ -1,0 +1,476 @@
+import { describe, expect, it } from 'vitest';
+import {
+  advanceBlindStream,
+  assignSingleHandFingering,
+  BLIND_PIECES,
+  buildHandAnchor,
+  createBlindStreamState,
+  effectiveBlindErrorMode,
+  isBlackMidi,
+  jumpBlindStreamToStep,
+  parseMidiBytesToPiece,
+  planBlindPhrase,
+  planFullSong,
+  planParsedPieceFull,
+  planSongPhrase,
+  recommendedRootsForMode,
+  releaseBlindStreamNote,
+  SONG_PHRASES,
+  summarizeBlindStream,
+  undoBlindStream,
+  type BlindPhraseMode,
+  type RandomSource,
+} from '../src/index';
+
+function lcg(seed: number): RandomSource {
+  let state = seed >>> 0;
+  return {
+    next() {
+      state = (state * 1664525 + 1013904223) >>> 0;
+      return state / 0x100000000;
+    },
+  };
+}
+
+const MODES: readonly BlindPhraseMode[] = [
+  'rh-five',
+  'lh-five',
+  'rh-black',
+  'rh-span',
+  'lh-span',
+  'both-alt',
+  'both-dyad',
+  'both-full',
+];
+
+describe('盲听盲弹乐句与指法规划（200 轮 × 8 模式性质测试）', () => {
+  it('全部 8 种模式在 200 个随机种子下都满足音域、指法、黑键与双手不变量', () => {
+    let sawStretchOrCross = 0;
+    let sawBlackInRhBlack = 0;
+    let sawDyad = 0;
+
+    for (const mode of MODES) {
+      const roots = recommendedRootsForMode(mode);
+      expect(roots.length, mode).toBeGreaterThan(0);
+
+      const degrees =
+        mode === 'rh-span' || mode === 'lh-span' || mode === 'both-full'
+          ? ['do', 're', 'mi', 'fa', 'sol', 'la', 'ti']
+          : ['do', 're', 'mi', 'fa', 'sol'];
+      const length = mode === 'both-full' ? 6 : mode === 'rh-span' || mode === 'lh-span' ? 5 : 4;
+
+      for (let seed = 1; seed <= 200; seed += 1) {
+        const keyRoot = roots[(seed - 1) % roots.length] as number;
+        const plan = planBlindPhrase(
+          {
+            keyRoot,
+            mode,
+            length,
+            degrees,
+            ...(mode === 'both-full' ? { chromatic: 0.15 } : {}),
+          },
+          lcg(seed * 97 + mode.length),
+        );
+
+        expect(plan.steps).toHaveLength(length);
+        expect(plan.keyRange[0]).toBeLessThan(plan.keyRange[1]);
+
+        for (const step of plan.steps) {
+          expect(step.notes.length).toBeGreaterThanOrEqual(1);
+          expect(step.notes.length).toBeLessThanOrEqual(2);
+
+          for (const note of step.notes) {
+            expect(note.midi).toBeGreaterThanOrEqual(36);
+            expect(note.midi).toBeLessThanOrEqual(84);
+            expect(note.midi).toBeGreaterThan(plan.keyRange[0]);
+            expect(note.midi).toBeLessThan(plan.keyRange[1]);
+            expect([1, 2, 3, 4, 5]).toContain(note.finger);
+          }
+
+          if (step.notes.length === 2) {
+            sawDyad += 1;
+            const [left, right] = step.notes;
+            expect(left?.hand).toBe('L');
+            expect(right?.hand).toBe('R');
+            expect((left?.midi ?? 0) < (right?.midi ?? 0)).toBe(true);
+          }
+        }
+
+        if (mode === 'rh-five' || mode === 'lh-five') {
+          for (const step of plan.steps) {
+            for (const note of step.notes) {
+              expect(isBlackMidi(note.midi), `${mode} seed=${seed}`).toBe(false);
+              expect(note.gesture).toBe('home');
+            }
+          }
+        }
+
+        if (mode === 'rh-black') {
+          const hasBlack = plan.steps.some((s) =>
+            s.notes.some((n) => isBlackMidi(n.midi) && n.gesture === 'black'),
+          );
+          expect(hasBlack, `rh-black seed=${seed}`).toBe(true);
+          if (hasBlack) sawBlackInRhBlack += 1;
+        }
+
+        if (mode === 'rh-span' || mode === 'lh-span') {
+          const notes = plan.steps.map((s) => s.notes[0]!);
+          for (let i = 0; i < notes.length; i += 1) {
+            const curr = notes[i]!;
+            if (curr.gesture === 'stretch' || curr.gesture === 'cross') {
+              sawStretchOrCross += 1;
+            }
+            if (i > 0) {
+              const prev = notes[i - 1]!;
+              const ds = curr.midi - prev.midi;
+              const df = curr.hand === 'R' ? curr.finger - prev.finger : prev.finger - curr.finger;
+              // 绝不允许非拇指之间反向交叉
+              if ((ds > 0 && df < 0) || (ds < 0 && df > 0)) {
+                expect(prev.finger === 1 || curr.finger === 1, `${mode} seed=${seed}`).toBe(true);
+              }
+            }
+          }
+        }
+
+        if (mode === 'both-alt' || mode === 'both-dyad' || mode === 'both-full') {
+          expect(plan.anchors).toHaveLength(2);
+          expect(plan.anchors[0]?.hand).toBe('L');
+          expect(plan.anchors[1]?.hand).toBe('R');
+        } else {
+          expect(plan.anchors).toHaveLength(1);
+        }
+      }
+    }
+
+    expect(sawBlackInRhBlack).toBe(200);
+    expect(sawStretchOrCross).toBeGreaterThan(0);
+    expect(sawDyad).toBeGreaterThan(0);
+  });
+
+  it('手位几何锚点准确划分两黑键组与三黑键组', () => {
+    const c4 = buildHandAnchor('R', 60);
+    expect(c4.blackGroup).toBe(2);
+    expect(c4.groupOffset).toBe(0);
+
+    const g3 = buildHandAnchor('L', 55);
+    expect(g3.blackGroup).toBe(3);
+    expect(g3.groupOffset).toBe(1);
+
+    const fSharp = buildHandAnchor('R', 66);
+    expect(fSharp.blackGroup).toBe(3);
+    expect(fSharp.groupOffset).toBe(0);
+  });
+
+  it('八度上行音阶自动给出 1-2-3 穿 1 指的人体工学指法，五音内保持 1-2-3-4-5', () => {
+    const five = assignSingleHandFingering('R', [60, 62, 64, 65, 67], 60, false);
+    expect(five.map((t) => t.finger)).toEqual([1, 2, 3, 4, 5]);
+
+    const octave = assignSingleHandFingering('R', [60, 62, 64, 65, 67, 69, 71, 72], 60, false);
+    expect(octave.map((t) => t.finger)).toEqual([1, 2, 3, 1, 2, 3, 4, 5]);
+    expect(octave[3]?.gesture).toBe('cross');
+  });
+});
+
+describe('盲听盲弹流式状态机（gate / flow / 双手齐奏）', () => {
+  const dyadSteps = [
+    {
+      notes: [
+        { midi: 48, hand: 'L' as const, finger: 5 as const, gesture: 'home' as const },
+        { midi: 60, hand: 'R' as const, finger: 1 as const, gesture: 'home' as const },
+      ],
+    },
+    {
+      notes: [{ midi: 64, hand: 'R' as const, finger: 3 as const, gesture: 'home' as const }],
+    },
+  ];
+
+  it('L1/L1+/L2 强制卡位纠错，只有 L3 才放开连续弹完选项', () => {
+    expect(effectiveBlindErrorMode('guided', 'flow')).toBe('gate');
+    expect(effectiveBlindErrorMode('anchor', 'flow')).toBe('gate');
+    expect(effectiveBlindErrorMode('fingering', 'flow')).toBe('gate');
+    expect(effectiveBlindErrorMode('blind', 'flow')).toBe('flow');
+    expect(effectiveBlindErrorMode('blind', 'gate')).toBe('gate');
+  });
+
+  it('gate 模式：按错不推进游标，双音步左右手顺序无关且重按幂等', () => {
+    let state = createBlindStreamState(dyadSteps, 'gate');
+
+    // 第 1 步先按右手 C4（部分命中）
+    state = advanceBlindStream(state, 60);
+    expect(state.lastOutcome).toBe('partial');
+    expect(state.cursor).toBe(0);
+    expect(state.currentMatchedMidis).toEqual([60]);
+
+    // 重复按 C4 幂等，不计错
+    state = advanceBlindStream(state, 60);
+    expect(state.lastOutcome).toBe('already-matched');
+    expect(state.totalMistakes).toBe(0);
+
+    // 按错一个音 D3(50)：游标不动，计错 1 次，且已命中的 C4 保留
+    state = advanceBlindStream(state, 50);
+    expect(state.lastOutcome).toBe('miss');
+    expect(state.totalMistakes).toBe(1);
+    expect(state.cursor).toBe(0);
+    expect(state.currentMatchedMidis).toEqual([60]);
+
+    // 补上左手 C3(48)：完成第 1 步，游标推进到 1
+    state = advanceBlindStream(state, 48);
+    expect(state.lastOutcome).toBe('hit');
+    expect(state.cursor).toBe(1);
+    expect(state.completed).toBe(false);
+
+    // 完成第 2 步 E4(64)
+    state = advanceBlindStream(state, 64);
+    expect(state.completed).toBe(true);
+
+    const summary = summarizeBlindStream(state, 1500);
+    expect(summary.isCorrect).toBe(false);
+    expect(summary.totalMistakes).toBe(1);
+    expect(summary.cleanSteps).toBe(1);
+    expect(summary.firstTryAccuracyPct).toBe(50);
+    expect(summary.notesPerMinute).toBe(120);
+  });
+
+  it('flow 模式（L3 连续弹完）：按错照样推进并支持撤销，最终统一判分', () => {
+    let state = createBlindStreamState(dyadSteps, 'flow');
+
+    // 第 1 步先按了错误的 E3(52) 和正确的 C4(60)
+    state = advanceBlindStream(state, 52);
+    expect(state.lastOutcome).toBe('partial');
+    state = advanceBlindStream(state, 60);
+    expect(state.lastOutcome).toBe('recorded');
+    expect(state.cursor).toBe(1);
+
+    // 撤销第 1 步，重弹正确的 C4(60) + C3(48)
+    state = undoBlindStream(state);
+    expect(state.cursor).toBe(0);
+    state = advanceBlindStream(state, 60);
+    state = advanceBlindStream(state, 48);
+    expect(state.cursor).toBe(1);
+
+    // 第 2 步弹错成 F4(65)
+    state = advanceBlindStream(state, 65);
+    expect(state.completed).toBe(true);
+
+    const summary = summarizeBlindStream(state, 1000);
+    expect(summary.isCorrect).toBe(false);
+    expect(summary.cleanSteps).toBe(1);
+    expect(summary.totalMistakes).toBe(1);
+    expect(summary.stepResults[0]?.clean).toBe(true);
+    expect(summary.stepResults[1]?.clean).toBe(false);
+  });
+
+  it('jumpBlindStreamToStep 支持向前跳句及回退重弹当前句且保留前面乐句统计', () => {
+    const steps = [
+      { notes: [{ midi: 60, hand: 'R' as const, finger: 1 as const, gesture: 'home' as const }] },
+      { notes: [{ midi: 62, hand: 'R' as const, finger: 2 as const, gesture: 'home' as const }] },
+      { notes: [{ midi: 64, hand: 'R' as const, finger: 3 as const, gesture: 'home' as const }] },
+    ];
+    let state = createBlindStreamState(steps, 'gate');
+    state = advanceBlindStream(state, 60); // step 0 clean
+    state = advanceBlindStream(state, 65); // step 1 mistake
+    expect(state.totalMistakes).toBe(1);
+
+    // 跳回 step 1 重弹：清空 step 1 失误，保留 step 0 已弹记录
+    state = jumpBlindStreamToStep(state, 1);
+    expect(state.cursor).toBe(1);
+    expect(state.totalMistakes).toBe(0);
+    expect(state.playedByStep[0]).toEqual([60]);
+    expect(state.mistakesByStep[1]).toEqual([]);
+
+    // 向前跳到 step 2
+    state = jumpBlindStreamToStep(state, 2);
+    expect(state.cursor).toBe(2);
+    expect(state.playedByStep[0]).toEqual([60]);
+    state = advanceBlindStream(state, 64);
+    expect(state.completed).toBe(true);
+  });
+});
+
+describe('真实曲谱库（《青花瓷》全部 10 套编配：分句与全曲连弹）', () => {
+  it('每套编配的每一句都落在 C2–C6 范围内、指法合法且 C 调零黑键 / A 调含黑键', () => {
+    for (const [pieceId, piece] of Object.entries(BLIND_PIECES)) {
+      let pieceHasBlack = false;
+      for (let i = 0; i < piece.phraseIds.length; i += 1) {
+        const plan = planSongPhrase(pieceId, i);
+        expect(plan.steps.length, `${pieceId}#${i}`).toBeGreaterThan(0);
+        expect(plan.totalPhrases).toBe(piece.phraseIds.length);
+        expect(SONG_PHRASES[plan.phraseId]).toBeDefined();
+
+        for (const step of plan.steps) {
+          expect(step.durBeats ?? 0).toBeGreaterThan(0);
+          for (const note of step.notes) {
+            expect(note.midi).toBeGreaterThanOrEqual(36);
+            expect(note.midi).toBeLessThanOrEqual(84);
+            expect([1, 2, 3, 4, 5]).toContain(note.finger);
+            if (isBlackMidi(note.midi)) {
+              pieceHasBlack = true;
+            }
+          }
+          if (step.notes.length === 2) {
+            expect(step.notes[0]?.hand).toBe('L');
+            expect(step.notes[1]?.hand).toBe('R');
+            expect((step.notes[0]?.midi ?? 0) < (step.notes[1]?.midi ?? 0)).toBe(true);
+          }
+        }
+      }
+
+      if (piece.keyRoot % 12 === 0) {
+        expect(pieceHasBlack, `${pieceId} 为 C 调应全白键`).toBe(false);
+      } else if (piece.keyRoot % 12 === 9) {
+        expect(pieceHasBlack, `${pieceId} 为 A 调应包含黑键`).toBe(true);
+      }
+    }
+  });
+
+  it('planFullSong 无缝串联整首《青花瓷》所有乐句，分句切分连续覆盖总步数', () => {
+    const fullIds = ['qhc-full-rh-c', 'qhc-full-both-c', 'qhc-full-both-a'] as const;
+    for (const pieceId of fullIds) {
+      const piece = BLIND_PIECES[pieceId]!;
+      const full = planFullSong(pieceId);
+      expect(full.totalPhrases).toBe(58);
+      expect(full.segments).toHaveLength(58);
+      expect(full.steps.length).toBeGreaterThan(300);
+
+      let cursor = 0;
+      full.segments.forEach((seg, idx) => {
+        expect(seg.phraseIndex).toBe(idx);
+        expect(seg.phraseId).toBe(piece.phraseIds[idx]);
+        expect(seg.startStep).toBe(cursor);
+        expect(seg.endStep).toBeGreaterThan(seg.startStep);
+        cursor = seg.endStep;
+      });
+      expect(cursor).toBe(full.steps.length);
+
+      let hasBlack = false;
+      for (const step of full.steps) {
+        for (const note of step.notes) {
+          expect(note.midi).toBeGreaterThanOrEqual(36);
+          expect(note.midi).toBeLessThanOrEqual(84);
+          expect([1, 2, 3, 4, 5]).toContain(note.finger);
+          if (isBlackMidi(note.midi)) hasBlack = true;
+        }
+        if (step.notes.length === 2) {
+          expect(step.notes[0]?.hand).toBe('L');
+          expect(step.notes[1]?.hand).toBe('R');
+          expect((step.notes[0]?.midi ?? 0) < (step.notes[1]?.midi ?? 0)).toBe(true);
+        }
+      }
+      expect(hasBlack).toBe(piece.keyRoot % 12 !== 0);
+    }
+
+    expect(Object.keys(BLIND_PIECES)).toHaveLength(11);
+  });
+
+  it('跨句全局指法保持同音同指、人工指法优先、12 调移调全合法且支持 A-B 区间切片', () => {
+    // 1. 人工指法优先：qhc-chorus-arp-c 第 1 句首音左手明确指定 5 指
+    const arpPlan = planSongPhrase('qhc-chorus-arp-c', 0);
+    expect(arpPlan.steps[0]?.notes[0]?.finger).toBe(5);
+
+    // 2. 跨句同音保持同指
+    const cont = assignSingleHandFingering('R', [60, 62, 64, 64, 62, 60], 60, false, {
+      phraseBreakIndices: new Set([3]),
+    });
+    expect(cont[2]?.finger).toBe(cont[3]?.finger);
+
+    // 3. 12 调移调 (-5..+6) 对全部 11 套曲谱都维持 C2..C6 范围与 lh < rh 声部秩序
+    for (const pieceId of Object.keys(BLIND_PIECES)) {
+      for (let semi = -5; semi <= 6; semi += 1) {
+        const plan = planFullSong(pieceId, { transposeSemitones: semi });
+        for (const step of plan.steps) {
+          for (const note of step.notes) {
+            expect(note.midi, `${pieceId} semi=${semi}`).toBeGreaterThanOrEqual(36);
+            expect(note.midi, `${pieceId} semi=${semi}`).toBeLessThanOrEqual(84);
+            expect([1, 2, 3, 4, 5]).toContain(note.finger);
+          }
+          if (step.notes.length === 2) {
+            expect((step.notes[0]?.midi ?? 0) < (step.notes[1]?.midi ?? 0)).toBe(true);
+          }
+        }
+      }
+    }
+
+    // 4. A-B 区间切片（第 2..4 句）
+    const slice = planFullSong('qhc-full-both-c', { startPhrase: 1, endPhrase: 3 });
+    expect(slice.segments).toHaveLength(3);
+    expect(slice.segments.map((s) => s.phraseIndex)).toEqual([1, 2, 3]);
+  });
+
+  it('自适应节奏稳度与长音早松（clipped）检测能区分稳定节拍与抢拍/拖拍/早松', () => {
+    const steps = [
+      { notes: [{ midi: 60, hand: 'R' as const, finger: 1 as const, gesture: 'home' as const }], durBeats: 1 },
+      { notes: [{ midi: 62, hand: 'R' as const, finger: 2 as const, gesture: 'home' as const }], durBeats: 1 },
+      { notes: [{ midi: 64, hand: 'R' as const, finger: 3 as const, gesture: 'home' as const }], durBeats: 2 },
+      { notes: [{ midi: 67, hand: 'R' as const, finger: 5 as const, gesture: 'home' as const }], durBeats: 1 },
+    ];
+
+    // 稳定节拍：每 1 八分拍 = 400ms，二分拍按住 700ms
+    let steady = createBlindStreamState(steps, 'gate');
+    steady = advanceBlindStream(steady, 60, 1000);
+    steady = releaseBlindStreamNote(steady, 60, 1300);
+    steady = advanceBlindStream(steady, 62, 1400);
+    steady = releaseBlindStreamNote(steady, 62, 1700);
+    steady = advanceBlindStream(steady, 64, 1800);
+    steady = releaseBlindStreamNote(steady, 64, 2500);
+    steady = advanceBlindStream(steady, 67, 2600);
+    steady = releaseBlindStreamNote(steady, 67, 2950);
+    const steadySum = summarizeBlindStream(steady, 1950);
+    expect(steadySum.rhythmScorePct).toBe(100);
+    expect(steadySum.stepResults.map((r) => r.timingTag)).toEqual([
+      'steady',
+      'steady',
+      'steady',
+      null,
+    ]);
+
+    // 失衡节拍 + 长音早松（durBeats=2 只按了 50ms 且未踩延音）
+    let messy = createBlindStreamState(steps, 'gate');
+    messy = advanceBlindStream(messy, 60, 1000);
+    messy = advanceBlindStream(messy, 62, 1400); // 400ms/beat
+    messy = advanceBlindStream(messy, 64, 1520); // 仅 120ms -> rushed
+    messy = releaseBlindStreamNote(messy, 64, 1570, false); // 第 3 步 durBeats=2 但很快进第 4 步若间隔够长则判 clipped
+    messy = advanceBlindStream(messy, 67, 2320); // 800ms -> 间隔恰好，但第 3 步只按 50ms -> clipped
+    const messySum = summarizeBlindStream(messy, 1320);
+    expect(messySum.rhythmScorePct ?? 100).toBeLessThan(90);
+    expect(messySum.stepResults[1]?.timingTag).toBe('rushed');
+    expect(messySum.stepResults[2]?.timingTag).toBe('clipped');
+  });
+
+  it('parseMidiBytesToPiece 能解析标准 SMF 二进制流并规划可盲弹指法', () => {
+    // 构造一个 1 轨 4 个音（左手 C3 + 右手 C4-E4-G4-C5）的最小有效 SMF Format 0 字节流
+    const midiBytes = new Uint8Array([
+      // MThd, len=6, fmt=0, tracks=1, tpq=480(0x01e0)
+      0x4d, 0x54, 0x68, 0x64, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x01, 0x01, 0xe0,
+      // MTrk, len=39
+      0x4d, 0x54, 0x72, 0x6b, 0x00, 0x00, 0x00, 0x27,
+      // t=0 NoteOn C3(48) + C4(60)
+      0x00, 0x90, 0x30, 0x60,
+      0x00, 0x90, 0x3c, 0x60,
+      // t=240 (0x81 0x70) NoteOff C3 + C4, NoteOn E4(64)
+      0x81, 0x70, 0x80, 0x30, 0x00,
+      0x00, 0x80, 0x3c, 0x00,
+      0x00, 0x90, 0x40, 0x60,
+      // t=240 NoteOff E4, NoteOn G4(67)
+      0x81, 0x70, 0x80, 0x40, 0x00,
+      0x00, 0x90, 0x43, 0x60,
+      // t=480 (0x83 0x60) NoteOff G4 + EndOfTrack
+      0x83, 0x60, 0x80, 0x43, 0x00,
+      0x00, 0xff, 0x2f, 0x00,
+    ]);
+    const piece = parseMidiBytesToPiece(midiBytes, 'test-smf');
+    expect(piece.hands).toBe('both');
+    expect(piece.phrases.length).toBeGreaterThanOrEqual(1);
+    const full = planParsedPieceFull(piece);
+    expect(full.steps).toHaveLength(3);
+    expect(full.steps[0]?.notes).toHaveLength(2);
+    expect(full.steps[0]?.notes[0]?.hand).toBe('L');
+    expect(full.steps[0]?.notes[1]?.hand).toBe('R');
+
+    expect(() => parseMidiBytesToPiece(new Uint8Array([1, 2, 3]))).toThrow(/MIDI/);
+  });
+
+  it('未知曲目 id 会显式抛错', () => {
+    expect(() => planSongPhrase('unknown-piece', 0)).toThrow(/unknown-piece/);
+    expect(() => planFullSong('unknown-piece')).toThrow(/unknown-piece/);
+  });
+});

@@ -35,7 +35,13 @@ export function App(): JSX.Element {
       screen = <ModuleScreen moduleId={route.a ?? ''} />;
       break;
     case 'practice':
-      screen = <PracticeScreen moduleId={route.a ?? ''} levelIdx={Number(route.b ?? '0')} />;
+      screen = (
+        <PracticeScreen
+          key={`${route.a ?? ''}:${route.b ?? '0'}`}
+          moduleId={route.a ?? ''}
+          levelParam={route.b ?? '0'}
+        />
+      );
       break;
     case 'daily':
       screen = <DailyScreen />;

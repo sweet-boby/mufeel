@@ -11,9 +11,11 @@ import { generateInterval, generateChord, generateScale } from './choice-modules
 import { generateDegree, generateProgression } from './functional-modules';
 import { generateMelody } from './melodies';
 import { generateRank } from './rank';
+import { generateBlindPlay } from './blindplay';
 import type { GenerateContext, Question } from './types';
 
 export { resetPickState } from './shared';
+export { clearBlindLevelScopes, generateCustomMidiBlindPlay } from './blindplay';
 export type { GenerateContext, Question } from './types';
 
 function dispatch(mod: ModuleDef, level: LevelDef, levelIdx: number, ctx: GenerateContext): Question {
@@ -34,6 +36,8 @@ function dispatch(mod: ModuleDef, level: LevelDef, levelIdx: number, ctx: Genera
       return generateProgression(mod, level, levelIdx, ctx);
     case 'melodies':
       return generateMelody(mod, level, levelIdx, ctx);
+    case 'blindplay':
+      return generateBlindPlay(mod, level, levelIdx, ctx);
   }
 }
 

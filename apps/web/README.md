@@ -7,7 +7,7 @@ kind: "package-library"
 
 ## Summary
 
-`@yuegan/web` 是产品装配层，不是库：没有别的包 import 它，它的产物是一个网页。它用 React 19.3.0 渲染七个模块的课程（音高 / 音程 / 和弦 / 音阶与调式 / 音级 / 和弦进行 / 旋律），用一套钢琴采样播放全部题型，用 localStorage 存技能项与关卡两级进度，并支持中英双语（默认中文）。课程结构、七种题型的思路与界面样式移植自 [abeage1/earpath-app](https://github.com/abeage1/earpath-app)（MIT）；本项目在它之上加了 **n 个音排序**练习（音高模块第 5–10 关）与双语。
+`@yuegan/web` 是产品装配层，不是库：没有别的包 import 它，它的产物是一个网页。它用 React 19.3.0 渲染八个模块的课程（音高 / 音程 / 和弦 / 音阶与调式 / 音级 / 和弦进行 / 旋律 / 盲听盲弹），用一套钢琴采样（外加可选 Web MIDI 电钢琴直连）播放与交互，用 localStorage 存技能项与关卡两级进度，并支持中英双语（默认中文）。课程结构、七种题型的思路与界面样式移植自 [abeage1/earpath-app](https://github.com/abeage1/earpath-app)（MIT）；本项目在它之上加了 **n 个音排序**练习（音高模块第 5–10 关）、**盲听盲弹**（Web MIDI + 指法渐隐）与双语。
 
 音乐判断一条都不在这里：排序题的出题、正确答案与判分全部来自 `@yuegan/core`；这一层只做「音高 → 播放事件 / 音名」的翻译与渲染。课程层面的规则（一关要连对几题、技能项权重、每日混合题数）是产品概念，住在 `src/course/curriculum.ts` 与 `src/infrastructure/progress.ts`，core 里没有对应物。依赖方向是单向的——`apps/web` → `@yuegan/core`，core 不知道 web 存在。
 
@@ -61,12 +61,13 @@ pnpm test     # 跑 i18n 门禁（vitest）
 | [`src/app/App.tsx`](src/app/App.tsx) | hash 路由（`#/module/:id`、`#/practice/:id/:level`、`#/daily`、`#/stats`、`#/settings`、`#/guide`）与入门引导浮层 |
 | [`src/course/curriculum.ts`](src/course/curriculum.ts) | 模块、关卡、解锁路径与每关练什么；Pitch 模块的排序关卡在这里把「音数 + 难度档」交给 core |
 | [`src/i18n/domain-labels.ts`](src/i18n/domain-labels.ts) | 领域 id → 文案的映射（名字、参考曲目、方向）与音名/MIDI 换算；音乐事实本身在 core |
-| [`src/questions/`](src/questions/) | 四种题型的生成器（`choice` / `sequence` / `melody` / `rank`）、题型协议、播放事件构造器；`rank.ts` 是排序题接 core 的适配层 |
+| [`src/questions/`](src/questions/) | 五种题型的生成器（`choice` / `sequence` / `melody` / `rank` / `blindplay`）、题型协议、播放事件构造器；`rank.ts` 与 `blindplay.ts` 分别把排序与盲弹指法/流式状态机接到 core |
 | [`src/presentation/useSession.ts`](src/presentation/useSession.ts) | 练习会话状态机（reducer）：出题 → 播放 → 作答 → 判分 → 下一题，含重听上限、自动前进与结算浮层 |
-| [`src/presentation/screens/`](src/presentation/screens/) | 首页、模块页、练习页（四种作答 UI）、统计页、设置页、指南页 |
-| [`src/presentation/components/`](src/presentation/components/) | 顶栏、进度圆环、屏幕键盘、入门引导 |
-| [`src/infrastructure/audio/piano-engine.ts`](src/infrastructure/audio/piano-engine.ts) | 全站唯一的发声通道：采样加载与事件调度（事件构造器在 [`questions/events.ts`](src/questions/events.ts)，它是纯数据，不碰 Web Audio） |
+| [`src/presentation/screens/`](src/presentation/screens/) | 首页、模块页、练习页（五种作答 UI）、统计页、设置页、指南页 |
+| [`src/presentation/components/`](src/presentation/components/) | 顶栏、进度圆环、屏幕键盘、入门引导、双手指法图、盲听盲弹视图 |
+| [`src/infrastructure/audio/piano-engine.ts`](src/infrastructure/audio/piano-engine.ts) | 全站唯一的网页发声通道：采样加载与事件调度（事件构造器在 [`questions/events.ts`](src/questions/events.ts)，它是纯数据，不碰 Web Audio） |
 | [`src/infrastructure/audio/core-audio-player.ts`](src/infrastructure/audio/core-audio-player.ts) | 给 core 的 `AudioPlayer` 端口做的适配器：**排序题的播放走它**，其余题型直接给采样引擎事件（需要和弦与终止式） |
+| [`src/infrastructure/midi/midi-engine.ts`](src/infrastructure/midi/midi-engine.ts) | Web MIDI 硬件适配层：连接罗兰电钢琴等 MIDI 设备，监听琴键/踏板并支持可选 MIDI Out 播题 |
 | [`src/infrastructure/progress.ts`](src/infrastructure/progress.ts) | 进度与设置：技能项/关卡两级统计、连击、每日活动、混淆统计、导入导出；对外只暴露一个版本号订阅 |
 | [`src/i18n/`](src/i18n/) | 中英字典、翻译运行时与一致性门禁测试 |
 
@@ -84,7 +85,7 @@ pnpm test     # 跑 i18n 门禁（vitest）
 
 界面上「哪一格已被别的音占用」是把 core 的草稿按列反查出来的（`useSession` 的 `takenRanks`），不是另写一套规则。
 
-### 四种作答方式
+### 五种作答方式
 
 | 题型 | 作答 UI | 判分要点 |
 |---|---|---|
@@ -92,6 +93,7 @@ pnpm test     # 跑 i18n 门禁（vitest）
 | `sequence` | 逐槽填级数（和弦进行），填满自动提交 | 逐槽对错，给定提示槽不计入技能项 |
 | `melody` | 屏幕键盘（听写），弹满即提交 | 逐音对错，可「在键盘上显示」正确答案 |
 | `rank` | n 列档位梯（每列一个音，数字越大 = 音越高） | core 的判分器；反馈逐音给出「你填 / 正确 / 真实音高 / 与上一个音差几个半音」 |
+| `blindplay` | 窗口化流式盲盒槽 + 歌词提词器 + 琴上全息动态双手 Canvas 舞台（L1 引导、L1+ 首音锚定、L2 仅动态指法、L3 全隐），支持分句/跟弹/独奏三态、12 调实时移调、A-B 选段循环、柔和木鱼节拍器与 `.mid` 导入 | core 的 `planSongPhrase`、`planFullSong`、`planParsedPieceFull`、`parseMidiBytesToPiece` 与 `summarizeBlindStream`（含自适应节奏与时值评分）；反馈揭晓真实音名、指法、节奏标签、慢速回放及「单练此句 / 专练错句」 |
 
 ### 会话状态机
 

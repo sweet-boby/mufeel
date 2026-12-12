@@ -1,0 +1,1276 @@
+/**
+ * 盲听盲弹（blindplay）作答与复盘视图：
+ *   - 曲目与歌词分句导航（如周杰伦《青花瓷》第 1..N 句），不漏音名/简谱；
+ *   - 顶部控制台：罗兰电钢琴 MIDI 连接、L1/L2/L3 渐隐、L3 错音模式与实时指标；
+ *   - 流式盲盒槽（dazidazi 游标风格）：答题期绝不标音名；
+ *   - 琴上动态双手 SVG 舞台：播题实时同步演奏示范 + 跟弹平滑移位与下压脉冲；
+ *   - 免离手控制：真琴 MIDI + 踏板、直接点击半透明手指下方的无字琴键、双排电脑键盘盲打；
+ *   - 答后复盘：揭晓音名、指法、速度/准确率与「再练本句」/「慢速回放指法与键盘」。
+ */
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type JSX,
+} from 'react';
+import {
+  effectiveBlindErrorMode,
+  type BlindErrorMode,
+  type BlindGuidanceTier,
+  type BlindStep,
+  type BlindTimingTag,
+} from '@yuegan/core';
+import { useT } from '../../i18n';
+import { midiName } from '../../i18n/domain-labels';
+import { pianoEngine } from '../../infrastructure/audio/piano-engine';
+import { midiEngine } from '../../infrastructure/midi/midi-engine';
+import { createPedalGestureController } from '../../infrastructure/midi/pedal-gestures';
+import * as Progress from '../../infrastructure/progress';
+import type { BlindPlayQuestion, BlindPracticeScope } from '../../questions/types';
+import type { Session } from '../useSession';
+import { HandFingeringDiagram, type FlashKeyFeedback } from './HandFingeringDiagram';
+import { Piano, type PianoHandle } from './Piano';
+
+const TIERS: readonly { id: BlindGuidanceTier; labelKey: string }[] = [
+  { id: 'guided', labelKey: 'blindplay.tier.guided' },
+  { id: 'anchor', labelKey: 'blindplay.tier.anchor' },
+  { id: 'fingering', labelKey: 'blindplay.tier.fingering' },
+  { id: 'blind', labelKey: 'blindplay.tier.blind' },
+];
+
+const TRANSPOSE_OFFSETS = [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6] as const;
+
+function timingTagKey(tag: BlindTimingTag): string {
+  return `blindplay.timing.${tag}`;
+}
+
+/** 下排 17 半音钢琴键盘映射（Z S X D C V G B H N J M , L . ; /）。 */
+const LOWER_ROW_OFFSETS: Readonly<Record<string, number>> = {
+  z: 0,
+  s: 1,
+  x: 2,
+  d: 3,
+  c: 4,
+  v: 5,
+  g: 6,
+  b: 7,
+  h: 8,
+  n: 9,
+  j: 10,
+  m: 11,
+  ',': 12,
+  l: 13,
+  '.': 14,
+  ';': 15,
+  '/': 16,
+};
+
+/** 上排 19 半音钢琴键盘映射（Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P [ =）。 */
+const UPPER_ROW_OFFSETS: Readonly<Record<string, number>> = {
+  q: 0,
+  '2': 1,
+  w: 2,
+  '3': 3,
+  e: 4,
+  r: 5,
+  '5': 6,
+  t: 7,
+  '6': 8,
+  y: 9,
+  '7': 10,
+  u: 11,
+  i: 12,
+  '9': 13,
+  o: 14,
+  '0': 15,
+  p: 16,
+  '[': 17,
+  '=': 18,
+};
+
+type ShortcutAction = 'hearNote' | 'hearPhrase' | 'nextPhrase' | 'resetPhrase';
+
+function normalizeKeyToken(key: string): string {
+  return key === ' ' ? ' ' : key.toLowerCase();
+}
+
+function matchesShortcutKey(eventKey: string, boundKey: string): boolean {
+  return normalizeKeyToken(eventKey) === normalizeKeyToken(boundKey);
+}
+
+function formatKeyLabel(key: string, spaceLabel: string, enterLabel: string): string {
+  if (key === ' ') return spaceLabel;
+  if (key === 'Enter') return enterLabel;
+  if (key === 'ArrowUp') return '↑';
+  if (key === 'ArrowDown') return '↓';
+  if (key === 'ArrowLeft') return '←';
+  if (key === 'ArrowRight') return '→';
+  if (key.length === 1) return key.toUpperCase();
+  return key;
+}
+
+function stepLabel(step: BlindStep, handLeftShort: string, handRightShort: string): string {
+  return step.notes
+    .map((n) => `${n.hand === 'L' ? handLeftShort : handRightShort}${n.finger}`)
+    .join('+');
+}
+
+export function BlindPlayAnswer({
+  session,
+  question,
+}: {
+  session: Session;
+  question: BlindPlayQuestion;
+}): JSX.Element {
+  const t = useT();
+  const midiSnapshot = useSyncExternalStore(
+    midiEngine.subscribeSnapshot,
+    midiEngine.getSnapshot,
+  );
+  const settings = Progress.getState().settings;
+  const tier = settings.blindTier;
+  const l3Mode = settings.blindL3ErrorMode;
+  const errorMode = effectiveBlindErrorMode(tier, l3Mode);
+  const stream = session.state.blindStream;
+  const answered = session.state.answered;
+
+  const [shakeSeq, setShakeSeq] = useState(0);
+  const [combo, setCombo] = useState(0);
+  const [flashKey, setFlashKey] = useState<FlashKeyFeedback | null>(null);
+  const [demoStepIdx, setDemoStepIdx] = useState<number | null>(null);
+  const [metronomeOn, setMetronomeOn] = useState(false);
+  const [rangeOpen, setRangeOpen] = useState(false);
+  const [rangeStart, setRangeStart] = useState(() => question.phraseRange?.start ?? 0);
+  const [rangeEnd, setRangeEnd] = useState(
+    () => question.phraseRange?.end ?? Math.max(0, question.totalPhrases - 1),
+  );
+  const flashSeqRef = useRef(0);
+  const pedalHeldRef = useRef(false);
+  const pressedKeysRef = useRef(new Map<string, number>());
+
+  const isMidiConnected = midiSnapshot.status === 'connected';
+  const isFullStream = question.scope === 'follow' || question.scope === 'full';
+
+  useEffect(() => {
+    void midiEngine.reconnectIfGranted();
+  }, []);
+
+  // 柔和木鱼节拍器：跟随当前曲目四分拍速度；作答结算或离开时自动停拍
+  useEffect(() => {
+    if (metronomeOn && !answered) {
+      pianoEngine.startMetronome(question.beatSec * 2);
+    } else {
+      pianoEngine.stopMetronome();
+    }
+  }, [answered, metronomeOn, question.beatSec]);
+
+  useEffect(() => () => pianoEngine.stopMetronome(), []);
+
+  // 切句、重弹或切换梯度时清掉上一句遗留的按键闪光
+  useEffect(() => {
+    setFlashKey(null);
+  }, [question, tier, l3Mode]);
+
+  useEffect(() => {
+    setRangeOpen(false);
+    setRangeStart(question.phraseRange?.start ?? 0);
+    setRangeEnd(question.phraseRange?.end ?? Math.max(0, question.totalPhrases - 1));
+  }, [question]);
+
+  // 播题音频期间用 RAF 同步驱动琴上双手与歌词提词器高亮（支持单句、中途单句、全曲连播）
+  useEffect(() => {
+    if (!session.state.playing || answered) {
+      setDemoStepIdx(null);
+      return;
+    }
+    let rafId = 0;
+    const tick = (): void => {
+      const win = question.getPlayWindow();
+      if (win === null) {
+        setDemoStepIdx(null);
+        return;
+      }
+      const elapsedSincePlay = performance.now() - win.startedAtPerfMs;
+      const songRelMs = elapsedSincePlay - win.phraseStartOffsetMs + win.baseStartMs;
+      if (songRelMs < 0) {
+        setDemoStepIdx(null);
+      } else {
+        let active: number | null = null;
+        for (let i = win.fromStep; i < win.toStepExclusive; i += 1) {
+          const timing = question.stepTimingsMs[i];
+          if (timing === undefined) break;
+          if (songRelMs >= timing.startMs && songRelMs < timing.startMs + timing.durMs) {
+            active = i;
+            break;
+          }
+        }
+        setDemoStepIdx(active);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      setDemoStepIdx(null);
+    };
+  }, [answered, question, session.state.playing]);
+
+  // 错音触发槽位抖动 & 游戏连击计数
+  useEffect(() => {
+    if (stream === null || session.state.blindEventSeq === 0) {
+      return;
+    }
+    if (stream.lastOutcome === 'miss') {
+      setShakeSeq((s) => s + 1);
+      setCombo(0);
+    } else if (stream.lastOutcome === 'hit') {
+      setCombo((c) => c + 1);
+    } else if (stream.lastOutcome === null) {
+      setCombo(0);
+    }
+  }, [session.state.blindEventSeq, stream]);
+
+  const handleKeyInput = useCallback(
+    (midi: number, fromHardwareMidi: boolean) => {
+      if (answered) return;
+      if (!fromHardwareMidi || Progress.getState().settings.midiSoundMode === 'web-echo') {
+        pianoEngine.unlock();
+        void pianoEngine.playEvents([{ midi, at: 0, dur: 0.5 }]);
+      }
+      const currStep =
+        stream !== null && !stream.completed ? question.plan.steps[stream.cursor] : undefined;
+      const ok =
+        errorMode === 'flow' ||
+        (currStep !== undefined && currStep.notes.some((n) => n.midi === midi));
+      flashSeqRef.current += 1;
+      setFlashKey({ midi, ok, seq: flashSeqRef.current });
+      session.pressBlindNote(midi);
+    },
+    [answered, errorMode, question.plan.steps, session, stream],
+  );
+
+  const answeredRef = useRef(answered);
+  answeredRef.current = answered;
+  const overlayRef = useRef(session.state.overlay);
+  overlayRef.current = session.state.overlay;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const handleKeyInputRef = useRef(handleKeyInput);
+  handleKeyInputRef.current = handleKeyInput;
+
+  // 监听罗兰电钢琴 MIDI 输入（单例持久踏板手势控制器：跨结算态不丢失踩下状态）
+  useEffect(() => {
+    const runAction = (action: ShortcutAction): void => {
+      const s = sessionRef.current;
+      if (action === 'hearNote') s.hearBlindCurrentNote();
+      else if (action === 'hearPhrase') s.replayBlindCurrentPhrase();
+      else if (action === 'nextPhrase') s.advanceBlindNextPhrase();
+      else s.resetBlindCurrentSegment();
+    };
+
+    const pedalCtrl = createPedalGestureController({
+      getMode: () => Progress.getState().settings.blindPedalMode,
+      onAction: runAction,
+    });
+
+    const unsub = midiEngine.subscribeEvents((event) => {
+      if (overlayRef.current !== 'none') return;
+      const curSettings = Progress.getState().settings;
+
+      if (event.type === 'pedal-down') {
+        pedalHeldRef.current = true;
+        pedalCtrl.onPedalDown(answeredRef.current);
+        return;
+      }
+      if (event.type === 'pedal-up') {
+        pedalHeldRef.current = false;
+        pedalCtrl.onPedalUp(answeredRef.current);
+        return;
+      }
+      if (event.type === 'noteoff') {
+        sessionRef.current.releaseBlindNote(event.midi, pedalHeldRef.current);
+        return;
+      }
+      if (event.type !== 'noteon') return;
+
+      if (event.midi === curSettings.blindMidiHearNote) {
+        runAction('hearNote');
+        return;
+      }
+      if (event.midi === curSettings.blindMidiHearPhrase) {
+        runAction('hearPhrase');
+        return;
+      }
+      if (
+        event.midi === curSettings.blindMidiNextPhrase ||
+        (event.midi === 108 &&
+          curSettings.blindMidiHearPhrase !== 108 &&
+          curSettings.blindMidiHearNote !== 108)
+      ) {
+        runAction('nextPhrase');
+        return;
+      }
+      if (event.midi === curSettings.blindMidiResetPhrase) {
+        runAction('resetPhrase');
+        return;
+      }
+
+      pedalCtrl.onNoteOn();
+      handleKeyInputRef.current(event.midi, true);
+    });
+
+    return () => {
+      unsub();
+      pedalCtrl.dispose();
+    };
+  }, []);
+
+  const currentStep =
+    stream !== null && !stream.completed
+      ? (question.plan.steps[stream.cursor] ?? null)
+      : null;
+
+  const isDemoPlaying = session.state.playing && demoStepIdx !== null;
+  const visualStepIndex = isDemoPlaying ? demoStepIdx : (stream?.cursor ?? null);
+  const visualStep = isDemoPlaying
+    ? (question.plan.steps[demoStepIdx] ?? null)
+    : currentStep;
+
+  const activeSegmentIndex = useMemo(() => {
+    if (!isFullStream || question.segments.length === 0) {
+      return 0;
+    }
+    const focusIdx = isDemoPlaying && demoStepIdx !== null ? demoStepIdx : (stream?.cursor ?? 0);
+    for (let i = 0; i < question.segments.length; i += 1) {
+      const seg = question.segments[i]!;
+      if (focusIdx >= seg.startStep && focusIdx < seg.endStep) {
+        return i;
+      }
+    }
+    return question.segments.length - 1;
+  }, [demoStepIdx, isDemoPlaying, isFullStream, question.segments, stream?.cursor]);
+
+  const currentSegment =
+    isFullStream ? (question.segments[activeSegmentIndex] ?? null) : null;
+  const nextSegment =
+    isFullStream ? (question.segments[activeSegmentIndex + 1] ?? null) : null;
+
+  const visibleStartStep = currentSegment !== null ? currentSegment.startStep : 0;
+  const visibleEndStep =
+    currentSegment !== null ? currentSegment.endStep : question.plan.steps.length;
+  const visibleSteps = useMemo(
+    () => question.plan.steps.slice(visibleStartStep, visibleEndStep),
+    [question.plan.steps, visibleEndStep, visibleStartStep],
+  );
+
+  const cursorStep = stream?.cursor ?? 0;
+  const cursorMistakes = stream?.mistakesByStep[cursorStep]?.length ?? 0;
+  const isSegmentStartStep = cursorStep === visibleStartStep;
+  const revealAnchorTarget =
+    tier !== 'anchor' || isDemoPlaying || isSegmentStartStep || cursorMistakes >= 2;
+
+  // 电脑键盘快捷键与（未接电钢琴时的）双排虚拟琴键盲打映射
+  useEffect(() => {
+    const onKeydown = (event: KeyboardEvent): void => {
+      if (session.state.overlay !== 'none') return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target !== null &&
+        (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')
+      ) {
+        return;
+      }
+
+      const curSettings = Progress.getState().settings;
+      if (event.key === 'Backspace') {
+        event.preventDefault();
+        if (answered) {
+          session.resetBlindCurrentSegment();
+        } else {
+          session.undoBlindNote();
+        }
+        return;
+      }
+
+      if (
+        matchesShortcutKey(event.key, curSettings.blindKeyNextPhrase) ||
+        event.key === 'ArrowRight'
+      ) {
+        event.preventDefault();
+        session.advanceBlindNextPhrase();
+        return;
+      }
+      if (
+        matchesShortcutKey(event.key, curSettings.blindKeyHearPhrase) ||
+        event.key === 'ArrowDown' ||
+        ((isMidiConnected && !curSettings.blindQwertyPianoWhenMidi || answered) &&
+          event.key.toLowerCase() === 'r')
+      ) {
+        event.preventDefault();
+        session.replayBlindCurrentPhrase();
+        return;
+      }
+      if (
+        matchesShortcutKey(event.key, curSettings.blindKeyHearNote) ||
+        event.key === 'ArrowUp'
+      ) {
+        event.preventDefault();
+        session.hearBlindCurrentNote();
+        return;
+      }
+      if (matchesShortcutKey(event.key, curSettings.blindKeyResetPhrase)) {
+        event.preventDefault();
+        session.resetBlindCurrentSegment();
+        return;
+      }
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        session.goBlindPrevPhrase();
+        return;
+      }
+
+      if (answered) return;
+      if (isMidiConnected && !curSettings.blindQwertyPianoWhenMidi) {
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+      const triggerQwertyMidi = (midi: number): void => {
+        pressedKeysRef.current.set(key, midi);
+        handleKeyInput(midi, false);
+      };
+      const windowSteps =
+        isFullStream && currentSegment !== null
+          ? question.plan.steps.slice(currentSegment.startStep, currentSegment.endStep)
+          : question.plan.steps;
+
+      if (question.hands === 'both') {
+        const lhMidis = windowSteps
+          .flatMap((s) => s.notes)
+          .filter((n) => n.hand === 'L')
+          .map((n) => n.midi);
+        const rhMidis = windowSteps
+          .flatMap((s) => s.notes)
+          .filter((n) => n.hand === 'R')
+          .map((n) => n.midi);
+
+        const lhMin = lhMidis.length > 0 ? Math.min(...lhMidis) : 48;
+        const lhMax = lhMidis.length > 0 ? Math.max(...lhMidis) : 60;
+        const lhOctC = Math.floor(lhMin / 12) * 12;
+        const lhBase = lhMax - lhOctC <= 16 ? lhOctC : Math.min(lhMin, lhMax - 16);
+
+        const rhMin = rhMidis.length > 0 ? Math.min(...rhMidis) : 60;
+        const rhMax = rhMidis.length > 0 ? Math.max(...rhMidis) : 72;
+        const rhOctC = Math.floor(rhMin / 12) * 12;
+        const rhBase = rhMax - rhOctC <= 18 ? rhOctC : Math.min(rhMin, rhMax - 18);
+
+        const lhOffset = LOWER_ROW_OFFSETS[key];
+        if (lhOffset !== undefined) {
+          event.preventDefault();
+          triggerQwertyMidi(lhBase + lhOffset);
+          return;
+        }
+        const rhOffset = UPPER_ROW_OFFSETS[key];
+        if (rhOffset !== undefined) {
+          event.preventDefault();
+          triggerQwertyMidi(rhBase + rhOffset);
+        }
+        return;
+      }
+
+      const singleMidis = windowSteps.flatMap((s) => s.notes).map((n) => n.midi);
+      const minMidi =
+        singleMidis.length > 0 ? Math.min(...singleMidis) : question.plan.keyRange[0] + 1;
+      const baseC = Math.floor(minMidi / 12) * 12;
+      const lowerOffset = LOWER_ROW_OFFSETS[key];
+      if (lowerOffset !== undefined) {
+        event.preventDefault();
+        triggerQwertyMidi(baseC + lowerOffset);
+        return;
+      }
+      const upperOffset = UPPER_ROW_OFFSETS[key];
+      if (upperOffset !== undefined) {
+        event.preventDefault();
+        triggerQwertyMidi(baseC + 12 + upperOffset);
+      }
+    };
+
+    const onKeyup = (event: KeyboardEvent): void => {
+      const key = event.key.toLowerCase();
+      const midi = pressedKeysRef.current.get(key);
+      if (midi !== undefined) {
+        pressedKeysRef.current.delete(key);
+        sessionRef.current.releaseBlindNote(midi, false);
+      }
+    };
+
+    document.addEventListener('keydown', onKeydown);
+    document.addEventListener('keyup', onKeyup);
+    return () => {
+      document.removeEventListener('keydown', onKeydown);
+      document.removeEventListener('keyup', onKeyup);
+    };
+  }, [answered, currentSegment, handleKeyInput, isFullStream, isMidiConnected, question, session]);
+
+  const midiBadge = useMemo(() => {
+    if (midiSnapshot.status === 'connected') {
+      const name = midiSnapshot.deviceNames[0] ?? t('blindplay.midiDeviceFallback');
+      return { cls: 'connected', text: t('blindplay.midiConnected', { name }), clickable: false };
+    }
+    if (midiSnapshot.status === 'connecting') {
+      return { cls: 'connecting', text: t('blindplay.midiConnecting'), clickable: false };
+    }
+    if (midiSnapshot.status === 'unsupported') {
+      return { cls: 'unsupported', text: t('blindplay.midiUnsupported'), clickable: false };
+    }
+    if (midiSnapshot.status === 'denied') {
+      return { cls: 'warn', text: t('blindplay.midiDenied'), clickable: true };
+    }
+    if (midiSnapshot.status === 'no-device') {
+      return { cls: 'warn', text: t('blindplay.midiNoDevice'), clickable: true };
+    }
+    return { cls: 'idle', text: t('blindplay.midiConnect'), clickable: true };
+  }, [midiSnapshot.deviceNames, midiSnapshot.status, t]);
+
+  const liveStats = useMemo(() => {
+    if (stream === null) return null;
+    const done = stream.cursor;
+    const total = stream.steps.length;
+    const elapsed =
+      session.state.blindFirstPressAt !== null && session.state.blindLastPressAt !== null
+        ? session.state.blindLastPressAt - session.state.blindFirstPressAt
+        : 0;
+    const playedNotes = stream.steps
+      .slice(0, done)
+      .reduce((sum, s) => sum + s.notes.length, 0);
+    const speed =
+      elapsed >= 400 && playedNotes >= 2
+        ? Math.min(600, Math.round((playedNotes / (elapsed / 1000)) * 60))
+        : null;
+    return { done, total, mistakes: stream.totalMistakes, speed };
+  }, [session.state.blindFirstPressAt, session.state.blindLastPressAt, stream]);
+
+  const displayPhraseIdx = isFullStream
+    ? (currentSegment?.phraseIndex ?? activeSegmentIndex) + 1
+    : question.phraseIndex + 1;
+  const displayCue = isFullStream
+    ? (currentSegment?.cue ?? question.phraseCue)
+    : question.phraseCue;
+  const songProgressPct =
+    question.plan.steps.length > 0
+      ? Math.round(((stream?.cursor ?? 0) / question.plan.steps.length) * 100)
+      : 0;
+  const originalKeyRoot = question.effectiveKeyRoot - question.transposeSemitones;
+  const rangeLabel = question.isSubsetDrill
+    ? t('blindplay.subsetTag', { n: question.segments.length })
+    : question.phraseRange !== null
+      ? t('blindplay.rangeTag', {
+          start: question.phraseRange.start + 1,
+          end: question.phraseRange.end + 1,
+        })
+      : t('blindplay.rangeTag', { start: 1, end: question.totalPhrases });
+
+  return (
+    <div className="blind-wrap">
+      {/* 极简一屏 HUD：左侧 MIDI 状态 + 当前句歌词，右侧 篇幅/梯度 切换 */}
+      <div className="blind-hud-card">
+        <div className="blind-hud-top">
+          <div className="blind-hud-left">
+            {midiBadge.clickable ? (
+              <button
+                type="button"
+                className={`blind-midi-pill ${midiBadge.cls}`}
+                onClick={() => void midiEngine.connect()}
+              >
+                <span className="midi-dot" />
+                {midiBadge.text}
+              </button>
+            ) : (
+              <div className={`blind-midi-pill ${midiBadge.cls}`}>
+                <span className="midi-dot" />
+                {midiBadge.text}
+              </div>
+            )}
+
+            <div className="blind-song-title">
+              <span>
+                {t('blindplay.phraseCounter', {
+                  n: displayPhraseIdx,
+                  total: question.totalPhrases,
+                })}
+              </span>
+              <strong className="blind-song-cue">「{displayCue}」</strong>
+              {question.totalPhrases > 1 ? (
+                <button
+                  type="button"
+                  className={
+                    rangeOpen || question.phraseRange !== null || question.isSubsetDrill
+                      ? 'blind-range-btn active'
+                      : 'blind-range-btn'
+                  }
+                  onClick={() => setRangeOpen((v) => !v)}
+                  aria-label={t('blindplay.rangePicker')}
+                >
+                  {rangeLabel} ▾
+                </button>
+              ) : null}
+              {isFullStream && nextSegment !== null ? (
+                <span className="blind-hud-next">
+                  {t('blindplay.nextPhrasePreview', { cue: nextSegment.cue })}
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="blind-hud-controls">
+            <div className="blind-seg" role="group" aria-label={t('blindplay.scopeLabel')}>
+              {(['phrase', 'follow', 'full'] as readonly BlindPracticeScope[]).map((scopeOption) => (
+                <button
+                  key={scopeOption}
+                  type="button"
+                  className={question.scope === scopeOption ? 'blind-seg-btn active' : 'blind-seg-btn'}
+                  onClick={() => session.setBlindScope(scopeOption)}
+                >
+                  {t(`blindplay.scope.${scopeOption}`)}
+                </button>
+              ))}
+            </div>
+
+            <select
+              className="blind-select-key"
+              aria-label={t('blindplay.transposeLabel')}
+              value={question.transposeSemitones}
+              onChange={(e) => session.setBlindTranspose(Number(e.target.value))}
+            >
+              {TRANSPOSE_OFFSETS.map((semi) => {
+                const keyName = midiName(originalKeyRoot + semi).replace(/\d+$/, '');
+                const suffix =
+                  semi === 0
+                    ? t('blindplay.transposeOriginal')
+                    : semi > 0
+                      ? `+${semi}`
+                      : String(semi);
+                return (
+                  <option key={semi} value={semi}>
+                    {keyName} ({suffix})
+                  </option>
+                );
+              })}
+            </select>
+
+            <div className="blind-seg" role="group" aria-label={t('blindplay.tierLabel')}>
+              {TIERS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={tier === item.id ? 'blind-seg-btn active' : 'blind-seg-btn'}
+                  onClick={() => session.setBlindGuidance(item.id)}
+                >
+                  {t(item.labelKey)}
+                </button>
+              ))}
+            </div>
+
+            {tier === 'blind' ? (
+              <div className="blind-seg" role="group" aria-label={t('blindplay.errorModeLabel')}>
+                {(['gate', 'flow'] as readonly BlindErrorMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={l3Mode === mode ? 'blind-seg-btn active' : 'blind-seg-btn'}
+                    onClick={() => session.setBlindGuidance('blind', mode)}
+                  >
+                    {t(mode === 'gate' ? 'blindplay.errorMode.gate' : 'blindplay.errorMode.flow')}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        {rangeOpen && question.totalPhrases > 1 ? (
+          <div className="blind-range-pop">
+            <span className="muted tiny">{t('blindplay.rangePicker')}</span>
+            <select
+              className="blind-phrase-select"
+              aria-label={t('blindplay.rangeStart')}
+              value={rangeStart}
+              onChange={(e) => setRangeStart(Number(e.target.value))}
+            >
+              {Array.from({ length: question.totalPhrases }, (_, idx) => (
+                <option key={idx} value={idx}>
+                  {idx + 1}
+                </option>
+              ))}
+            </select>
+            <span>–</span>
+            <select
+              className="blind-phrase-select"
+              aria-label={t('blindplay.rangeEnd')}
+              value={rangeEnd}
+              onChange={(e) => setRangeEnd(Number(e.target.value))}
+            >
+              {Array.from({ length: question.totalPhrases }, (_, idx) => (
+                <option key={idx} value={idx}>
+                  {idx + 1}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => session.setBlindPhraseRange(rangeStart, rangeEnd)}
+            >
+              {t('blindplay.applyRange')}
+            </button>
+            {question.phraseRange !== null || question.isSubsetDrill ? (
+              <button
+                type="button"
+                className="btn small"
+                onClick={session.clearBlindPhraseRange}
+              >
+                {t('blindplay.clearRange')}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {question.scope === 'phrase' ? (
+          question.totalPhrases <= 12 ? (
+            <div className="blind-phrase-pills" role="group" aria-label={t('blindplay.phrasePicker')}>
+              {Array.from({ length: question.totalPhrases }, (_, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  className={idx === question.phraseIndex ? 'blind-phrase-pill active' : 'blind-phrase-pill'}
+                  onClick={() => session.selectBlindPhrase(idx)}
+                >
+                  {idx + 1}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="blind-phrase-jump" role="group" aria-label={t('blindplay.phrasePicker')}>
+              <button
+                type="button"
+                className="blind-phrase-pill"
+                aria-label={t('blindplay.prevPhrase')}
+                onClick={() =>
+                  session.selectBlindPhrase(
+                    (question.phraseIndex - 1 + question.totalPhrases) % question.totalPhrases,
+                  )
+                }
+              >
+                ‹
+              </button>
+              <select
+                className="blind-phrase-select"
+                value={question.phraseIndex}
+                aria-label={t('blindplay.phrasePicker')}
+                onChange={(e) => session.selectBlindPhrase(Number(e.target.value))}
+              >
+                {question.segments.map((seg) => (
+                  <option key={seg.phraseIndex} value={seg.phraseIndex}>
+                    {seg.phraseIndex + 1}/{question.totalPhrases} · {seg.cue}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="blind-phrase-pill"
+                aria-label={t('blindplay.nextPhrase')}
+                onClick={() =>
+                  session.selectBlindPhrase((question.phraseIndex + 1) % question.totalPhrases)
+                }
+              >
+                ›
+              </button>
+            </div>
+          )
+        ) : (
+          <div className="blind-song-progress" aria-hidden="true">
+            <div className="blind-song-progress-bar" style={{ width: `${songProgressPct}%` }} />
+          </div>
+        )}
+      </div>
+
+      {/* dazidazi 风格流式音符盲盒行（窗口化渲染当前句 + 内联进度统计） */}
+      {!(isFullStream && answered) ? (
+        <div className="blind-stream-row">
+          <div className="blind-stream">
+            {visibleSteps.map((step, localIdx) => {
+              const index = visibleStartStep + localIdx;
+              const isDemoHere = isDemoPlaying && demoStepIdx === index;
+              const isCurrent = !answered && !isDemoPlaying && stream?.cursor === index;
+              const isPast = stream !== null && index < stream.cursor;
+              const stepResult = session.state.blindSummary?.stepResults[index];
+              const hadGateMistake = (stream?.mistakesByStep[index]?.length ?? 0) > 0;
+              const showTwoDots = tier !== 'blind' && step.notes.length > 1;
+              const shake = isCurrent && stream?.lastOutcome === 'miss';
+
+              const classes = ['blind-slot'];
+              if (isDemoHere) classes.push('is-demo');
+              if (isCurrent) classes.push('is-current');
+              if (shake) classes.push('is-shake');
+
+              if (answered && stepResult !== undefined) {
+                classes.push(stepResult.clean ? 'is-good' : 'is-bad');
+              } else if (isPast) {
+                if (errorMode === 'gate') {
+                  classes.push(hadGateMistake ? 'is-recovered' : 'is-hit');
+                } else {
+                  classes.push('is-recorded');
+                }
+              }
+
+              return (
+                <div
+                  key={shake ? `${index}-s${shakeSeq}` : index}
+                  className={classes.join(' ')}
+                >
+                  {answered ? (
+                    <>
+                      <span className="bs-note-truth">
+                        {step.notes.map((n) => midiName(n.midi)).join('+')}
+                      </span>
+                      <span className="bs-finger-truth">
+                        {stepLabel(step, t('blindplay.handLeftShort'), t('blindplay.handRightShort'))}
+                      </span>
+                    </>
+                  ) : (
+                    <div className="bs-dots" aria-hidden="true">
+                      <span className="bs-dot" />
+                      {showTwoDots ? <span className="bs-dot" /> : null}
+                    </div>
+                  )}
+                  {isCurrent && stream !== null && stream.currentMatchedMidis.length > 0 ? (
+                    <span className="bs-partial-tag">1/2</span>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+
+          {liveStats !== null ? (
+            <div className="blind-metrics-inline">
+              <span>
+                {liveStats.done}/{liveStats.total}
+              </span>
+              <span>
+                {t('blindplay.metricMistakes', { n: liveStats.mistakes })}
+              </span>
+              {liveStats.speed !== null ? (
+                <span>{t('blindplay.metricSpeed', { n: liveStats.speed })}</span>
+              ) : null}
+              {combo >= 2 ? (
+                <span className="blind-combo-badge">{t('blindplay.metricCombo', { n: combo })}</span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* 琴上全息半透明动态双手舞台（L1：琴键+双手；L2：磨砂垫+动态手指；L3：隐藏） */}
+      {!answered ? (
+        <HandFingeringDiagram
+          anchors={question.plan.anchors}
+          keyRange={question.plan.keyRange}
+          handsMode={question.hands}
+          activeStep={visualStep}
+          phraseSteps={question.plan.steps}
+          activeStepIndex={visualStepIndex}
+          isDemoPlaying={isDemoPlaying}
+          matchedMidis={stream?.currentMatchedMidis ?? []}
+          flashKey={flashKey}
+          tier={tier}
+          handStyle={settings.handStyle}
+          handOpacity={settings.handOpacity}
+          handScale={settings.handScale}
+          fingerSpread={settings.fingerSpread}
+          stageZoom={settings.stageZoom}
+          blindNextPreview={settings.blindNextPreview}
+          revealTarget={revealAnchorTarget}
+          onPressKey={(midi) => handleKeyInput(midi, false)}
+        />
+      ) : null}
+
+      {/* 底部单行高频操作栏 */}
+      {!answered ? (
+        <div className="blind-actions-row">
+          <button
+            type="button"
+            className="btn small"
+            onClick={session.hearBlindCurrentNote}
+          >
+            <span>🔊 {t('blindplay.hearCurrentNote')}</span>
+            <kbd className="blind-kbd">
+              {settings.blindPedalMode === 'smart'
+                ? `${t('blindplay.pedalBadge.single')}/${formatKeyLabel(
+                    settings.blindKeyHearNote,
+                    t('blindplay.key.space'),
+                    t('blindplay.key.enter'),
+                  )}`
+                : settings.blindPedalMode === 'phrase-first'
+                  ? `${t('blindplay.pedalBadge.double')}/${formatKeyLabel(
+                      settings.blindKeyHearNote,
+                      t('blindplay.key.space'),
+                      t('blindplay.key.enter'),
+                    )}`
+                  : `${t('blindplay.pedalBadge.triple')}/${formatKeyLabel(
+                      settings.blindKeyHearNote,
+                      t('blindplay.key.space'),
+                      t('blindplay.key.enter'),
+                    )}`}
+            </kbd>
+          </button>
+
+          <button
+            type="button"
+            className="btn small"
+            onClick={session.replayBlindCurrentPhrase}
+          >
+            <span>🎵 {t('blindplay.hearCurrentSegment')}</span>
+            <kbd className="blind-kbd">
+              {settings.blindPedalMode === 'phrase-first'
+                ? `${t('blindplay.pedalBadge.single')}/${formatKeyLabel(
+                    settings.blindKeyHearPhrase,
+                    t('blindplay.key.space'),
+                    t('blindplay.key.enter'),
+                  )}`
+                : `${t('blindplay.pedalBadge.double')}/${formatKeyLabel(
+                    settings.blindKeyHearPhrase,
+                    t('blindplay.key.space'),
+                    t('blindplay.key.enter'),
+                  )}`}
+            </kbd>
+          </button>
+
+          <button
+            type="button"
+            className="btn small"
+            onClick={session.resetBlindCurrentSegment}
+          >
+            <span>↺ {t('blindplay.resetPhrase')}</span>
+            <kbd className="blind-kbd">
+              {settings.blindPedalMode === 'sustain-only'
+                ? formatKeyLabel(
+                    settings.blindKeyResetPhrase,
+                    t('blindplay.key.space'),
+                    t('blindplay.key.enter'),
+                  )
+                : `${t('blindplay.pedalBadge.hold')}/${formatKeyLabel(
+                    settings.blindKeyResetPhrase,
+                    t('blindplay.key.space'),
+                    t('blindplay.key.enter'),
+                  )}`}
+            </kbd>
+          </button>
+
+          <button
+            type="button"
+            className="btn small"
+            onClick={session.goBlindPrevPhrase}
+          >
+            <span>⏮ {t('blindplay.prevPhrase')}</span>
+            <kbd className="blind-kbd">←</kbd>
+          </button>
+
+          <button
+            type="button"
+            className="btn small"
+            onClick={session.advanceBlindNextPhrase}
+          >
+            <span>⏭ {t('blindplay.nextPhrase')}</span>
+            <kbd className="blind-kbd">
+              {formatKeyLabel(
+                settings.blindKeyNextPhrase,
+                t('blindplay.key.space'),
+                t('blindplay.key.enter'),
+              )}
+            </kbd>
+          </button>
+
+          <button
+            type="button"
+            className={metronomeOn ? 'btn small active' : 'btn small'}
+            onClick={() => setMetronomeOn((v) => !v)}
+          >
+            ⏱ {t('blindplay.metronome')}
+          </button>
+
+          {isFullStream ? (
+            <button
+              type="button"
+              className={`btn small ${session.state.playing ? 'active' : ''}`}
+              onClick={() => session.playFullBlindDemo(stream?.cursor ?? 0)}
+            >
+              {session.state.playing
+                ? `⏹ ${t('blindplay.stopDemo')}`
+                : `▶ ${t('blindplay.playFullDemo')}`}
+            </button>
+          ) : null}
+
+          {errorMode === 'flow' ? (
+            <button
+              type="button"
+              className="btn small"
+              onClick={session.undoBlindNote}
+              disabled={
+                stream === null ||
+                (stream.cursor === 0 && stream.currentPickedMidis.length === 0)
+              }
+            >
+              ⌫ {t('practice.undo')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function BlindPlayFeedback({
+  session,
+  question,
+}: {
+  session: Session;
+  question: BlindPlayQuestion;
+}): JSX.Element {
+  const t = useT();
+  const settings = Progress.getState().settings;
+  const summary = session.state.blindSummary;
+  const pianoRef = useRef<PianoHandle>(null);
+  const timersRef = useRef<number[]>([]);
+  const [reviewStepIdx, setReviewStepIdx] = useState<number | null>(null);
+  const [showReviewBoard, setShowReviewBoard] = useState(false);
+
+  const clearReviewTimers = useCallback(() => {
+    for (const id of timersRef.current) {
+      window.clearTimeout(id);
+    }
+    timersRef.current = [];
+  }, []);
+
+  useEffect(() => () => clearReviewTimers(), [clearReviewTimers]);
+
+  const startSlowReplay = (): void => {
+    clearReviewTimers();
+    setShowReviewBoard(true);
+    pianoRef.current?.clear();
+    void question.playPhraseOnly();
+    question.stepTimingsMs.forEach((timing, idx) => {
+      const step = question.plan.steps[idx];
+      if (step === undefined) return;
+      const timer = window.setTimeout(() => {
+        setReviewStepIdx(idx);
+        for (const note of step.notes) {
+          pianoRef.current?.flash(note.midi, 'hl-good', Math.max(250, timing.durMs * 0.9));
+        }
+      }, timing.startMs);
+      timersRef.current.push(timer);
+    });
+    const last = question.stepTimingsMs[question.stepTimingsMs.length - 1];
+    if (last !== undefined) {
+      const endTimer = window.setTimeout(() => {
+        setReviewStepIdx(null);
+      }, last.startMs + last.durMs + 200);
+      timersRef.current.push(endTimer);
+    }
+  };
+
+  if (summary === null) {
+    return <></>;
+  }
+
+  const isFullStream = question.scope === 'follow' || question.scope === 'full';
+  const wrongPhraseIndices = isFullStream
+    ? question.segments
+        .filter((seg) => {
+          for (let i = seg.startStep; i < seg.endStep; i += 1) {
+            if (summary.stepResults[i]?.clean !== true) {
+              return true;
+            }
+          }
+          return false;
+        })
+        .map((seg) => seg.phraseIndex)
+    : [];
+
+  return (
+    <div className="blind-feedback">
+      <div className="fb-detail">
+        {summary.notesPerMinute !== null
+          ? t('blindplay.summaryWithSpeed', {
+              speed: summary.notesPerMinute,
+              acc: summary.firstTryAccuracyPct,
+              mistakes: summary.totalMistakes,
+            })
+          : t('blindplay.summaryNoSpeed', {
+              acc: summary.firstTryAccuracyPct,
+              mistakes: summary.totalMistakes,
+            })}
+        {summary.rhythmScorePct !== null
+          ? ` · ${t('blindplay.rhythmSummary', { pct: summary.rhythmScorePct })}`
+          : ''}
+      </div>
+
+      {isFullStream ? (
+        <div className="blind-full-review-list">
+          {question.segments.map((seg) => {
+            const segSteps = question.plan.steps.slice(seg.startStep, seg.endStep);
+            const segClean = segSteps.every(
+              (_, i) => summary.stepResults[seg.startStep + i]?.clean === true,
+            );
+            return (
+              <div
+                key={`${seg.phraseIndex}-${seg.phraseId}`}
+                className={`blind-full-review-seg ${segClean ? 'good' : 'bad'}`}
+              >
+                <div className="bfr-head">
+                  <span className="bfr-title">
+                    {seg.phraseIndex + 1}/{question.totalPhrases} · 「{seg.cue}」
+                  </span>
+                  <button
+                    type="button"
+                    className="blind-tuner-btn"
+                    onClick={() => session.drillBlindPhrase(seg.phraseIndex)}
+                  >
+                    🎯 {t('blindplay.drillThisPhrase')}
+                  </button>
+                </div>
+                <div className="blind-review-chips">
+                  {segSteps.map((step, localIdx) => {
+                    const globalIdx = seg.startStep + localIdx;
+                    const stepRes = summary.stepResults[globalIdx];
+                    const clean = stepRes?.clean === true;
+                    const tag = stepRes?.timingTag ?? null;
+                    const names = step.notes.map((n) => midiName(n.midi)).join('+');
+                    const fingers = stepLabel(
+                      step,
+                      t('blindplay.handLeftShort'),
+                      t('blindplay.handRightShort'),
+                    );
+                    return (
+                      <span key={globalIdx} className={`blind-review-chip ${clean ? 'good' : 'bad'}`}>
+                        <strong>{names}</strong>
+                        <span className="muted">({fingers})</span>
+                        {tag !== null ? (
+                          <span className={`bs-rhythm-tag tag-${tag}`}>{t(timingTagKey(tag))}</span>
+                        ) : null}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="blind-review-chips">
+          {question.plan.steps.map((step, idx) => {
+            const stepRes = summary.stepResults[idx];
+            const clean = stepRes?.clean === true;
+            const tag = stepRes?.timingTag ?? null;
+            const names = step.notes.map((n) => midiName(n.midi)).join('+');
+            const fingers = stepLabel(
+              step,
+              t('blindplay.handLeftShort'),
+              t('blindplay.handRightShort'),
+            );
+            return (
+              <span
+                key={idx}
+                className={`blind-review-chip ${clean ? 'good' : 'bad'} ${reviewStepIdx === idx ? 'active' : ''}`}
+              >
+                <strong>{names}</strong>
+                <span className="muted">({fingers})</span>
+                {tag !== null ? (
+                  <span className={`bs-rhythm-tag tag-${tag}`}>{t(timingTagKey(tag))}</span>
+                ) : null}
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="fb-compare">
+        {isFullStream ? (
+          <>
+            <button type="button" className="btn small" onClick={() => session.playFullBlindDemo(0)}>
+              {session.state.playing
+                ? `⏹ ${t('blindplay.stopDemo')}`
+                : `▶ ${t('blindplay.playFullDemo')}`}
+            </button>
+            {wrongPhraseIndices.length > 0 && wrongPhraseIndices.length < question.segments.length ? (
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => session.drillWeakBlindPhrases(wrongPhraseIndices)}
+              >
+                🔥 {t('blindplay.drillWeakPhrases', { n: wrongPhraseIndices.length })}
+              </button>
+            ) : null}
+            {question.phraseRange !== null || question.isSubsetDrill ? (
+              <button type="button" className="btn small" onClick={session.clearBlindPhraseRange}>
+                🌐 {t('blindplay.clearRange')}
+              </button>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <button type="button" className="btn small" onClick={() => void question.playPhraseOnly()}>
+              <span>▶ {t('blindplay.playPhrase')}</span>
+              <kbd className="blind-kbd">{t('blindplay.key.space')}</kbd>
+            </button>
+            <button type="button" className="btn small" onClick={startSlowReplay}>
+              👆 {t('blindplay.replayWithFingers')}
+            </button>
+          </>
+        )}
+        <button type="button" className="btn small" onClick={session.repeatBlindPhrase}>
+          <span>↺ {t(isFullStream ? 'blindplay.repeatFullSong' : 'blindplay.repeatPhrase')}</span>
+          <kbd className="blind-kbd">{t('blindplay.pedalAndTabBadge')}</kbd>
+        </button>
+      </div>
+
+      {showReviewBoard ? (
+        <div className="blind-review-stage">
+          <HandFingeringDiagram
+            anchors={question.plan.anchors}
+            keyRange={question.plan.keyRange}
+            handsMode={question.hands}
+            activeStep={
+              reviewStepIdx !== null ? (question.plan.steps[reviewStepIdx] ?? null) : null
+            }
+            phraseSteps={question.plan.steps}
+            activeStepIndex={reviewStepIdx}
+            isDemoPlaying={reviewStepIdx !== null}
+            tier="guided"
+            handStyle={settings.handStyle}
+            handOpacity={settings.handOpacity}
+            handScale={settings.handScale}
+            fingerSpread={settings.fingerSpread}
+            stageZoom="fit"
+            blindNextPreview={false}
+            reviewMode
+          />
+          <div className="piano-wrap" style={{ marginTop: '0.6rem' }}>
+            <Piano
+              ref={pianoRef}
+              lo={question.plan.keyRange[0]}
+              hi={question.plan.keyRange[1]}
+              tonic={question.plan.keyRoot}
+              enabled={false}
+              onKey={() => {}}
+            />
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

@@ -27,19 +27,19 @@ pnpm dev
 ```text
 packages/core/               平台无关的领域核心（@yuegan/core）：纯 TypeScript，无运行时依赖
   src/domain/value-objects/  音高、音名、音程、档位、稀疏采样映射
-  src/domain/content/        音乐内容：音程/和弦/音阶/音级/级数的半音结构（只有事实，没有名字）
+  src/domain/content/        音乐内容：音程/和弦/音阶/音级/级数的半音结构、真实钢琴曲谱（songs.ts）
   src/domain/entities/       题目、作答、判分结果、练习规格、一局练习
-  src/domain/services/       出题器与判分器（排序题的全部规则）、声部安排、旋律出题规则
+  src/domain/services/       出题器与判分器（排序题的全部规则）、声部安排、旋律出题规则、盲弹指法与流式状态机
   src/domain/ports/          音频播放、练习记录仓储、随机源（只有接口）
   src/application/           一局练习的编排（DrillRunner）与 view state
-  tests/                     5 个测试文件、67 个用例
-apps/web/                    浏览器端（@yuegan/web）：React 界面 + 采样播放 + 课程
+  tests/                     6 个测试文件、81 个用例
+apps/web/                    浏览器端（@yuegan/web）：React 界面 + 采样播放 + Web MIDI + 课程
   src/app/                   hash 路由与应用外壳
   src/course/                课程表：模块、关卡、解锁路径
-  src/questions/             四种题型的协议与生成器、播放事件构造器（含排序题接 core 的适配）
+  src/questions/             五种题型的协议与生成器、播放事件构造器（含排序题/盲弹接 core 的适配）
   src/i18n/                  中英字典、翻译运行时、领域 id → 文案的映射（含一致性门禁测试）
-  src/infrastructure/        采样播放引擎、进度存档
-  src/presentation/          七个页面、练习会话状态机与组件
+  src/infrastructure/        采样播放引擎、Web MIDI 适配层、进度存档
+  src/presentation/          七个页面、练习会话状态机与组件（含双手 SVG 指法图）
   src/styles/global.css      深色主题样式（移植自 earpath 的样式表，末尾是本仓库新增部分）
   public/samples/piano/      28 个 Salamander 钢琴采样
 docs/adr/                    架构决策记录：0001 领域核心与平台分离、0002 原生 Web Audio、
@@ -110,7 +110,7 @@ AGENTS.md                    面向 agent 的工作约定
 
 ## 能力与边界
 
-**七个模块**（每个模块若干关卡，按顺序解锁；已解锁的关卡随时能练）：
+**八个模块**（每个模块若干关卡，按顺序解锁；已解锁的关卡随时能练）：
 
 | 模块 | 练什么 | 关卡数 |
 | --- | --- | --- |
@@ -121,6 +121,7 @@ AGENTS.md                    面向 agent 的工作约定
 | 音级 | 终止式立调后，说出单音在调里的位置 | 6 |
 | 和弦进行 | 用级数按顺序说出进行里的每个和弦 | 6 |
 | 旋律 | 听一小段旋律，在键盘上弹回来 | 6 |
+| 盲听盲弹 | 连接电钢琴（Web MIDI）或键盘，用真实曲谱（《青花瓷》分句/跟弹/独奏、12 调移调、A-B 循环与左手分解琶音）及外部导入 `.mid` 曲谱从 L1/L1+ 动态手型练到 L3 纯盲弹（含自适应节奏评价） | 11 |
 
 **排序题**（音高模块第 5–10 关）：系统依次弹出 3～5 个钢琴音，一列一个音、列从左到右是播放顺序，
 把每个音放到它该在的高低位置（数字越大 = 音越高）。难度沿两条轴拉开：音数（3 → 5）与跨度

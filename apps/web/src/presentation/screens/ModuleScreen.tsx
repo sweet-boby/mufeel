@@ -2,11 +2,17 @@
  * 模块页：一关一关的阶梯，带进度圆环、筹码与解锁状态。
  */
 
-import type { JSX } from 'react';
+import { useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX } from 'react';
 import { moduleById, type LevelDef } from '../../course/curriculum';
-import { CHORDS, DEGREES, INTERVALS } from '@yuegan/core';
+import { BLIND_PIECES, CHORDS, DEGREES, INTERVALS } from '@yuegan/core';
 import { scaleNameKey } from '../../i18n/domain-labels';
 import { useT } from '../../i18n';
+import {
+  getCustomMidiSnapshot,
+  importCustomMidiFile,
+  removeCustomMidiPiece,
+  subscribeCustomMidi,
+} from '../../infrastructure/midi/custom-midi-store';
 import * as Progress from '../../infrastructure/progress';
 import { Ring, TopBar, formatPct, moduleColor } from '../components/Chrome';
 import { go, useProgressVersion } from '../hooks';
@@ -14,7 +20,24 @@ import { go, useProgressVersion } from '../hooks';
 export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
   const t = useT();
   useProgressVersion();
+  const customMidiList = useSyncExternalStore(subscribeCustomMidi, getCustomMidiSnapshot);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
   const mod = moduleById(moduleId);
+
+  const handleImportMidi = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file === undefined) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const entry = importCustomMidiFile(file.name, buf);
+      setImportError(null);
+      go(`#/practice/blindplay/custom-${entry.id}`);
+    } catch (err: unknown) {
+      setImportError(err instanceof Error ? err.message : t('module.blindplay.importMidiFailed'));
+    }
+  };
 
   if (mod === undefined) {
     return (
@@ -50,6 +73,20 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
     if (level.kind === 'rank') {
       return [t('module.pitch.rank.chip', { n: level.noteCount }), t(`tier.${level.tier}`)];
     }
+    if (level.kind === 'blindplay') {
+      const handKey =
+        level.hands === 'rh'
+          ? 'blindplay.handRight'
+          : level.hands === 'lh'
+            ? 'blindplay.handLeft'
+            : 'blindplay.handBoth';
+      const phraseCount = BLIND_PIECES[level.pieceId]?.phraseIds.length ?? 0;
+      const scopeKey =
+        level.defaultScope === 'follow' || level.defaultScope === 'full'
+          ? 'module.blindplay.chipFullSong'
+          : 'module.blindplay.chipPhraseMode';
+      return [t(scopeKey), t(handKey), t('module.blindplay.chipPhrases', { n: phraseCount })];
+    }
     if ('items' in level) return level.items.map(itemLabel);
     if ('pool' in level) return level.pool.map(itemLabel);
     return [];
@@ -73,6 +110,69 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
         <strong>{t('module.howToList')} · </strong>
         {t(mod.tipKey)}
       </div>
+
+      {moduleId === 'blindplay' ? (
+        <div className="blind-midi-import-bar">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".mid,.midi"
+            style={{ display: 'none' }}
+            onChange={(e) => void handleImportMidi(e)}
+          />
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            📂 {t('module.blindplay.importMidi')}
+          </button>
+          <span className="tiny muted">{t('module.blindplay.importMidiHint')}</span>
+          {importError !== null ? <span className="tiny bad-text">{importError}</span> : null}
+        </div>
+      ) : null}
+
+      {moduleId === 'blindplay' && customMidiList.length > 0 ? (
+        <div className="level-list" style={{ marginBottom: '0.85rem' }}>
+          {customMidiList.map((entry) => {
+            const handKey =
+              entry.piece.hands === 'rh'
+                ? 'blindplay.handRight'
+                : entry.piece.hands === 'lh'
+                  ? 'blindplay.handLeft'
+                  : 'blindplay.handBoth';
+            return (
+              <div key={entry.id} className="card level-row custom-midi-row">
+                <div className="lv-num">♫</div>
+                <button
+                  type="button"
+                  className="lv-main custom-midi-open"
+                  onClick={() => go(`#/practice/blindplay/custom-${entry.id}`)}
+                >
+                  <div className="lv-name">{entry.title}</div>
+                  <div className="lv-chips">
+                    <span className="chip">{t('module.blindplay.chipCustomMidi')}</span>
+                    <span className="chip">{t(handKey)}</span>
+                    <span className="chip">
+                      {t('module.blindplay.chipPhrases', { n: entry.piece.phrases.length })}
+                    </span>
+                  </div>
+                </button>
+                <div className="lv-side">
+                  <button
+                    type="button"
+                    className="btn small"
+                    aria-label={t('module.blindplay.removeCustomMidi')}
+                    onClick={() => removeCustomMidiPiece(entry.id)}
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
 
       <div className="level-list">
         {mod.levels.map((level, index) => {

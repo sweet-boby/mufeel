@@ -6,7 +6,17 @@
  * 界面只按协议渲染、把用户操作交回去——界面里不出现任何音乐判断。
  */
 
-import type { DrillSpec, Exercise, Judgment, PlaybackTiming, RankSequence, Semitones } from '@yuegan/core';
+import type {
+  BlindPhrasePlan,
+  BlindStreamState,
+  BlindStreamSummary,
+  DrillSpec,
+  Exercise,
+  Judgment,
+  PlaybackTiming,
+  RankSequence,
+  Semitones,
+} from '@yuegan/core';
 import type { TFunc } from '../i18n/types';
 import type { PlaybackEvent } from './playback';
 
@@ -98,7 +108,74 @@ export interface RankQuestion extends QuestionCommon {
   grade(ranks: RankSequence): { result: QuestionResult; judgment: Judgment };
 }
 
-export type Question = ChoiceQuestion | SequenceQuestion | MelodyQuestion | RankQuestion;
+export interface BlindStepTiming {
+  readonly startMs: number;
+  readonly durMs: number;
+}
+
+export type BlindPracticeScope = 'phrase' | 'follow' | 'full';
+
+export interface BlindPhraseRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface BlindSongSegmentView {
+  readonly phraseIndex: number;
+  readonly phraseId: string;
+  readonly cue: string;
+  readonly startStep: number;
+  readonly endStep: number;
+}
+
+export interface BlindPlayWindow {
+  readonly fromStep: number;
+  readonly toStepExclusive: number;
+  readonly phraseStartOffsetMs: number;
+  readonly baseStartMs: number;
+  readonly startedAtPerfMs: number;
+}
+
+export interface BlindPlayQuestion extends QuestionCommon {
+  readonly kind: 'blindplay';
+  readonly levelId: string;
+  readonly pieceId: string;
+  readonly scope: BlindPracticeScope;
+  readonly songTitle: string;
+  readonly phraseCue: string;
+  readonly phraseIndex: number;
+  readonly totalPhrases: number;
+  readonly segments: readonly BlindSongSegmentView[];
+  readonly phraseStartOffsetMs: number;
+  readonly stepTimingsMs: readonly BlindStepTiming[];
+  readonly plan: BlindPhrasePlan;
+  readonly hands: 'rh' | 'lh' | 'both';
+  /** 相对原编配的移调半音数（-5..+6）及移调后实际生效主音 MIDI。 */
+  readonly transposeSemitones: number;
+  readonly effectiveKeyRoot: number;
+  readonly phraseRange: BlindPhraseRange | null;
+  readonly isSubsetDrill: boolean;
+  /** 八分音符拍长（秒），供柔和木鱼节拍器按四分拍 `beatSec * 2` 打拍。 */
+  readonly beatSec: number;
+  getPlayWindow(): BlindPlayWindow | null;
+  playAtStep(stepIndex: number): Promise<void>;
+  /** 零前奏等待，立即直接从当前乐句开头示范播放一遍（用于高频重听当前句）。 */
+  playCurrentSegmentOnly(stepIndex: number): Promise<void>;
+  playFullDemo(fromStep?: number): Promise<void>;
+  playPhraseOnly(): Promise<void>;
+  /** 仅弹响起始手位基准音，帮助用户盲摸定位手掌位置。 */
+  playAnchorOnly(): Promise<void>;
+  /** 卡位卡壳时的纯听觉救济：只响当前步目标音，不泄音名。 */
+  playStepAudio(stepIndex: number): Promise<void>;
+  grade(stream: BlindStreamState, elapsedMs?: number): { result: QuestionResult; summary: BlindStreamSummary };
+}
+
+export type Question =
+  | ChoiceQuestion
+  | SequenceQuestion
+  | MelodyQuestion
+  | RankQuestion
+  | BlindPlayQuestion;
 
 /** 出题上下文：语言、权重、播放、以及几个影响出题的设置项。 */
 export interface GenerateContext {

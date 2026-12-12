@@ -33,6 +33,7 @@
   --c-rose: #fb7185;
   --c-cyan: #22d3ee;
   --c-fuchsia: #e879f9;
+  --c-teal: #2dd4bf;
 
   --radius: 14px;
   /* 中文字体回落：界面文案是中文，西文数字仍走 Outfit */
@@ -1048,4 +1049,766 @@ noscript { display: block; padding: 2rem; text-align: center; color: var(--text-
 }
 .btn:disabled:active {
   transform: none;
+}
+
+/* ── 盲听盲弹（blindplay）：极简一屏工作台 ── */
+.session:has(.blind-wrap) {
+  max-width: 900px;
+}
+.session-blindplay {
+  padding-bottom: 0.35rem;
+}
+.session-blindplay .s-head {
+  padding: 0.38rem 0 0.2rem;
+}
+.session-blindplay .s-feedback {
+  margin-top: 0.25rem;
+  min-height: 0;
+}
+.session-blindplay .s-actions {
+  margin-top: 0.25rem;
+  min-height: 0;
+}
+.s-body:has(.blind-wrap) {
+  max-width: 880px;
+  width: 100%;
+  margin: 0 auto;
+}
+.blind-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.44rem;
+  width: 100%;
+}
+
+.blind-hud-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.34rem;
+  width: 100%;
+  padding: 0.42rem 0.68rem;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.blind-hud-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem 0.7rem;
+  width: 100%;
+}
+.blind-hud-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+  min-width: 0;
+}
+.blind-hud-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.blind-hud-next {
+  font-size: 0.76rem;
+  color: var(--text-dim);
+}
+
+.blind-midi-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  padding: 0.24rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+}
+button.blind-midi-pill:hover {
+  border-color: var(--mc, var(--accent));
+  color: var(--text);
+}
+.blind-midi-pill .midi-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+.blind-midi-pill.connected {
+  border-color: color-mix(in srgb, var(--good) 55%, var(--border));
+  color: var(--good);
+  background: rgba(52, 211, 153, 0.08);
+}
+.blind-midi-pill.connected .midi-dot {
+  background: var(--good);
+  box-shadow: 0 0 6px var(--good);
+}
+.blind-midi-pill.warn {
+  border-color: color-mix(in srgb, var(--c-amber) 55%, var(--border));
+  color: var(--c-amber);
+}
+.blind-midi-pill.warn .midi-dot {
+  background: var(--c-amber);
+}
+
+.blind-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  gap: 2px;
+}
+.blind-seg-btn {
+  padding: 0.2rem 0.44rem;
+  border-radius: 7px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-dim);
+  transition: background 0.12s, color 0.12s;
+}
+.blind-seg-btn:hover {
+  color: var(--text);
+}
+.blind-seg-btn.active {
+  background: var(--mc, var(--accent));
+  color: #0b0e14;
+}
+
+.blind-select-key {
+  padding: 0.2rem 0.42rem;
+  border-radius: 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.blind-range-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  padding: 0.14rem 0.46rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+}
+.blind-range-btn:hover,
+.blind-range-btn.active {
+  border-color: var(--mc, var(--accent));
+  color: var(--text);
+}
+
+.blind-range-pop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.38rem;
+  padding-top: 0.28rem;
+  border-top: 1px dashed var(--border);
+}
+
+.blind-midi-import-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+  margin-bottom: 0.75rem;
+}
+
+.custom-midi-row {
+  align-items: center;
+}
+.custom-midi-open {
+  flex: 1 1 auto;
+  text-align: left;
+}
+
+.blind-stream-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.45rem 0.75rem;
+  width: 100%;
+}
+.blind-metrics-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.74rem;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.blind-stream {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem;
+}
+.blind-slot {
+  position: relative;
+  min-width: 42px;
+  min-height: 42px;
+  padding: 0.25rem 0.42rem;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  transition: border-color 0.12s, background 0.12s, transform 0.1s;
+}
+.blind-slot.is-demo {
+  border-color: var(--mc, var(--accent));
+  background: color-mix(in srgb, var(--mc, var(--accent)) 20%, var(--surface));
+  transform: translateY(-2px);
+}
+.blind-slot.is-current {
+  border-color: var(--mc, var(--accent));
+  background: color-mix(in srgb, var(--mc, var(--accent)) 10%, var(--surface));
+  box-shadow: 0 2px 0 0 var(--mc, var(--accent));
+}
+.blind-slot.is-hit,
+.blind-slot.is-good {
+  border-color: var(--good);
+  background: rgba(52, 211, 153, 0.1);
+}
+.blind-slot.is-recovered {
+  border-color: var(--c-amber);
+  background: rgba(251, 191, 36, 0.1);
+}
+.blind-slot.is-recorded {
+  border-color: color-mix(in srgb, var(--mc, var(--accent)) 55%, var(--border));
+  background: var(--surface-2);
+}
+.blind-slot.is-bad {
+  border-color: var(--bad);
+  background: rgba(248, 113, 113, 0.12);
+}
+.blind-slot.is-shake {
+  border-color: var(--bad);
+  background: rgba(248, 113, 113, 0.14);
+  animation: blind-shake 0.24s ease-in-out;
+}
+@keyframes blind-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  75% { transform: translateX(5px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .blind-slot.is-shake { animation: none; }
+}
+
+.bs-dots {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: center;
+}
+.bs-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  opacity: 0.45;
+}
+.blind-slot.is-demo .bs-dot,
+.blind-slot.is-current .bs-dot {
+  background: var(--mc, var(--accent));
+  opacity: 1;
+}
+.blind-slot.is-hit .bs-dot {
+  background: var(--good);
+  opacity: 1;
+}
+.blind-slot.is-recovered .bs-dot {
+  background: var(--c-amber);
+  opacity: 1;
+}
+.blind-slot.is-recorded .bs-dot {
+  background: var(--text);
+  opacity: 0.85;
+}
+.bs-partial-tag {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: var(--good);
+}
+.bs-note-truth {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.bs-finger-truth {
+  font-size: 0.7rem;
+  color: var(--text-dim);
+}
+
+/* ── 曲目与分句/整曲导航 ── */
+.blind-song-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.7rem 0.9rem;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.blind-song-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.45rem 0.85rem;
+  width: 100%;
+}
+.blind-song-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.55rem;
+  font-size: 0.84rem;
+  color: var(--text-dim);
+}
+.blind-song-cue {
+  color: var(--text);
+  font-size: 0.94rem;
+}
+.blind-teleprompter {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  width: 100%;
+}
+.blind-teleprompter-next {
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+.blind-teleprompter-right {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.blind-song-progress {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.blind-song-progress-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--mc, var(--accent));
+  transition: width 0.16s ease-out;
+}
+.blind-phrase-jump {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+}
+.blind-phrase-select {
+  flex: 1;
+  min-width: 180px;
+  max-width: 440px;
+  height: 30px;
+  padding: 0 0.55rem;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-family: var(--font);
+}
+.blind-phrase-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.28rem;
+}
+.blind-phrase-pill {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 0.35rem;
+  border-radius: 7px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+.blind-phrase-pill:hover {
+  border-color: var(--mc, var(--accent));
+  color: var(--text);
+}
+.blind-phrase-pill.active {
+  background: var(--mc, var(--accent));
+  border-color: transparent;
+  color: #0b0e14;
+}
+
+/* ── 琴上写实动态双手舞台 ── */
+.blind-stage-card {
+  width: 100%;
+  max-width: 860px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 0.48rem 0.65rem 0.55rem;
+}
+.blind-stage-head {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin-bottom: 0.38rem;
+}
+.blind-stage-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.blind-stage-head-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.blind-tuner-btn {
+  padding: 0.24rem 0.62rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+.blind-tuner-btn:hover,
+.blind-tuner-btn.active {
+  border-color: var(--mc, var(--accent));
+  color: var(--text);
+  background: color-mix(in srgb, var(--mc, var(--accent)) 14%, var(--surface-2));
+}
+.blind-tuner-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.7rem 0.85rem;
+  margin-bottom: 0.6rem;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.bt-sliders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.55rem 0.9rem;
+}
+.bt-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.76rem;
+}
+.bt-label {
+  color: var(--text-dim);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.bt-slider {
+  flex: 1;
+  min-width: 72px;
+  accent-color: var(--mc, var(--accent));
+}
+.bt-val {
+  min-width: 38px;
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.bt-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.9rem;
+}
+.bt-group {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.76rem;
+}
+.blind-combo-badge {
+  color: var(--c-amber);
+  font-weight: 700;
+}
+.blind-canvas-stage {
+  position: relative;
+  width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0d111a;
+  user-select: none;
+  touch-action: manipulation;
+}
+.blind-stage-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.blind-stage-canvas.interactive {
+  cursor: pointer;
+}
+
+.blind-gesture-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.45rem;
+}
+.bg-badge {
+  font-size: 0.76rem;
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mc, var(--accent)) 14%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--mc, var(--accent)) 45%, var(--border));
+  color: var(--text);
+}
+
+.blind-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+.blind-actions-row .btn.small {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.blind-kbd {
+  display: inline-block;
+  padding: 0.06rem 0.34rem;
+  border-radius: 5px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-family: var(--font);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+}
+.btn.primary .blind-kbd {
+  margin-left: 0.45rem;
+  background: rgba(11, 14, 20, 0.22);
+  border-color: rgba(11, 14, 20, 0.35);
+  color: #0b0e14;
+}
+.blind-shortcut-drawer {
+  width: 100%;
+  padding: 0.75rem 0.9rem;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.bsd-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.75rem;
+}
+.bsd-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.bsd-desc {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+.bsd-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.5rem;
+}
+.bsd-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.bsd-item-name {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.bsd-bindings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.bsd-bind-btn {
+  padding: 0.22rem 0.52rem;
+  border-radius: 7px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  transition: border-color 0.12s, background 0.12s;
+}
+.bsd-bind-btn:hover {
+  border-color: var(--mc, var(--accent));
+}
+.bsd-bind-btn.recording {
+  border-color: var(--mc, var(--accent));
+  background: color-mix(in srgb, var(--mc, var(--accent)) 22%, var(--surface));
+  color: var(--text);
+}
+.bsd-pedal-tag {
+  font-size: 0.72rem;
+  color: var(--mc, var(--accent));
+  font-weight: 600;
+}
+.bsd-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 0.2rem;
+}
+.bsd-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  font-size: 0.76rem;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.blind-shortcut-hint {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  text-align: center;
+  max-width: 680px;
+  line-height: 1.5;
+}
+
+.blind-review-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.55rem;
+}
+.blind-review-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.22rem 0.55rem;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.blind-review-chip.good {
+  border-color: color-mix(in srgb, var(--good) 55%, var(--border));
+}
+.blind-review-chip.bad {
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--border));
+}
+.blind-review-chip.active {
+  outline: 2px solid var(--mc, var(--accent));
+}
+.bs-rhythm-tag {
+  font-size: 0.68rem;
+  padding: 0.06rem 0.32rem;
+  border-radius: 999px;
+  font-weight: 600;
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text-dim);
+}
+.bs-rhythm-tag.tag-steady {
+  background: rgba(52, 211, 153, 0.14);
+  color: var(--good);
+}
+.bs-rhythm-tag.tag-rushed,
+.bs-rhythm-tag.tag-dragged {
+  background: rgba(251, 191, 36, 0.15);
+  color: var(--c-amber);
+}
+.bs-rhythm-tag.tag-clipped {
+  background: rgba(248, 113, 113, 0.16);
+  color: var(--bad);
+}
+.blind-review-stage {
+  margin-top: 0.8rem;
+}
+.blind-full-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+  margin-top: 0.6rem;
+}
+.blind-full-review-seg {
+  padding: 0.55rem 0.7rem;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.blind-full-review-seg.good {
+  border-color: color-mix(in srgb, var(--good) 45%, var(--border));
+}
+.blind-full-review-seg.bad {
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--border));
+  background: rgba(248, 113, 113, 0.05);
+}
+.bfr-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+.bfr-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
 }

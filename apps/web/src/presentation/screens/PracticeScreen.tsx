@@ -19,7 +19,10 @@ import { midiName } from '../../i18n/domain-labels';
 import { useT } from '../../i18n';
 import * as Progress from '../../infrastructure/progress';
 import { pianoEngine } from '../../infrastructure/audio/piano-engine';
+import { getCustomMidiPiece } from '../../infrastructure/midi/custom-midi-store';
+import { midiEngine } from '../../infrastructure/midi/midi-engine';
 import { moduleColor } from '../components/Chrome';
+import { BlindPlayAnswer, BlindPlayFeedback } from '../components/BlindPlayView';
 import { Piano, type PianoHandle } from '../components/Piano';
 import { go, useProgressVersion } from '../hooks';
 import { useSession, type Session, type SessionConfig } from '../useSession';
@@ -28,13 +31,39 @@ const DAILY_TOTAL = 15;
 
 export function PracticeScreen({
   moduleId,
-  levelIdx,
+  levelParam,
 }: {
   moduleId: string;
-  levelIdx: number;
+  levelParam: string;
 }): JSX.Element {
   const t = useT();
   const mod = moduleById(moduleId);
+
+  if (moduleId === 'blindplay' && levelParam.startsWith('custom-')) {
+    const customId = levelParam.slice('custom-'.length);
+    const customEntry = getCustomMidiPiece(customId);
+    if (mod === undefined || customEntry === undefined) {
+      return (
+        <div className="page">
+          <p className="muted">{t('practice.notFound')}</p>
+          <button type="button" className="btn" onClick={() => go('#/')}>
+            {t('common.home')}
+          </button>
+        </div>
+      );
+    }
+    return (
+      <SessionView
+        cfg={{ mode: 'level', moduleId, customMidiId: customEntry.id }}
+        title={customEntry.title}
+        subtitle={t('module.blindplay.chipCustomMidi')}
+        color={mod.color}
+        backTo={`#/module/${moduleId}`}
+      />
+    );
+  }
+
+  const levelIdx = Number(levelParam);
   const level = mod?.levels[levelIdx];
 
   if (mod === undefined || level === undefined) {
@@ -101,7 +130,13 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
       if (state.overlay !== 'none') {
         return;
       }
+      if (q?.kind === 'blindplay' && session.started && session.audioReady) {
+        return;
+      }
       if (event.key === 'r' || event.key === 'R') {
+        if (q?.kind === 'blindplay' && !answered) {
+          return;
+        }
         session.play();
         return;
       }
@@ -127,6 +162,10 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
           event.preventDefault();
           session.undoMelodyNote();
         }
+        if (q?.kind === 'blindplay') {
+          event.preventDefault();
+          session.undoBlindNote();
+        }
         return;
       }
       if (/^[0-9]$/.test(event.key) && !answered && q !== null) {
@@ -148,6 +187,22 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
     document.addEventListener('keydown', onKeydown);
     return () => document.removeEventListener('keydown', onKeydown);
   }, [answered, q, session, state.everPlayed, state.overlay, state.rankDraft]);
+
+  // 原有「旋律听写」题型也支持直接用罗兰电钢琴 MIDI 弹奏作答
+  useEffect(() => {
+    if (q?.kind !== 'melody' || answered || state.overlay !== 'none') {
+      return;
+    }
+    void midiEngine.reconnectIfGranted();
+    return midiEngine.subscribeEvents((event) => {
+      if (event.type !== 'noteon') return;
+      if (Progress.getState().settings.midiSoundMode === 'web-echo') {
+        pianoEngine.unlock();
+        void pianoEngine.playEvents([{ midi: event.midi, at: 0, dur: 0.7 }]);
+      }
+      session.playMelodyNote(event.midi);
+    });
+  }, [answered, q?.kind, session, state.overlay]);
 
   /**
    * 答完题后把操作区滚进视野。
@@ -228,35 +283,46 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
       ? `${state.dailyDone}/${cfg.dailyTotal ?? DAILY_TOTAL} · ✓ ${state.correctCount}`
       : `${t('practice.score')} ${state.correctCount}/${state.answeredCount}`;
 
+  const isBlindPlay = q.kind === 'blindplay';
+
   return (
-    <div className="session" style={moduleColor(mod?.color ?? color)}>
+    <div
+      className={isBlindPlay ? 'session session-blindplay' : 'session'}
+      style={moduleColor(mod?.color ?? color)}
+    >
       <SessionHead title={title} subtitle={subtitle} score={score} onBack={() => go(backTo)} />
 
       <main className="s-body">
-        <div className="s-stage">
-          <button
-            type="button"
-            className={state.playing ? 'playbtn playing' : 'playbtn'}
-            onClick={session.play}
-            disabled={session.replayDisabled}
-            aria-label={t('practice.replay')}
-          >
-            {state.playing ? '…' : state.everPlayed ? '↻' : '▶'}
-          </button>
-          {cfg.mode === 'daily' && mod !== undefined ? (
-            <div className="s-chip">
-              {mod.icon} {t(mod.titleKey)}
-            </div>
-          ) : null}
-          <div className="s-prompt">{q.prompt}</div>
-          <div className="s-howto">{q.howTo}</div>
-          {session.goalText !== null ? <div className="s-goal">{session.goalText}</div> : null}
-          {q.kind === 'rank' && !answered ? (
-            <div className="s-goal">
-              {t('practice.replaysLeft', { n: Math.max(session.replaysLeft ?? 0, 0) })}
-            </div>
-          ) : null}
-        </div>
+        {!isBlindPlay ? (
+          <div className="s-stage">
+            <button
+              type="button"
+              className={state.playing ? 'playbtn playing' : 'playbtn'}
+              onClick={session.play}
+              disabled={session.replayDisabled}
+              aria-label={t('practice.replay')}
+            >
+              {state.playing ? '…' : state.everPlayed ? '↻' : '▶'}
+            </button>
+            {cfg.mode === 'daily' && mod !== undefined ? (
+              <div className="s-chip">
+                {mod.icon} {t(mod.titleKey)}
+              </div>
+            ) : null}
+            <div className="s-prompt">{q.prompt}</div>
+            <div className="s-howto">{q.howTo}</div>
+            {session.goalText !== null ? <div className="s-goal">{session.goalText}</div> : null}
+            {q.kind === 'rank' && !answered ? (
+              <div className="s-goal">
+                {t('practice.replaysLeft', { n: Math.max(session.replaysLeft ?? 0, 0) })}
+              </div>
+            ) : null}
+          </div>
+        ) : cfg.mode === 'daily' && mod !== undefined ? (
+          <div className="s-chip" style={{ textAlign: 'center', marginBottom: '0.35rem' }}>
+            {mod.icon} {t(mod.titleKey)}
+          </div>
+        ) : null}
 
         <div className="s-answers">
           {q.kind === 'choice' ? (
@@ -265,6 +331,8 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
             <SequenceAnswer session={session} />
           ) : q.kind === 'melody' ? (
             <MelodyAnswer session={session} pianoRef={pianoRef} />
+          ) : q.kind === 'blindplay' ? (
+            <BlindPlayAnswer session={session} question={q} />
           ) : (
             <RankAnswer session={session} question={q} />
           )}
@@ -277,6 +345,7 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
               {q.kind === 'choice' ? <ChoiceFeedback session={session} /> : null}
               {q.kind === 'sequence' ? <SequenceFeedback session={session} /> : null}
               {q.kind === 'melody' ? <MelodyFeedback session={session} pianoRef={pianoRef} /> : null}
+              {q.kind === 'blindplay' ? <BlindPlayFeedback session={session} question={q} /> : null}
               {q.kind === 'rank' ? <RankFeedback session={session} question={q} /> : null}
             </div>
           ) : null}
@@ -285,7 +354,8 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
         <div className="s-actions" ref={actionsRef}>
           {answered && state.overlay === 'none' ? (
             <button type="button" className="btn primary" onClick={session.next}>
-              {state.pendingCelebration ? t('practice.seeResult') : t('practice.next')} →
+              <span>{state.pendingCelebration ? t('practice.seeResult') : t('practice.next')} →</span>
+              {isBlindPlay ? <kbd className="blind-kbd">{t('blindplay.pedalNextBadge')}</kbd> : null}
             </button>
           ) : null}
         </div>

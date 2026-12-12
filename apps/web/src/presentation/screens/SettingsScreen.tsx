@@ -2,11 +2,13 @@
  * 设置页：语言、音量、出题与播放偏好、以及本地存档的导入导出。
  */
 
-import { useRef, type JSX } from 'react';
+import { useRef, useSyncExternalStore, type JSX } from 'react';
+import type { BlindErrorMode, BlindGuidanceTier } from '@yuegan/core';
 import { LANGUAGES, useLang, useT } from '../../i18n';
 import type { Lang } from '../../i18n/types';
 import * as Progress from '../../infrastructure/progress';
 import { pianoEngine } from '../../infrastructure/audio/piano-engine';
+import { midiEngine } from '../../infrastructure/midi/midi-engine';
 import { TopBar } from '../components/Chrome';
 import { go, useProgressVersion } from '../hooks';
 import { UPSTREAM_URL } from '../../app/config';
@@ -15,6 +17,10 @@ export function SettingsScreen(): JSX.Element {
   const t = useT();
   const { lang, setLang } = useLang();
   useProgressVersion();
+  const midiSnapshot = useSyncExternalStore(
+    midiEngine.subscribeSnapshot,
+    midiEngine.getSnapshot,
+  );
   const settings = Progress.getState().settings;
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -142,6 +148,109 @@ export function SettingsScreen(): JSX.Element {
             ['0.42', t('settings.melodyTempo.brisk')],
           ],
           (value) => Progress.updateSettings({ melodyTempo: Number(value) }),
+        ),
+      )}
+
+      <h2>{t('settings.midiSection')}</h2>
+
+      {row(
+        t('settings.midiDevice'),
+        midiSnapshot.status === 'connected'
+          ? t('blindplay.midiConnected', {
+              name: midiSnapshot.deviceNames[0] ?? t('blindplay.midiDeviceFallback'),
+            })
+          : midiSnapshot.status === 'unsupported'
+            ? t('blindplay.midiUnsupported')
+            : t('settings.midiDeviceDesc'),
+        <button
+          type="button"
+          className="btn"
+          disabled={midiSnapshot.status === 'unsupported' || midiSnapshot.status === 'connecting'}
+          onClick={() => void midiEngine.connect()}
+        >
+          {midiSnapshot.status === 'connected'
+            ? t('settings.midiRefresh')
+            : t('blindplay.midiConnect')}
+        </button>,
+      )}
+
+      {row(
+        t('settings.midiSoundMode'),
+        t('settings.midiSoundModeDesc'),
+        select(
+          settings.midiSoundMode,
+          [
+            ['piano-only', t('settings.midiSoundMode.pianoOnly')],
+            ['web-echo', t('settings.midiSoundMode.webEcho')],
+          ],
+          (value) =>
+            Progress.updateSettings({ midiSoundMode: value as 'piano-only' | 'web-echo' }),
+        ),
+      )}
+
+      {row(
+        t('settings.midiOutPlayback'),
+        t('settings.midiOutPlaybackDesc'),
+        toggle(settings.midiOutPlayback, (value) =>
+          Progress.updateSettings({ midiOutPlayback: value }),
+        ),
+      )}
+
+      {row(
+        t('settings.blindTier'),
+        t('settings.blindTierDesc'),
+        select(
+          settings.blindTier,
+          [
+            ['guided', t('blindplay.tier.guided')],
+            ['anchor', t('blindplay.tier.anchor')],
+            ['fingering', t('blindplay.tier.fingering')],
+            ['blind', t('blindplay.tier.blind')],
+          ],
+          (value) => Progress.updateSettings({ blindTier: value as BlindGuidanceTier }),
+        ),
+      )}
+
+      {row(
+        t('settings.blindL3ErrorMode'),
+        t('settings.blindL3ErrorModeDesc'),
+        select(
+          settings.blindL3ErrorMode,
+          [
+            ['gate', t('blindplay.errorMode.gate')],
+            ['flow', t('blindplay.errorMode.flow')],
+          ],
+          (value) => Progress.updateSettings({ blindL3ErrorMode: value as BlindErrorMode }),
+        ),
+      )}
+
+      {row(
+        t('blindplay.pedalModeLabel'),
+        t(`blindplay.pedalDesc.${settings.blindPedalMode}`),
+        select(
+          settings.blindPedalMode,
+          [
+            ['smart', t('blindplay.pedalMode.smart')],
+            ['phrase-first', t('blindplay.pedalMode.phrase-first')],
+            ['sustain-only', t('blindplay.pedalMode.sustain-only')],
+          ],
+          (value) =>
+            Progress.updateSettings({ blindPedalMode: value as Progress.BlindPedalMode }),
+        ),
+      )}
+
+      {row(
+        t('settings.handStyleLabel'),
+        t('settings.handStyleDesc'),
+        select(
+          settings.handStyle,
+          [
+            ['holo', t('blindplay.tuner.style.holo')],
+            ['wire', t('blindplay.tuner.style.wire')],
+            ['skin', t('blindplay.tuner.style.skin')],
+          ],
+          (value) =>
+            Progress.updateSettings({ handStyle: value as 'holo' | 'wire' | 'skin' }),
         ),
       )}
 

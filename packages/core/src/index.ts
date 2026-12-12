@@ -19,6 +19,7 @@ export * from './domain/content/chords';
 export * from './domain/content/scales';
 export * from './domain/content/degrees';
 export * from './domain/content/numerals';
+export * from './domain/content/songs';
 
 export * from './domain/entities/drill-spec';
 export * from './domain/entities/exercise';
@@ -30,6 +31,9 @@ export * from './domain/services/exercise-generator';
 export * from './domain/services/judge';
 export * from './domain/services/voicing';
 export * from './domain/services/melody';
+export * from './domain/services/fingering';
+export * from './domain/services/midi-file';
+export * from './domain/services/blind-stream';
 
 export * from './domain/ports/audio-player';
 export * from './domain/ports/drill-record-repository';

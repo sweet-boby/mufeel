@@ -10,6 +10,7 @@
  */
 
 import { MODULES, moduleById } from '../course/curriculum';
+import type { BlindErrorMode, BlindGuidanceTier } from '@yuegan/core';
 import type { Lang } from '../i18n/types';
 import { DEFAULT_LANG, isLang } from '../i18n/languages';
 
@@ -25,6 +26,8 @@ export interface LevelStats extends ItemStats {
   completedAt: number | null;
 }
 
+export type BlindPedalMode = 'smart' | 'phrase-first' | 'sustain-only';
+
 export interface Settings {
   volume: number;
   autoAdvance: boolean;
@@ -35,6 +38,40 @@ export interface Settings {
   /** 自由模式：所有关卡解锁。 */
   freeRoam: boolean;
   language: Lang;
+  /** 盲听盲弹的视觉脚手架梯度：L1 引导 / L2 半盲 / L3 纯盲。 */
+  blindTier: BlindGuidanceTier;
+  /** L3 纯盲模式下的错音处理：卡位纠错 vs 连续弹完。 */
+  blindL3ErrorMode: BlindErrorMode;
+  /** 连接 MIDI 电钢琴时的网页端发声模式：仅电钢琴发声 vs 网页叠加回响。 */
+  midiSoundMode: 'piano-only' | 'web-echo';
+  /** 是否通过 MIDI Out 让连接的电钢琴自己弹奏题目。 */
+  midiOutPlayback: boolean;
+  /** 琴上双手材质：全息半透明 / 极简线框 / 自然暖肤。 */
+  handStyle: 'holo' | 'wire' | 'skin';
+  /** 手部不透明度 0.15..0.90（默认 0.38 透视不挡键）。 */
+  handOpacity: number;
+  /** 手掌大小倍率 0.75..1.35。 */
+  handScale: number;
+  /** 五指舒展张角倍率 0.80..1.25。 */
+  fingerSpread: number;
+  /** 舞台镜头模式：全局琴键 vs 特写跟随。 */
+  stageZoom: 'fit' | 'focus';
+  /** L1 是否显示下一音预备轨迹与准星。 */
+  blindNextPreview: boolean;
+  /** 盲弹踏板快捷模式：智能脚踏 / 单踩听句 / 纯延音防误触。 */
+  blindPedalMode: BlindPedalMode;
+  /** 电脑端快捷键：听当前音 / 听当前句 / 下一句 / 重弹本句。 */
+  blindKeyHearNote: string;
+  blindKeyHearPhrase: string;
+  blindKeyNextPhrase: string;
+  blindKeyResetPhrase: string;
+  /** 电钢琴边角琴键快捷键（MIDI 音高，默认 A0=21 / B0=23 / C1=24 / A#0=22）。 */
+  blindMidiHearNote: number;
+  blindMidiHearPhrase: number;
+  blindMidiNextPhrase: number;
+  blindMidiResetPhrase: number;
+  /** 已连接 MIDI 电钢琴时，是否仍保留电脑字母键（Z-/ Q-=）虚拟弹音（默认关以防误触算错）。 */
+  blindQwertyPianoWhenMidi: boolean;
 }
 
 export interface ProgressState {
@@ -60,6 +97,26 @@ export const DEFAULT_SETTINGS: Settings = {
   melodyTempo: 0.55,
   freeRoam: false,
   language: DEFAULT_LANG,
+  blindTier: 'guided',
+  blindL3ErrorMode: 'gate',
+  midiSoundMode: 'piano-only',
+  midiOutPlayback: false,
+  handStyle: 'holo',
+  handOpacity: 0.38,
+  handScale: 1.0,
+  fingerSpread: 1.0,
+  stageZoom: 'fit',
+  blindNextPreview: true,
+  blindPedalMode: 'smart',
+  blindKeyHearNote: '1',
+  blindKeyHearPhrase: ' ',
+  blindKeyNextPhrase: 'Enter',
+  blindKeyResetPhrase: 'Tab',
+  blindMidiHearNote: 21,
+  blindMidiHearPhrase: 23,
+  blindMidiNextPhrase: 24,
+  blindMidiResetPhrase: 22,
+  blindQwertyPianoWhenMidi: false,
 };
 
 function blank(): ProgressState {
@@ -106,10 +163,76 @@ function emit(): void {
 
 function normalizeSettings(raw: unknown): Settings {
   const input = (raw ?? {}) as Partial<Settings>;
+  const blindTier: BlindGuidanceTier =
+    input.blindTier === 'guided' ||
+    input.blindTier === 'anchor' ||
+    input.blindTier === 'fingering' ||
+    input.blindTier === 'blind'
+      ? input.blindTier
+      : DEFAULT_SETTINGS.blindTier;
+  const blindL3ErrorMode: BlindErrorMode =
+    input.blindL3ErrorMode === 'gate' || input.blindL3ErrorMode === 'flow'
+      ? input.blindL3ErrorMode
+      : DEFAULT_SETTINGS.blindL3ErrorMode;
+  const midiSoundMode: 'piano-only' | 'web-echo' =
+    input.midiSoundMode === 'piano-only' || input.midiSoundMode === 'web-echo'
+      ? input.midiSoundMode
+      : DEFAULT_SETTINGS.midiSoundMode;
+  const handStyle: 'holo' | 'wire' | 'skin' =
+    input.handStyle === 'holo' || input.handStyle === 'wire' || input.handStyle === 'skin'
+      ? input.handStyle
+      : DEFAULT_SETTINGS.handStyle;
+  const clampNum = (val: unknown, min: number, max: number, fallback: number): number =>
+    typeof val === 'number' && Number.isFinite(val)
+      ? Math.min(max, Math.max(min, val))
+      : fallback;
+  const stageZoom: 'fit' | 'focus' =
+    input.stageZoom === 'fit' || input.stageZoom === 'focus'
+      ? input.stageZoom
+      : DEFAULT_SETTINGS.stageZoom;
+  const blindPedalMode: BlindPedalMode =
+    input.blindPedalMode === 'smart' ||
+    input.blindPedalMode === 'phrase-first' ||
+    input.blindPedalMode === 'sustain-only'
+      ? input.blindPedalMode
+      : DEFAULT_SETTINGS.blindPedalMode;
+  const strKey = (val: unknown, fallback: string): string =>
+    typeof val === 'string' && val.length > 0 ? val : fallback;
+  const midiKey = (val: unknown, fallback: number): number =>
+    typeof val === 'number' && Number.isInteger(val) && val >= 21 && val <= 108 ? val : fallback;
   return {
     ...DEFAULT_SETTINGS,
     ...input,
     language: isLang(input.language) ? input.language : DEFAULT_SETTINGS.language,
+    blindTier,
+    blindL3ErrorMode,
+    midiSoundMode,
+    midiOutPlayback:
+      typeof input.midiOutPlayback === 'boolean'
+        ? input.midiOutPlayback
+        : DEFAULT_SETTINGS.midiOutPlayback,
+    handStyle,
+    handOpacity: clampNum(input.handOpacity, 0.15, 0.9, DEFAULT_SETTINGS.handOpacity),
+    handScale: clampNum(input.handScale, 0.75, 1.35, DEFAULT_SETTINGS.handScale),
+    fingerSpread: clampNum(input.fingerSpread, 0.8, 1.25, DEFAULT_SETTINGS.fingerSpread),
+    stageZoom,
+    blindNextPreview:
+      typeof input.blindNextPreview === 'boolean'
+        ? input.blindNextPreview
+        : DEFAULT_SETTINGS.blindNextPreview,
+    blindPedalMode,
+    blindKeyHearNote: strKey(input.blindKeyHearNote, DEFAULT_SETTINGS.blindKeyHearNote),
+    blindKeyHearPhrase: strKey(input.blindKeyHearPhrase, DEFAULT_SETTINGS.blindKeyHearPhrase),
+    blindKeyNextPhrase: strKey(input.blindKeyNextPhrase, DEFAULT_SETTINGS.blindKeyNextPhrase),
+    blindKeyResetPhrase: strKey(input.blindKeyResetPhrase, DEFAULT_SETTINGS.blindKeyResetPhrase),
+    blindMidiHearNote: midiKey(input.blindMidiHearNote, DEFAULT_SETTINGS.blindMidiHearNote),
+    blindMidiHearPhrase: midiKey(input.blindMidiHearPhrase, DEFAULT_SETTINGS.blindMidiHearPhrase),
+    blindMidiNextPhrase: midiKey(input.blindMidiNextPhrase, DEFAULT_SETTINGS.blindMidiNextPhrase),
+    blindMidiResetPhrase: midiKey(input.blindMidiResetPhrase, DEFAULT_SETTINGS.blindMidiResetPhrase),
+    blindQwertyPianoWhenMidi:
+      typeof input.blindQwertyPianoWhenMidi === 'boolean'
+        ? input.blindQwertyPianoWhenMidi
+        : DEFAULT_SETTINGS.blindQwertyPianoWhenMidi,
   };
 }
 
@@ -297,7 +420,7 @@ export function isLevelComplete(moduleId: string, idx: number): boolean {
 }
 
 export function isLevelUnlocked(moduleId: string, idx: number): boolean {
-  if (state.settings.freeRoam) {
+  if (state.settings.freeRoam || moduleId === 'blindplay') {
     return true;
   }
   if (idx === 0) {

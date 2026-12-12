@@ -18,7 +18,7 @@
   判分在 `packages/core/src/domain/services/judge.ts`。Web 端只调用它们，不复制第二份。
   `apps/web/src/questions/rank.ts` 是适配层，只做「音高 → 播放事件 / 音名」的翻译，不做音乐判断。
 - **音乐事实只在 core，显示名只在平台**（ADR 0004）：有哪些音程/和弦/音阶/音级、各自的半音结构、
-  以及 `voiceNumeral`（声部安排）与旋律的出题规则都住在 `packages/core/src/domain/content/` 与
+  以及 `voiceNumeral`（声部安排）、旋律与盲弹指法规划、流式状态机都住在 `packages/core/src/domain/content/` 与
   `domain/services/`；名字、参考曲目、提示文案住在 `apps/web/src/i18n/`。
   加一条内容要动两处，`apps/web/src/i18n/i18n.test.ts` 会比对两边的 id 集合。
 - **界面不许自己推算业务规则。** 哪些档位被占用（`assignRank`）、能不能提交（`isDraftSubmittable`）、
@@ -46,12 +46,12 @@
 ## 代码住在哪
 
 - **课程的形状**：`apps/web/src/course/curriculum.ts`（模块、关卡、解锁路径、每关练什么）。
-- **题怎么出**：`apps/web/src/questions/`。四个题型（`choice` / `sequence` / `melody` / `rank`）的协议在
-  `types.ts`，按模块派发在 `index.ts`；`rank.ts` 是排序题接 core 的适配层。
+- **题怎么出**：`apps/web/src/questions/`。五种题型（`choice` / `sequence` / `melody` / `rank` / `blindplay`）的协议在
+  `types.ts`，按模块派发在 `index.ts`；`rank.ts` 是排序题接 core 的适配层，`blindplay.ts` 是盲听盲弹接 core 指法/流式服务的适配层。
 - **练习怎么推进**：`apps/web/src/presentation/useSession.ts`（reducer 状态机：出题 → 播放 → 作答 → 判分 → 下一题）。
 - **界面**：`apps/web/src/presentation/screens/`、`apps/web/src/presentation/components/`；页面路由在 `apps/web/src/app/App.tsx`。
-- **音乐内容（事实与算法）**：`packages/core/src/domain/content/`（音程/和弦/音阶/音级/级数的半音结构）
-  与 `packages/core/src/domain/services/`（`voicing.ts` 声部安排、`melody.ts` 旋律出题规则）。
+- **音乐内容（事实与算法）**：`packages/core/src/domain/content/`（音程/和弦/音阶/音级/级数的半音结构，以及 `songs.ts` 真实曲谱库）
+  与 `packages/core/src/domain/services/`（`voicing.ts` 声部安排、`melody.ts` 旋律出题规则、`fingering.ts` 钢琴指法规划、`blind-stream.ts` 盲弹流式状态机）。
 - **显示名**：`apps/web/src/i18n/domain-labels.ts`（领域 id → 文案 key、参考曲目、音名与 MIDI 换算）。
 - **播放**：`apps/web/src/infrastructure/audio/piano-engine.ts`（全站唯一的发声通道，碰 Web Audio）；
   事件构造器在 `apps/web/src/questions/events.ts`（纯数据，不碰浏览器 API，所以放在 questions 层）。
