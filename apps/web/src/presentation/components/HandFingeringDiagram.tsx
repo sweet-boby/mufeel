@@ -346,6 +346,7 @@ function computeHandPose(
   flashKey: FlashKeyFeedback | null | undefined,
   handScale: number,
   fingerSpread: number,
+  mirrorOnly = false,
 ): HandPose {
   const slotOffsets = hand === 'R' ? SLOT_WHITE_OFFSET_R : SLOT_WHITE_OFFSET_L;
   const restCenterWhite = defaultRestCenterWhite(hand, anchors, layout, handsMode, showKeys);
@@ -386,13 +387,14 @@ function computeHandPose(
   const tips = {} as Record<Finger, FingerTipPose>;
   for (const f of FINGERS) {
     const isTarget = target !== undefined && target.finger === f;
-    const isMatched = isTarget && matchedMidis.includes(target.midi);
+    const isMatched = !mirrorOnly && isTarget && matchedMidis.includes(target.midi);
     const isPressed =
       isTarget &&
-      (isDemoPlaying ||
-        isMatched ||
-        (flashKey !== null && flashKey !== undefined && flashKey.ok && flashKey.midi === target.midi));
-    const isWaiting = isTarget && !isPressed && !isDemoPlaying;
+      ((!mirrorOnly && (isDemoPlaying || isMatched)) ||
+        (flashKey !== null &&
+          flashKey !== undefined &&
+          (mirrorOnly ? flashKey.midi === target.midi : flashKey.ok && flashKey.midi === target.midi)));
+    const isWaiting = !mirrorOnly && isTarget && !isPressed && !isDemoPlaying;
 
     let tipX = palmX + slotOffsets[f] * WHITE_W * handScale * fingerSpread;
     let tipY = palmY + REST_DY_FROM_PALM[f] * handScale;
@@ -440,7 +442,7 @@ function computeHandPose(
     tips[f] = {
       x: tipX,
       y: tipY,
-      active: isTarget,
+      active: !mirrorOnly && isTarget,
       pressed: isPressed,
       matched: isMatched,
       waiting: isWaiting,
@@ -1318,8 +1320,42 @@ export function HandFingeringDiagram({
   const activeNotes = activeStep?.notes ?? [];
   const lhTarget = activeNotes.find((n) => n.hand === 'L');
   const rhTarget = activeNotes.find((n) => n.hand === 'R');
-  const effectiveLhTarget = showTargetGuide ? lhTarget : undefined;
-  const effectiveRhTarget = showTargetGuide ? rhTarget : undefined;
+
+  // L1+ 首音模式在后续音隐藏答案引导时，不让手型僵死，而是实时镜像跟随用户刚弹过的琴键
+  const prevStep =
+    !showTargetGuide &&
+    phraseSteps !== undefined &&
+    activeStepIndex !== null &&
+    activeStepIndex !== undefined &&
+    activeStepIndex > 0
+      ? phraseSteps[activeStepIndex - 1]
+      : undefined;
+  const mirrorHandForFlash = (hand: Hand): FingerNoteTarget | undefined => {
+    const prevNote = prevStep?.notes.find((n) => n.hand === hand);
+    if (flashKey !== null && flashKey !== undefined) {
+      const wantHand =
+        handsMode === 'rh'
+          ? 'R'
+          : handsMode === 'lh'
+            ? 'L'
+            : flashKey.midi < 60
+              ? 'L'
+              : 'R';
+      if (wantHand === hand) {
+        const baseMidi = prevNote?.midi ?? anchors.find((a) => a.hand === hand)?.rootMidi ?? flashKey.midi;
+        const baseFinger = prevNote?.finger ?? (hand === 'R' ? 3 : 3);
+        const rawDelta = Math.round((flashKey.midi - baseMidi) / 2);
+        const signed = hand === 'R' ? baseFinger + rawDelta : baseFinger - rawDelta;
+        const finger = Math.max(1, Math.min(5, signed)) as Finger;
+        return { midi: flashKey.midi, hand, finger, gesture: 'home' };
+      }
+    }
+    return prevNote;
+  };
+
+  const effectiveLhTarget = showTargetGuide ? lhTarget : mirrorHandForFlash('L');
+  const effectiveRhTarget = showTargetGuide ? rhTarget : mirrorHandForFlash('R');
+  const mirrorOnly = !showTargetGuide;
   const showLeft = handsMode === 'lh' || handsMode === 'both' || lhTarget !== undefined;
   const showRight = handsMode === 'rh' || handsMode === 'both' || rhTarget !== undefined;
 
@@ -1360,6 +1396,7 @@ export function HandFingeringDiagram({
         flashKey,
         handScale,
         fingerSpread,
+        mirrorOnly,
       ),
     [
       anchors,
@@ -1372,6 +1409,7 @@ export function HandFingeringDiagram({
       layout,
       lhNeighbor,
       matchedMidis,
+      mirrorOnly,
       showKeyboard,
       showLeft,
     ],
@@ -1393,6 +1431,7 @@ export function HandFingeringDiagram({
         flashKey,
         handScale,
         fingerSpread,
+        mirrorOnly,
       ),
     [
       anchors,
@@ -1404,6 +1443,7 @@ export function HandFingeringDiagram({
       isDemoPlaying,
       layout,
       matchedMidis,
+      mirrorOnly,
       rhNeighbor,
       showKeyboard,
       showRight,
@@ -1705,11 +1745,19 @@ export function HandFingeringDiagram({
       const hasWaiting =
         FINGERS.some((f) => currentPoseRef.current.L.tips[f].waiting) ||
         FINGERS.some((f) => currentPoseRef.current.R.tips[f].waiting);
+      const tipsStillMoving = (a: HandPose, b: HandPose): boolean =>
+        FINGERS.some(
+          (f) => Math.abs(a.tips[f].x - b.tips[f].x) > 0.25 || Math.abs(a.tips[f].y - b.tips[f].y) > 0.25,
+        );
       const stillMoving =
         Math.abs(currentPoseRef.current.L.palmX - targets.L.palmX) > 0.25 ||
         Math.abs(currentPoseRef.current.R.palmX - targets.R.palmX) > 0.25 ||
         Math.abs(currentPoseRef.current.L.palmY - targets.L.palmY) > 0.25 ||
         Math.abs(currentPoseRef.current.R.palmY - targets.R.palmY) > 0.25 ||
+        Math.abs(currentPoseRef.current.L.wristX - targets.L.wristX) > 0.25 ||
+        Math.abs(currentPoseRef.current.R.wristX - targets.R.wristX) > 0.25 ||
+        tipsStillMoving(currentPoseRef.current.L, targets.L) ||
+        tipsStillMoving(currentPoseRef.current.R, targets.R) ||
         Math.abs(cameraRef.current.camX - targetCamX) > 0.3 ||
         Math.abs(cameraRef.current.camW - targetCamW) > 0.3;
       const flActive =
