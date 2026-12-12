@@ -192,6 +192,6 @@ Salamander 采样集是稀疏的：每 3 个半音只有一个采样（C / D# / 
 <summary>Working context for maintainers — click to expand</summary>
 
 - 改出题规则只改 `domain/services/exercise-generator.ts`，改判分口径只改 `domain/services/judge.ts`；不要在 `application/` 或界面里复制第二份规则。验证用 `pnpm test`（vitest run）与 `pnpm typecheck`（tsc -p tsconfig.json）。
-- [`tests/`](tests/) 下 11 个文件、131 个测试（含 `tests/blind-play.test.ts`、`tests/open-repertoire.test.ts`、`tests/song-pack.test.ts` 与 `tests/musicianship-studio.test.ts` 对原版多轨 MIDI 无损解码/CC64 延音踏板/解剖学十指和弦手型/按小节动态切分与曲式分段、人体工学指法引擎 v2、声明式 `SongPackSpec` 演奏编译器、中英纯文本简谱/ABC 记谱编译器、POP909 分轨识别、和声 X 光、全站 MIDI 乐理匹配、节奏生成/评估、配伴奏生成/匹配与 YIN-lite 人声音高估算的行为与性质验证）；关键的性质测试对每种音数与跨度组合各跑 200 轮、每轮 10 题，穷举校验音数、互不相同、跨度、音域与「答案必为排列」，平台实现用桩替换（`FakeAudioPlayer` 与确定性 LCG 是模板）。
+- [`tests/`](tests/) 下 11 个文件、132 个测试（含 `tests/blind-play.test.ts`、`tests/open-repertoire.test.ts`、`tests/song-pack.test.ts` 与 `tests/musicianship-studio.test.ts` 对原版多轨 MIDI 无损解码/CC64 延音踏板/解剖学十指和弦手型/按小节动态切分与曲式分段、人体工学指法引擎 v2、声明式 `SongPackSpec` 演奏编译器、中英纯文本简谱/ABC 记谱编译器、POP909 分轨识别、和声 X 光、全站 MIDI 乐理匹配、节奏生成/评估、配伴奏生成/匹配与 YIN-lite 人声音高估算的行为与性质验证）；关键的性质测试对每种音数与跨度组合各跑 200 轮、每轮 10 题，穷举校验音数、互不相同、跨度、音域与「答案必为排列」，平台实现用桩替换（`FakeAudioPlayer` 与确定性 LCG 是模板）。
 
 </details>

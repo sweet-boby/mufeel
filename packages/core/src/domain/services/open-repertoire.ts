@@ -874,23 +874,45 @@ interface ChordPairSpanRule {
   readonly stiff: number;
 }
 
+/**
+ * 严格遵循真实人手解剖极限（与 `fingering.ts` 的 `PAIR_SPAN.maxPrac` 完全一致）：
+ * 任何同一只手同时按下的两根手指 `(f1, f2)` 半音距离绝不允许超过 `maxSpan`！
+ */
 const CHORD_PAIR_SPAN: Readonly<Record<string, ChordPairSpanRule>> = {
-  '1-2': { minComf: 1, ideal: 2.5, maxComf: 5, maxSpan: 8, stiff: 0.7 },
-  '1-3': { minComf: 2, ideal: 4, maxComf: 7, maxSpan: 10, stiff: 0.8 },
-  '1-4': { minComf: 3, ideal: 5.5, maxComf: 9, maxSpan: 11, stiff: 0.9 },
-  '1-5': { minComf: 5, ideal: 8, maxComf: 12, maxSpan: 12, stiff: 0.85 },
+  '1-2': { minComf: 1, ideal: 2.5, maxComf: 5, maxSpan: 7, stiff: 0.7 },
+  '1-3': { minComf: 2, ideal: 4, maxComf: 7, maxSpan: 9, stiff: 0.8 },
+  '1-4': { minComf: 3, ideal: 5.5, maxComf: 8, maxSpan: 10, stiff: 0.9 },
+  '1-5': { minComf: 5, ideal: 8, maxComf: 10, maxSpan: 12, stiff: 0.85 },
   '2-3': { minComf: 1, ideal: 2, maxComf: 3, maxSpan: 5, stiff: 1.0 },
   '2-4': { minComf: 2, ideal: 3.5, maxComf: 5, maxSpan: 7, stiff: 1.1 },
   '2-5': { minComf: 4, ideal: 5.5, maxComf: 7, maxSpan: 9, stiff: 1.05 },
   '3-4': { minComf: 1, ideal: 1.5, maxComf: 2, maxSpan: 4, stiff: 2.2 },
-  '3-5': { minComf: 2, ideal: 3.5, maxComf: 5, maxSpan: 7, stiff: 1.4 },
-  '4-5': { minComf: 1, ideal: 2, maxComf: 3, maxSpan: 5, stiff: 1.9 },
+  '3-5': { minComf: 2, ideal: 3.5, maxComf: 5, maxSpan: 6, stiff: 1.4 },
+  '4-5': { minComf: 1, ideal: 2, maxComf: 3, maxSpan: 4, stiff: 1.9 },
 };
 
 function chordPairRule(a: Finger, b: Finger): ChordPairSpanRule {
   const lo = Math.min(a, b);
   const hi = Math.max(a, b);
   return CHORD_PAIR_SPAN[`${lo}-${hi}`]!;
+}
+
+function isChordComboAnatomicallyValid(
+  pitches: readonly number[],
+  combo: readonly Finger[],
+): boolean {
+  const m = pitches.length;
+  if (combo.length !== m) return false;
+  for (let i = 0; i < m; i += 1) {
+    for (let j = i + 1; j < m; j += 1) {
+      const dp = Math.abs(pitches[j]! - pitches[i]!);
+      const rule = chordPairRule(combo[i]!, combo[j]!);
+      if (dp > rule.maxSpan) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 const RH_COMBOS_BY_SIZE: Readonly<Record<number, readonly (readonly Finger[])[]>> = {
@@ -1001,45 +1023,61 @@ function trimHandChordPitches(hand: Hand, rawMidis: readonly number[]): number[]
   return picked.sort((a, b) => a - b).slice(0, 5);
 }
 
-/**
- * 为单手 2..5 音和弦求解符合解剖学手型的严格有序 1..5 指法：
- * - 右手低→高指号严格递增（`f_0 < f_1 < ...`）；
- * - 左手低→高指号严格递减（`f_0 > f_1 > ...`）；
- * - 综合指间跨度矩阵、标准钢琴把位偏好（三和弦 1-3-5 / 1-2-5、七和弦 1-2-3-5 / 1-2-4-5、八度/五度 1-5）、
- *   短指（1/5 指）避黑键及与前一拍外声部的平滑连接。
- */
-export function solveAnatomicalChordFingering(
-  hand: Hand,
-  ascendingPitches: readonly number[],
-  prevLead?: { readonly midi: number; readonly finger: Finger },
-): FingerNoteTarget[] {
-  const pitches = trimHandChordPitches(hand, ascendingPitches);
-  const m = pitches.length;
-  if (m === 0) return [];
-  if (m === 1) {
-    return assignSingleHandFingering(hand, pitches, pitches[0]!, false);
-  }
+function enumerateSubsetsOfSizeKeepingAnchor(
+  pitches: readonly number[],
+  targetSize: number,
+  keepLast: boolean,
+): (readonly number[])[] {
+  const n = pitches.length;
+  if (targetSize >= n) return [pitches];
+  const anchor = keepLast ? pitches[n - 1]! : pitches[0]!;
+  const pool = keepLast ? pitches.slice(0, n - 1) : pitches.slice(1);
+  const need = targetSize - 1;
+  const results: (readonly number[])[] = [];
 
+  const pick = (startIdx: number, acc: number[]): void => {
+    if (acc.length === need) {
+      const full = keepLast ? [...acc, anchor] : [anchor, ...acc];
+      results.push(full);
+      return;
+    }
+    for (let i = startIdx; i <= pool.length - (need - acc.length); i += 1) {
+      acc.push(pool[i]!);
+      pick(i + 1, acc);
+      acc.pop();
+    }
+  };
+  pick(0, []);
+  return results;
+}
+
+function solveValidChordForExactPitches(
+  hand: Hand,
+  pitches: readonly number[],
+  prevLead?: { readonly midi: number; readonly finger: Finger },
+): { readonly targets: FingerNoteTarget[]; readonly cost: number } | null {
+  const m = pitches.length;
   const combos = (hand === 'R' ? RH_COMBOS_BY_SIZE[m] : LH_COMBOS_BY_SIZE[m]) ?? [];
   const allBlack = pitches.every(isBlackMidi);
   const totalSpan = pitches[m - 1]! - pitches[0]!;
 
-  let bestCombo = combos[0]!;
+  let bestCombo: readonly Finger[] | null = null;
   let bestCost = Infinity;
   let bestHasStretch = false;
 
   for (const combo of combos) {
+    // 硬性解剖学门禁：任意两指跨度超出真实人手生理极限直接淘汰
+    if (!isChordComboAnatomicallyValid(pitches, combo)) {
+      continue;
+    }
+
     let cost = 0;
     let stretched = false;
 
-    // 1) 相邻指对与外框指对跨度评估
     for (let i = 0; i < m - 1; i += 1) {
       const dp = pitches[i + 1]! - pitches[i]!;
       const rule = chordPairRule(combo[i]!, combo[i + 1]!);
-      if (dp > rule.maxSpan) {
-        cost += 35 + (dp - rule.maxSpan) * 28;
-        stretched = true;
-      } else if (dp > rule.maxComf) {
+      if (dp > rule.maxComf) {
         const over = dp - rule.maxComf;
         cost += 2.4 + over * over * 2.1 * rule.stiff;
         stretched = true;
@@ -1054,17 +1092,13 @@ export function solveAnatomicalChordFingering(
 
     if (m >= 3) {
       const outerRule = chordPairRule(combo[0]!, combo[m - 1]!);
-      if (totalSpan > outerRule.maxSpan) {
-        cost += 40 + (totalSpan - outerRule.maxSpan) * 30;
-        stretched = true;
-      } else if (totalSpan > outerRule.maxComf) {
+      if (totalSpan > outerRule.maxComf) {
         const over = totalSpan - outerRule.maxComf;
         cost += 1.8 + over * over * 1.4 * outerRule.stiff;
         stretched = true;
       }
     }
 
-    // 2) 短指（拇指 1 / 小指 5）落黑键惩罚（全黑键和弦除外）
     if (!allBlack) {
       for (let i = 0; i < m; i += 1) {
         const f = combo[i]!;
@@ -1076,7 +1110,6 @@ export function solveAnatomicalChordFingering(
       }
     }
 
-    // 3) 经典钢琴和弦手型惯例奖励
     const tag = combo.join('-');
     if (m === 2) {
       if (totalSpan >= 7) {
@@ -1101,9 +1134,13 @@ export function solveAnatomicalChordFingering(
       const d1 = pitches[1]! - pitches[0]!;
       const d2 = pitches[2]! - pitches[1]!;
       if (hand === 'R') {
-        if (d1 <= 4 && d2 >= 5 && (tag === '1-2-5' || tag === '1-2-4')) cost -= 2.4;
-        else if (d1 >= 5 && d2 <= 4 && (tag === '1-3-5' || tag === '1-4-5')) cost -= 2.3;
-        else if (tag === '1-3-5' || tag === '1-2-4') cost -= 2.1;
+        if (d1 <= 4 && d2 >= 5 && (tag === '1-2-5' || tag === '1-2-4' || tag === '1-3-5')) {
+          cost -= 2.4;
+        } else if (d1 >= 5 && d2 <= 4 && (tag === '1-3-5' || tag === '1-4-5' || tag === '1-2-5')) {
+          cost -= 2.3;
+        } else if (tag === '1-3-5' || tag === '1-2-4') {
+          cost -= 2.1;
+        }
       } else {
         if (d1 >= 5 && d2 <= 4 && (tag === '5-2-1' || tag === '5-3-1')) cost -= 2.4;
         else if (d1 <= 4 && d2 >= 5 && tag === '5-3-1') cost -= 2.3;
@@ -1120,7 +1157,6 @@ export function solveAnatomicalChordFingering(
       }
     }
 
-    // 4) 与上一拍外声部手指的声部连接顺畅度
     if (prevLead !== undefined) {
       const leadIdx = hand === 'R' ? m - 1 : 0;
       const leadMidi = pitches[leadIdx]!;
@@ -1141,7 +1177,9 @@ export function solveAnatomicalChordFingering(
     }
   }
 
-  return pitches.map((midi, idx) => {
+  if (bestCombo === null) return null;
+
+  const targets = pitches.map((midi, idx) => {
     const gesture: FingerGesture = isBlackMidi(midi)
       ? 'black'
       : bestHasStretch && (idx === 0 || idx === m - 1) && totalSpan >= 9
@@ -1150,10 +1188,60 @@ export function solveAnatomicalChordFingering(
     return {
       midi,
       hand,
-      finger: bestCombo[idx]!,
+      finger: bestCombo![idx]!,
       gesture,
     };
   });
+
+  return { targets, cost: bestCost };
+}
+
+/**
+ * 为单手 2..5 音和弦求解 100% 符合真实人手解剖跨度的严格有序 1..5 指法：
+ * - 右手低→高指号严格递增（`f_0 < f_1 < ...`），左手低→高指号严格递减（`f_0 > f_1 > ...`）；
+ * - 对每一对同时按下的手指硬性校验 `PAIR_SPAN` 生理极限（如 `3-5 <= 6`、`4-5 <= 4`、`1-5 <= 12`）；
+ * - 若多轨叠加簇中存在超出单手生理指距的内声部冗余音，自动剔除该冗余音（音频与 `heldMidis` 仍完整保留），绝不扭曲拉扯手指。
+ */
+export function solveAnatomicalChordFingering(
+  hand: Hand,
+  ascendingPitches: readonly number[],
+  prevLead?: { readonly midi: number; readonly finger: Finger },
+): FingerNoteTarget[] {
+  const initial = trimHandChordPitches(hand, ascendingPitches);
+  if (initial.length === 0) return [];
+  if (initial.length === 1) {
+    return assignSingleHandFingering(hand, initial, initial[0]!, false);
+  }
+
+  const keepLast = hand === 'R';
+  const fullOuterLow = initial[0]!;
+  const fullOuterHigh = initial[initial.length - 1]!;
+
+  for (let sz = initial.length; sz >= 2; sz -= 1) {
+    const subsets = enumerateSubsetsOfSizeKeepingAnchor(initial, sz, keepLast);
+    let bestTargets: FingerNoteTarget[] | null = null;
+    let bestScore = Infinity;
+
+    for (const sub of subsets) {
+      const solved = solveValidChordForExactPitches(hand, sub, prevLead);
+      if (solved === null) continue;
+      // 同等生理合法时优先保留外框八度/五度轮廓音
+      const preservesOuter =
+        sub[0] === fullOuterLow && sub[sub.length - 1] === fullOuterHigh ? -1.2 : 0;
+      const total = solved.cost + preservesOuter;
+      if (total < bestScore) {
+        bestScore = total;
+        bestTargets = solved.targets;
+      }
+    }
+
+    if (bestTargets !== null) {
+      return bestTargets;
+    }
+  }
+
+  const fallbackSingle = keepLast ? initial[initial.length - 1]! : initial[0]!;
+  return assignSingleHandFingering(hand, [fallbackSingle], fallbackSingle, false);
 }
 
 /**
@@ -1333,9 +1421,14 @@ function splitClusterIntoHands(
 
     if (s > 0 && s < k) {
       const gap = sorted[s]!.midi - sorted[s - 1]!.midi;
-      score -= Math.min(14, gap) * 0.85;
+      if (gap < 2) {
+        // 严禁把半音相邻（< 2 半音）的两个琴键拆给左右两手大拇指互撞
+        score += 28;
+      } else {
+        score -= Math.min(14, gap) * 0.85;
+      }
       // 鼓励低音区 (< 60) 归左手、中高音区 (>= 60) 归右手
-      if (sorted[s - 1]!.midi < 60 && sorted[s]!.midi >= 58) {
+      if (sorted[s - 1]!.midi < 60 && sorted[s]!.midi >= 58 && gap >= 2) {
         score -= 3.2;
       }
     } else if (s === 0 && sorted[0]!.midi < 55) {
@@ -1350,14 +1443,54 @@ function splitClusterIntoHands(
     }
   }
 
-  const lh = trimHandChordPitches(
+  let lh = trimHandChordPitches(
     'L',
     sorted.slice(0, bestSplit).map((x) => x.midi),
   );
-  const rh = trimHandChordPitches(
+  let rh = trimHandChordPitches(
     'R',
     sorted.slice(bestSplit).map((x) => x.midi),
   );
+
+  // 硬性双手防撞不变量：同时存在左右手音时，强制 max(LH) <= min(RH) - 2
+  if (lh.length > 0 && rh.length > 0 && lh[lh.length - 1]! > rh[0]! - 2) {
+    const union = [...new Set([...lh, ...rh])].sort((a, b) => a - b);
+    if (union[union.length - 1]! - union[0]! <= MAX_HAND_SPAN_SEMITONES) {
+      const med = medianOf(union, 60);
+      if (med >= 57) {
+        lh = [];
+        rh = trimHandChordPitches('R', union);
+      } else {
+        lh = trimHandChordPitches('L', union);
+        rh = [];
+      }
+    } else {
+      const mutLh = [...lh];
+      const mutRh = [...rh];
+      while (
+        mutLh.length > 0 &&
+        mutRh.length > 0 &&
+        mutLh[mutLh.length - 1]! > mutRh[0]! - 2
+      ) {
+        if (mutLh.length > 1) {
+          mutLh.pop();
+        } else if (mutRh.length > 1) {
+          mutRh.shift();
+        } else {
+          mutLh.pop();
+        }
+      }
+      lh = mutLh;
+      rh = mutRh;
+    }
+  }
+
+  if (lh.length >= 2) {
+    lh = solveAnatomicalChordFingering('L', lh).map((t) => t.midi);
+  }
+  if (rh.length >= 2) {
+    rh = solveAnatomicalChordFingering('R', rh).map((t) => t.midi);
+  }
 
   if (ctx !== undefined) {
     if (lh.length > 0) ctx.prevLhMax = lh[lh.length - 1]!;
@@ -2030,7 +2163,7 @@ function extractStepsForBarWindow(
     for (let rIdx = 0; rIdx < rhEvents.length; rIdx += 1) {
       const rhEv = rhEvents[rIdx]!;
       const dt = Math.abs(bCl.startSec - rhEv.rawStartSec);
-      if (dt <= 0.065 && lhMidi < rhEv.midi && dt < bestDt) {
+      if (dt <= 0.065 && lhMidi <= rhEv.midi - 2 && dt < bestDt) {
         bestDt = dt;
         bestRhIdx = rIdx;
       }
@@ -2076,7 +2209,7 @@ function extractStepsForBarWindow(
     let tooCloseOrCrossed = false;
     for (const rhEv of rhEvents) {
       const dt = Math.abs(bCl.startSec - rhEv.rawStartSec);
-      if (dt < 0.14 || (dt < 0.6 && lhMidi >= rhEv.midi)) {
+      if (dt < 0.14 || (dt < 0.6 && lhMidi > rhEv.midi - 2)) {
         tooCloseOrCrossed = true;
         break;
       }
@@ -2364,6 +2497,7 @@ function buildPolyphonicDemoFramesFromAudio(
   baseStartMs: number,
   keyRoot: number,
   beatSec: number,
+  handFocus: BlindHandFocus,
 ): readonly RepertoireDemoFrame[] {
   if (audioEvents.length === 0) return [];
   const sorted = [...audioEvents].sort((a, b) => a.atSec - b.atSec || a.midi - b.midi);
@@ -2371,6 +2505,7 @@ function buildPolyphonicDemoFramesFromAudio(
   interface DemoCluster {
     readonly atSec: number;
     readonly maxEndSec: number;
+    readonly maxPhysicalHoldSec: number;
     readonly items: TaggedPitchItem[];
   }
   const clusters: DemoCluster[] = [];
@@ -2380,12 +2515,15 @@ function buildPolyphonicDemoFramesFromAudio(
     if (bucket.length === 0) return;
     const atSec = bucket[0]!.atSec;
     let maxEnd = atSec + 0.1;
+    let maxHold = atSec + 0.12;
     const items: TaggedPitchItem[] = [];
     for (const ev of bucket) {
       if (ev.atSec + ev.durSec > maxEnd) maxEnd = ev.atSec + ev.durSec;
+      const physEnd = ev.atSec + Math.min(ev.durSec * 0.9, 1.15);
+      if (physEnd > maxHold) maxHold = physEnd;
       items.push({ midi: ev.midi, role: ev.role, vel: ev.vel });
     }
-    clusters.push({ atSec, maxEndSec: maxEnd, items });
+    clusters.push({ atSec, maxEndSec: maxEnd, maxPhysicalHoldSec: maxHold, items });
     bucket = [];
   };
 
@@ -2425,16 +2563,66 @@ function buildPolyphonicDemoFramesFromAudio(
   const lhSolved = solvePolyphonicHandSequence('L', lhByFrame, lhRoot, emptyBreaks, durBeatsByFrame);
   const rhSolved = solvePolyphonicHandSequence('R', rhByFrame, rhRoot, emptyBreaks, durBeatsByFrame);
 
+  let activeLhHold: { targets: readonly FingerNoteTarget[]; untilSec: number } | null = null;
+  let activeRhHold: { targets: readonly FingerNoteTarget[]; untilSec: number } | null = null;
+
   const frames: RepertoireDemoFrame[] = [];
   for (let i = 0; i < clusters.length; i += 1) {
     const cl = clusters[i]!;
     const nextAt = i + 1 < clusters.length ? clusters[i + 1]!.atSec : cl.maxEndSec;
     const startMs = baseStartMs + Math.max(0, Math.round(cl.atSec * 1000));
     const durMs = Math.max(35, Math.round((nextAt - cl.atSec) * 1000));
-    const notes: FingerNoteTarget[] = [...lhSolved[i]!, ...rhSolved[i]!];
+
+    let frameLh: readonly FingerNoteTarget[] = lhSolved[i]!;
+    let frameRh: readonly FingerNoteTarget[] = rhSolved[i]!;
+
+    if (frameLh.length > 0) {
+      activeLhHold = { targets: frameLh, untilSec: cl.maxPhysicalHoldSec };
+    } else if (activeLhHold !== null && cl.atSec < activeLhHold.untilSec) {
+      frameLh = activeLhHold.targets;
+    } else {
+      activeLhHold = null;
+    }
+
+    if (frameRh.length > 0) {
+      activeRhHold = { targets: frameRh, untilSec: cl.maxPhysicalHoldSec };
+    } else if (activeRhHold !== null && cl.atSec < activeRhHold.untilSec) {
+      frameRh = activeRhHold.targets;
+    } else {
+      activeRhHold = null;
+    }
+
+    // 倘若延续保持的另一手与当前新落键手发生 < 2 半音逼近，立即提前松开延续手让位
+    if (
+      frameLh.length > 0 &&
+      frameRh.length > 0 &&
+      frameLh[frameLh.length - 1]!.midi > frameRh[0]!.midi - 2
+    ) {
+      if (lhSolved[i]!.length === 0) {
+        frameLh = [];
+        activeLhHold = null;
+      } else if (rhSolved[i]!.length === 0) {
+        frameRh = [];
+        activeRhHold = null;
+      }
+    }
+
+    // 严格遵守 handFocus：单手模式下仅激活目标单手，对侧伴奏音降级进入 heldMidis 环境键位高亮
+    const notes: FingerNoteTarget[] =
+      handFocus === 'rh'
+        ? [...frameRh]
+        : handFocus === 'lh'
+          ? [...frameLh]
+          : [...frameLh, ...frameRh];
 
     const heldSet = new Set<number>();
-    for (const n of notes) {
+    for (const it of cl.items) {
+      heldSet.add(it.midi);
+    }
+    for (const n of frameLh) {
+      heldSet.add(n.midi);
+    }
+    for (const n of frameRh) {
       heldSet.add(n.midi);
     }
     for (const ev of sorted) {
@@ -2889,7 +3077,13 @@ export function buildRepertoirePracticeSession(
 
     const rawAudio = sliceRawAudioForSteps(lo, hi);
     const baseStartMs = stepTimings[lo]?.startMs ?? 0;
-    const frames = buildPolyphonicDemoFramesFromAudio(rawAudio, baseStartMs, keyRoot, beatSec);
+    const frames = buildPolyphonicDemoFramesFromAudio(
+      rawAudio,
+      baseStartMs,
+      keyRoot,
+      beatSec,
+      handFocus,
+    );
     demoStepsCache.set(cacheKey, frames);
     return frames;
   };
@@ -2901,7 +3095,13 @@ export function buildRepertoirePracticeSession(
     const hit = demoPhraseCache.get(phraseIndex);
     if (hit !== undefined) return hit;
     const rawAudio = sliceRawAudioForPhrase(phraseIndex);
-    const frames = buildPolyphonicDemoFramesFromAudio(rawAudio, 0, keyRoot, beatSec);
+    const frames = buildPolyphonicDemoFramesFromAudio(
+      rawAudio,
+      0,
+      keyRoot,
+      beatSec,
+      handFocus,
+    );
     demoPhraseCache.set(phraseIndex, frames);
     return frames;
   };

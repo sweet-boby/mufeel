@@ -617,6 +617,109 @@ describe('open-repertoire: 原版多轨 MIDI 无损解码与按小节切分练�
     expect(verseStepFrames.some((f) => f.heldMidis.length > f.notes.length)).toBe(true);
   });
 
+  it('在 #236/#516/#640/#074 全曲所有织体与 Demo 帧上穷举校验人体解剖指距极限、双手 >=2 半音间距与单手聚焦过滤', () => {
+    const PAIR_LIMITS: Readonly<Record<string, number>> = {
+      '1-2': 7,
+      '1-3': 9,
+      '1-4': 10,
+      '1-5': 12,
+      '2-3': 5,
+      '2-4': 7,
+      '2-5': 9,
+      '3-4': 4,
+      '3-5': 6,
+      '4-5': 4,
+    };
+
+    const assertAnatomicalTargets = (
+      notes: readonly { readonly midi: number; readonly hand: 'L' | 'R'; readonly finger: 1 | 2 | 3 | 4 | 5 }[],
+      expectedFocus: 'rh' | 'lh' | 'both',
+    ): void => {
+      const lh = notes.filter((n) => n.hand === 'L');
+      const rh = notes.filter((n) => n.hand === 'R');
+
+      if (expectedFocus === 'rh') {
+        expect(lh).toHaveLength(0);
+      } else if (expectedFocus === 'lh') {
+        expect(rh).toHaveLength(0);
+      }
+
+      if (lh.length > 0 && rh.length > 0) {
+        const maxLh = Math.max(...lh.map((n) => n.midi));
+        const minRh = Math.min(...rh.map((n) => n.midi));
+        expect(maxLh).toBeLessThanOrEqual(minRh - 2);
+      }
+
+      for (const [handTag, list] of [
+        ['L', lh],
+        ['R', rh],
+      ] as const) {
+        for (let i = 0; i < list.length; i += 1) {
+          if (i > 0) {
+            expect(list[i]!.midi).toBeGreaterThan(list[i - 1]!.midi);
+            if (handTag === 'R') {
+              expect(list[i]!.finger).toBeGreaterThan(list[i - 1]!.finger);
+            } else {
+              expect(list[i]!.finger).toBeLessThan(list[i - 1]!.finger);
+            }
+          }
+          for (let j = i + 1; j < list.length; j += 1) {
+            const loF = Math.min(list[i]!.finger, list[j]!.finger);
+            const hiF = Math.max(list[i]!.finger, list[j]!.finger);
+            const limit = PAIR_LIMITS[`${loF}-${hiF}`]!;
+            const dist = Math.abs(list[j]!.midi - list[i]!.midi);
+            expect(dist).toBeLessThanOrEqual(limit);
+          }
+        }
+      }
+    };
+
+    // 先对极端密集不规则簇直接测试剔除冗余内声部而不越界（如 [66, 67, 68, 78] 中 3-5=10 > 6 / 4-5=10 > 4）
+    const denseSolved = solveAnatomicalChordFingering('R', [66, 67, 68, 78]);
+    assertAnatomicalTargets(denseSolved, 'rh');
+    expect(denseSolved[denseSolved.length - 1]!.midi).toBe(78);
+
+    for (const id of ['236', '516', '640', '074'] as const) {
+      const midPath = join(POP909_DIR, `${id}.mid`);
+      expect(existsSync(midPath)).toBe(true);
+      const perf = decodeRawMidiPerformance(new Uint8Array(readFileSync(midPath)));
+      const ann = loadPop909Annotation(id);
+      const meta: OpenRepertoireSongMeta = { id, title: `#${id}`, artist: 'POP909' };
+
+      for (const handFocus of ['rh', 'both', 'lh'] as const) {
+        for (const textureMode of ['melody', 'chords', 'full'] as const) {
+          const session = buildRepertoirePracticeSession(perf, meta, ann, {
+            barsPerPhrase: 2,
+            handFocus,
+            textureMode,
+          });
+
+          for (const sl of session.slices) {
+            const actualNotes = session.plan.steps
+              .slice(sl.startStep, sl.endStep)
+              .reduce((sum, st) => sum + st.notes.length, 0);
+            expect(sl.noteCount).toBe(actualNotes);
+          }
+
+          for (const step of session.plan.steps) {
+            assertAnatomicalTargets(step.notes, handFocus);
+          }
+
+          // 穷举全曲每一个分句的 Demo 帧，确保 100% 满足单手过滤、解剖指距与双手 >=2 半音隔离
+          for (let pIdx = 0; pIdx < session.totalPhrases; pIdx += 1) {
+            const phraseFrames = session.sliceDemoFramesForPhrase(pIdx);
+            for (const frame of phraseFrames) {
+              assertAnatomicalTargets(frame.notes, handFocus);
+              for (const n of frame.notes) {
+                expect(frame.heldMidis).toContain(n.midi);
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
   it('在磁盘真实 GitHub POP909 原版 .mid 曲库上无损解码、切分并通过盲弹流判分闭环', () => {
     expect(existsSync(POP909_DIR)).toBe(true);
     const onDisk = new Set(
