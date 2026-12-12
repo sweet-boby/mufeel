@@ -61,6 +61,12 @@ export function generateInterval(
       sub: INTERVALS[id]?.short ?? id,
     })),
     answerId: picked.id,
+    midiInput: {
+      kind: 'interval',
+      rootMidi: root,
+      dir: picked.dir as 'a' | 'd' | 'h',
+      allowedIds: optionIds,
+    },
     mnemonic:
       songKey !== undefined && picked.dir !== 'h'
         ? ctx.t('practice.mnemonic', {
@@ -111,6 +117,11 @@ export function generateChord(
       sub: CHORDS[id]?.short ?? id,
     })),
     answerId: picked.id,
+    midiInput: {
+      kind: 'chord',
+      rootMidi: root,
+      allowedIds: level.items,
+    },
     mnemonic: null,
     playOption: (id: string) => playFresh(ctx, chordEvents(root, CHORDS[id]?.semitones ?? [], style)),
     play: () => playFresh(ctx, chordEvents(root, semis, style)),
@@ -152,6 +163,11 @@ export function generateScale(
       };
     }),
     answerId: picked.id,
+    midiInput: {
+      kind: 'scale',
+      rootMidi: root,
+      allowedIds: level.items,
+    },
     mnemonic: null,
     playOption: (id: string) => playFresh(ctx, scaleEvents(root, SCALES[id]?.semitones ?? [])),
     play: () => playFresh(ctx, scaleEvents(root, SCALES[picked.id]?.semitones ?? [])),

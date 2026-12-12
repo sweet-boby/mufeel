@@ -161,6 +161,12 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
       }
       return chips;
     }
+    if (level.kind === 'rhythm') {
+      return [t(`module.rhythm.chip.${level.tier}`)];
+    }
+    if (level.kind === 'harmonize') {
+      return [t(`module.harmonize.chip.${level.tier}`)];
+    }
     if ('items' in level) return level.items.map(itemLabel);
     if ('pool' in level) return level.pool.map(itemLabel);
     return [];

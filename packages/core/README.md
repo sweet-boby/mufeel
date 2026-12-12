@@ -185,6 +185,6 @@ Salamander 采样集是稀疏的：每 3 个半音只有一个采样（C / D# / 
 <summary>Working context for maintainers — click to expand</summary>
 
 - 改出题规则只改 `domain/services/exercise-generator.ts`，改判分口径只改 `domain/services/judge.ts`；不要在 `application/` 或界面里复制第二份规则。验证用 `pnpm test`（vitest run）与 `pnpm typecheck`（tsc -p tsconfig.json）。
-- [`tests/`](tests/) 下 8 个文件、96 个测试（含 `tests/blind-play.test.ts` 对 19 套内置曲谱、双手拆分伴奏、黑键拓扑、方向纠偏与多轨 `.mid` 解析的行为验证）；关键的性质测试对每种音数与跨度组合各跑 200 轮、每轮 10 题，穷举校验音数、互不相同、跨度、音域与「答案必为排列」，平台实现用桩替换（`FakeAudioPlayer` 与确定性 LCG 是模板）。
+- [`tests/`](tests/) 下 9 个文件、108 个测试（含 `tests/blind-play.test.ts` 与 `tests/musicianship-studio.test.ts` 对 19 套内置曲谱、和声 X 光、全站 MIDI 乐理匹配、节奏生成/评估、配伴奏生成/匹配与 YIN-lite 人声音高估算的行为与性质验证）；关键的性质测试对每种音数与跨度组合各跑 200 轮、每轮 10 题，穷举校验音数、互不相同、跨度、音域与「答案必为排列」，平台实现用桩替换（`FakeAudioPlayer` 与确定性 LCG 是模板）。
 
 </details>

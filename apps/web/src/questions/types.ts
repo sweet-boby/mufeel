@@ -13,9 +13,13 @@ import type {
   BlindStreamSummary,
   DrillSpec,
   Exercise,
+  HarmonizeExercise,
+  HarmonizeGradeSummary,
   Judgment,
   PlaybackTiming,
   RankSequence,
+  RhythmPattern,
+  RhythmSummary,
   Semitones,
 } from '@yuegan/core';
 import type { TFunc } from '../i18n/types';
@@ -55,6 +59,13 @@ export interface QuestionCommon {
   play(): Promise<void>;
 }
 
+export interface ChoiceMidiInput {
+  readonly kind: 'interval' | 'chord' | 'scale' | 'degree';
+  readonly rootMidi: number;
+  readonly dir?: 'a' | 'd' | 'h';
+  readonly allowedIds: readonly string[];
+}
+
 export interface ChoiceQuestion extends QuestionCommon {
   readonly kind: 'choice';
   readonly options: readonly ChoiceOption[];
@@ -63,6 +74,8 @@ export interface ChoiceQuestion extends QuestionCommon {
   readonly mnemonic: string | null;
   /** 从同一个根音重放某个选项，便于对比（没有就返回 null）。 */
   readonly playOption: ((id: string) => Promise<void>) | null;
+  /** 可选电钢琴 MIDI 弹奏作答元数据（音程/和弦/音阶/音级）。 */
+  readonly midiInput?: ChoiceMidiInput;
   grade(answeredId: string): QuestionResult;
 }
 
@@ -211,17 +224,39 @@ export interface TestQuestion extends QuestionCommon {
   };
 }
 
-/** 模唱：示范 → 留白自唱 → 重听校对。自评，不录音、不检测音准。 */
+/** 模唱：示范 → 留白自唱 → 重听校对。支持可选纯本地实时音准仪辅助，仍保留自评口径。 */
 export interface SingQuestion extends QuestionCommon {
   readonly kind: 'sing';
   /** 这一遍的起始音名（反馈阶段才显示）。 */
   readonly rootName: string;
   readonly noteNames: readonly string[];
+  /** 供纯本地实时音准仪比对用的目标 MIDI 集合（不向界面泄音名）。 */
+  readonly targetMidis: readonly number[];
   /** 这一遍练的材料名（「大六度」「大调音阶」…）；记忆类为 null。 */
   readonly materialLabel: string | null;
   /** 起始音是十二个调里的第几个（用于「本轮第 n/12 个起始音」）。 */
   readonly keyIndex: number;
   grade(gotIt: boolean): QuestionResult;
+}
+
+/** 节奏与拍感：听 1 小节预备拍 + 示范节奏型，随后用电钢琴/空格/打击垫敲回。 */
+export interface RhythmQuestion extends QuestionCommon {
+  readonly kind: 'rhythm';
+  readonly pattern: RhythmPattern;
+  grade(tapOffsetsMs: readonly number[]): { result: QuestionResult; summary: RhythmSummary };
+}
+
+/** 听旋律配伴奏：听每小节右手旋律，用电钢琴或级数面板为每小节配上合适的左手和声。 */
+export interface HarmonizeQuestion extends QuestionCommon {
+  readonly kind: 'harmonize';
+  readonly exercise: HarmonizeExercise;
+  readonly options: readonly ChoiceOption[];
+  playBar(barIdx: number, chosenNumeral?: string | null): Promise<void>;
+  playWithHarmony(chosenNumerals: readonly (string | null)[]): Promise<void>;
+  grade(chosenNumerals: readonly (string | null)[]): {
+    result: QuestionResult;
+    summary: HarmonizeGradeSummary;
+  };
 }
 
 export type Question =
@@ -231,7 +266,9 @@ export type Question =
   | RankQuestion
   | BlindPlayQuestion
   | TestQuestion
-  | SingQuestion;
+  | SingQuestion
+  | RhythmQuestion
+  | HarmonizeQuestion;
 
 /** 出题上下文：语言、权重、播放、以及几个影响出题的设置项。 */
 export interface GenerateContext {

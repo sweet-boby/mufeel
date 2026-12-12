@@ -1931,3 +1931,271 @@ button.blind-midi-pill:hover {
   font-weight: 600;
   color: var(--text);
 }
+
+/* ── 盲弹 X 光和声与音级复盘 ── */
+.blind-xray-chords {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  margin-top: 0.45rem;
+}
+.blind-xray-pill {
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #7dd3fc;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s, background 0.12s;
+}
+.blind-xray-pill:hover {
+  background: rgba(56, 189, 248, 0.25);
+  transform: translateY(-1px);
+}
+.brc-deg {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #7dd3fc;
+  padding: 0 3px;
+}
+
+/* ── 全站乐理 MIDI 弹奏作答提示 ── */
+.choice-midi-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.72rem;
+  border-radius: 999px;
+  background: rgba(45, 212, 191, 0.12);
+  border: 1px solid rgba(45, 212, 191, 0.4);
+  color: #5eead4;
+  font-size: 0.78rem;
+  font-weight: 600;
+  margin-bottom: 0.65rem;
+}
+
+/* ── 节奏与拍感模块 ── */
+.rhythm-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+  width: 100%;
+  max-width: 680px;
+}
+.rhythm-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem;
+}
+.rhythm-timeline {
+  position: relative;
+  width: 100%;
+  height: 56px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.rt-grid {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.rt-grid.is-bar {
+  width: 2px;
+  background: rgba(255, 255, 255, 0.22);
+}
+.rt-target {
+  position: absolute;
+  top: 12px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border-radius: 999px;
+  background: var(--text-dim);
+}
+.rt-target.is-preview {
+  background: color-mix(in srgb, var(--mc, var(--accent)) 65%, transparent);
+}
+.rt-target.verdict-hit {
+  background: var(--good);
+}
+.rt-target.verdict-early,
+.rt-target.verdict-late {
+  background: var(--c-amber);
+}
+.rt-target.verdict-miss {
+  background: var(--bad);
+}
+.rt-tap {
+  position: absolute;
+  bottom: 10px;
+  width: 8px;
+  height: 16px;
+  margin-left: -4px;
+  border-radius: 4px;
+  background: var(--mc, var(--accent));
+}
+.rt-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #f8fafc;
+  box-shadow: 0 0 8px rgba(248, 250, 252, 0.7);
+}
+.rhythm-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+}
+.rhythm-countin {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--mc, var(--accent));
+  padding: 0.65rem 1.4rem;
+}
+.rhythm-pad {
+  min-width: 220px;
+  min-height: 76px;
+  padding: 0.8rem 1.6rem;
+  border-radius: 16px;
+  border: 2px solid var(--mc, var(--accent));
+  background: color-mix(in srgb, var(--mc, var(--accent)) 16%, var(--surface));
+  color: var(--text);
+  font-size: 1.05rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.06s, background 0.08s;
+}
+.rhythm-pad.is-flash {
+  transform: scale(0.96);
+  background: color-mix(in srgb, var(--mc, var(--accent)) 36%, var(--surface));
+}
+
+/* ── 听旋律配伴奏模块 ── */
+.harmonize-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+  width: 100%;
+  max-width: 680px;
+}
+.harmonize-bars {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.55rem;
+  width: 100%;
+}
+.harmonize-bar-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.7rem 0.5rem;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.harmonize-bar-card.is-active {
+  border-color: var(--mc, var(--accent));
+  background: color-mix(in srgb, var(--mc, var(--accent)) 14%, var(--surface));
+}
+.harmonize-bar-card.is-good {
+  border-color: var(--good);
+  background: rgba(52, 211, 153, 0.12);
+}
+.harmonize-bar-card.is-bad {
+  border-color: var(--bad);
+  background: rgba(248, 113, 113, 0.12);
+}
+.hb-num {
+  font-size: 0.72rem;
+  color: var(--text-dim);
+}
+.hb-chord {
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+.hb-ans {
+  font-size: 0.72rem;
+  color: var(--good);
+  font-weight: 700;
+}
+.hb-hint {
+  font-size: 0.72rem;
+  opacity: 0.65;
+}
+.harmonize-pool {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.45rem;
+}
+.harmonize-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.6rem;
+}
+
+/* ── 模唱纯本地音准仪 ── */
+.sing-tuner-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  width: 100%;
+  max-width: 320px;
+}
+.sing-tuner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  width: 100%;
+}
+.st-track {
+  position: relative;
+  width: 100%;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.st-center {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: rgba(255, 255, 255, 0.45);
+}
+.st-needle {
+  position: absolute;
+  top: -2px;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border-radius: 999px;
+  background: var(--c-amber);
+  transition: left 0.06s linear;
+}
+.sing-tuner.is-lock .st-needle {
+  background: var(--good);
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.8);
+}

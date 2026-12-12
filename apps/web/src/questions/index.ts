@@ -12,6 +12,8 @@ import { generateDegree, generateProgression } from './functional-modules';
 import { generateMelody } from './melodies';
 import { generateRank } from './rank';
 import { generateBlindPlay } from './blindplay';
+import { generateHarmonize } from './harmonize';
+import { generateRhythm } from './rhythm';
 import { generateSing } from './sing';
 import { generateTestRound } from './test-round';
 import type { GenerateContext, Question } from './types';
@@ -44,6 +46,10 @@ function dispatch(mod: ModuleDef, level: LevelDef, levelIdx: number, ctx: Genera
       return generateMelody(mod, level, levelIdx, ctx);
     case 'blindplay':
       return generateBlindPlay(mod, level, levelIdx, ctx);
+    case 'rhythm':
+      return generateRhythm(mod, level, levelIdx, ctx);
+    case 'harmonize':
+      return generateHarmonize(mod, level, levelIdx, ctx);
   }
 }
 

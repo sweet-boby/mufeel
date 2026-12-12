@@ -240,6 +240,16 @@ describe('课程表与乐理数据的 key', () => {
         missing.push(`module.blindplay.trackRole.${role}`);
       }
     }
+    for (const tier of ['quarters', 'eighths', 'waltz', 'syncopated', 'sixteenths', 'compound']) {
+      if (zh[`module.rhythm.chip.${tier}`] === undefined) {
+        missing.push(`module.rhythm.chip.${tier}`);
+      }
+    }
+    for (const tier of ['two-chord', 'three-chord', 'pop-four', 'full-diatonic', 'minor-basic']) {
+      if (zh[`module.harmonize.chip.${tier}`] === undefined) {
+        missing.push(`module.harmonize.chip.${tier}`);
+      }
+    }
     for (const scope of ['phrase', 'follow', 'full']) {
       if (zh[`blindplay.scope.${scope}`] === undefined) {
         missing.push(`blindplay.scope.${scope}`);

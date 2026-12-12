@@ -11,8 +11,14 @@
  * 排序题的草稿由 core 的 `assignRank` 维护（档位被占时的互换语义也在 core 里）。
  */
 
-import { useEffect, useRef, type JSX, type RefObject } from 'react';
-import { intervalBetween } from '@yuegan/core';
+import { useEffect, useRef, useState, useSyncExternalStore, type JSX, type RefObject } from 'react';
+import {
+  intervalBetween,
+  matchMidiToChord,
+  matchMidiToDegree,
+  matchMidiToInterval,
+  matchMidiToScale,
+} from '@yuegan/core';
 import { moduleById } from '../../course/curriculum';
 import type { RankQuestion } from '../../questions/types';
 import { midiName } from '../../i18n/domain-labels';
@@ -24,9 +30,11 @@ import { midiEngine } from '../../infrastructure/midi/midi-engine';
 import { moduleColor } from '../components/Chrome';
 import { BlindPlayAnswer, BlindPlayFeedback } from '../components/BlindPlayView';
 import { ContourChart } from '../components/ContourChart';
+import { HarmonizeAnswer, HarmonizeFeedback } from '../components/HarmonizeView';
 import { NoteTicker } from '../components/NoteTicker';
 import { Piano, type PianoHandle } from '../components/Piano';
 import { RankGrid } from '../components/RankGrid';
+import { RhythmAnswer, RhythmFeedback } from '../components/RhythmView';
 import { SingRound } from '../components/SingRound';
 import { TestRound } from '../components/TestRound';
 import { go, useProgressVersion } from '../hooks';
@@ -350,6 +358,10 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
             <TestRound key={state.questionSerial} session={session} question={q} />
           ) : q.kind === 'sing' ? (
             <SingRound key={state.questionSerial} session={session} question={q} />
+          ) : q.kind === 'rhythm' ? (
+            <RhythmAnswer key={state.questionSerial} session={session} question={q} />
+          ) : q.kind === 'harmonize' ? (
+            <HarmonizeAnswer key={state.questionSerial} session={session} question={q} />
           ) : (
             <RankAnswer session={session} question={q} />
           )}
@@ -367,6 +379,8 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
               {q.kind === 'sequence' ? <SequenceFeedback session={session} /> : null}
               {q.kind === 'melody' ? <MelodyFeedback session={session} pianoRef={pianoRef} /> : null}
               {q.kind === 'blindplay' ? <BlindPlayFeedback session={session} question={q} /> : null}
+              {q.kind === 'rhythm' ? <RhythmFeedback session={session} /> : null}
+              {q.kind === 'harmonize' ? <HarmonizeFeedback session={session} question={q} /> : null}
               {q.kind === 'rank' ? <RankFeedback session={session} question={q} /> : null}
               {q.kind === 'test' ? <div className="fb-detail">{t('test.passRule', { need: q.passNeed, total: q.groups.length })}</div> : null}
               {q.kind === 'sing' ? <div className="fb-detail">{t('sing.selfNote')}</div> : null}
@@ -421,10 +435,90 @@ function SessionHead({
 // ── 选项题 ────────────────────────────────────────────────────────────────────
 
 function ChoiceAnswer({ session }: { session: Session }): JSX.Element {
+  const t = useT();
   const q = session.question;
+  const midiSnapshot = useSyncExternalStore(
+    (cb) => midiEngine.subscribeSnapshot(cb),
+    () => midiEngine.getSnapshot(),
+  );
+  const [bufferedCount, setBufferedCount] = useState(0);
+  const bufRef = useRef<number[]>([]);
+  const timerRef = useRef<number | null>(null);
+
+  const midiInput = q?.kind === 'choice' ? q.midiInput : undefined;
+  const answered = session.state.answered;
+
+  useEffect(() => {
+    bufRef.current = [];
+    setBufferedCount(0);
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, [q, answered]);
+
+  useEffect(() => {
+    if (midiInput === undefined || answered) return;
+    void midiEngine.reconnectIfGranted();
+    return midiEngine.subscribeEvents((ev) => {
+      if (ev.type !== 'noteon') return;
+      if (Progress.getState().settings.midiSoundMode === 'web-echo') {
+        pianoEngine.unlock();
+        void pianoEngine.playEvents([{ midi: ev.midi, at: 0, dur: 0.6 }]);
+      }
+      if (midiInput.kind === 'degree') {
+        const matched = matchMidiToDegree(ev.midi, midiInput.rootMidi, midiInput.allowedIds);
+        if (matched !== null) session.choose(matched);
+        return;
+      }
+      bufRef.current = [...bufRef.current.slice(-11), ev.midi];
+      setBufferedCount(bufRef.current.length);
+
+      if (midiInput.kind === 'interval') {
+        const matched = matchMidiToInterval(
+          bufRef.current,
+          midiInput.dir ?? 'a',
+          midiInput.allowedIds,
+        );
+        if (matched !== null) {
+          bufRef.current = [];
+          setBufferedCount(0);
+          session.choose(matched);
+        }
+        return;
+      }
+      if (midiInput.kind === 'scale') {
+        const matched = matchMidiToScale(bufRef.current, midiInput.allowedIds);
+        if (matched !== null) {
+          bufRef.current = [];
+          setBufferedCount(0);
+          session.choose(matched);
+        }
+        return;
+      }
+      if (midiInput.kind === 'chord') {
+        if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+        timerRef.current = window.setTimeout(() => {
+          const notes = bufRef.current;
+          const matched = matchMidiToChord(notes, midiInput.allowedIds);
+          bufRef.current = [];
+          setBufferedCount(0);
+          if (matched !== null) session.choose(matched);
+        }, 320);
+      }
+    });
+  }, [answered, midiInput, session]);
+
   if (q === null || q.kind !== 'choice') return <></>;
   return (
-    <div className="opt-grid">
+    <>
+      {midiInput !== undefined && !answered && midiSnapshot.status === 'connected' ? (
+        <div className="choice-midi-pill">
+          🎹 {t('practice.midiPlayToAnswer')}
+          {bufferedCount > 0 ? ` · ${t('practice.midiBuffered', { n: bufferedCount })}` : ''}
+        </div>
+      ) : null}
+      <div className="opt-grid">
       {q.options.map((option, index) => {
         const isAnswer = option.id === q.answerId;
         const isPick = option.id === session.state.choicePick;
@@ -448,7 +542,8 @@ function ChoiceAnswer({ session }: { session: Session }): JSX.Element {
           </button>
         );
       })}
-    </div>
+      </div>
+    </>
   );
 }
 

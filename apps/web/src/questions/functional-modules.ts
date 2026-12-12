@@ -54,6 +54,11 @@ export function generateDegree(
     howTo: ctx.t(level.howToKey ?? mod.howToKey ?? mod.tipKey),
     options: level.items.map((id) => ({ id, label: labelOf(id), sub: subOf(id) })),
     answerId: picked.id,
+    midiInput: {
+      kind: 'degree',
+      rootMidi: keyRoot,
+      allowedIds: level.items,
+    },
     mnemonic: null,
     // 从与题目音相同的音区重放某个音级，方便对比
     playOption: (id: string) => {

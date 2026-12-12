@@ -19,7 +19,9 @@ import type {
   AccompanimentSide,
   AccompanimentTexture,
   DifficultyTier,
+  HarmonizeTier,
   ProgressionStyle,
+  RhythmLevelTier,
 } from '@yuegan/core';
 
 export type ModuleId =
@@ -30,13 +32,24 @@ export type ModuleId =
   | 'degrees'
   | 'progressions'
   | 'melodies'
-  | 'blindplay';
+  | 'blindplay'
+  | 'rhythm'
+  | 'harmonize';
 
 /**
  * 题型：三种沿袭 earpath，`rank` 是 yuegan 的排序题，`test` 是六组连续测试，
- * `sing` 是示范后自唱自评，`blindplay` 是电钢琴盲听盲弹。
+ * `sing` 是示范后自唱自评，`blindplay` 是电钢琴盲听盲弹，`rhythm` 是节奏拍感，`harmonize` 是听旋律配伴奏。
  */
-export type QuestionKind = 'choice' | 'sequence' | 'melody' | 'rank' | 'test' | 'sing' | 'blindplay';
+export type QuestionKind =
+  | 'choice'
+  | 'sequence'
+  | 'melody'
+  | 'rank'
+  | 'test'
+  | 'sing'
+  | 'blindplay'
+  | 'rhythm'
+  | 'harmonize';
 
 export type ModuleColor = 'sky' | 'violet' | 'amber' | 'emerald' | 'rose' | 'cyan' | 'fuchsia' | 'teal';
 
@@ -168,6 +181,18 @@ export interface BlindPlayLevel extends LevelCommon {
   readonly defaultScope?: 'phrase' | 'follow' | 'full';
 }
 
+/** 节奏与拍感关卡：按节拍器预备拍听节奏型并敲回。 */
+export interface RhythmLevel extends LevelCommon {
+  readonly kind: 'rhythm';
+  readonly tier: RhythmLevelTier;
+}
+
+/** 听旋律配伴奏关卡：为每小节右手旋律盲配左手和声级数。 */
+export interface HarmonizeLevel extends LevelCommon {
+  readonly kind: 'harmonize';
+  readonly tier: HarmonizeTier;
+}
+
 export type LevelDef =
   | CompareLevel
   | IntervalLevel
@@ -179,7 +204,9 @@ export type LevelDef =
   | RankLevel
   | TestLevel
   | SingLevel
-  | BlindPlayLevel;
+  | BlindPlayLevel
+  | RhythmLevel
+  | HarmonizeLevel;
 
 export interface ModuleDef {
   readonly id: ModuleId;
@@ -528,6 +555,47 @@ export const MODULES: readonly ModuleDef[] = [
       { kind: 'blindplay', id: 'eliseRHAm', nameKey: 'module.blindplay.level.eliseRHAm.name', hintKey: 'module.blindplay.level.eliseRHAm.hint', pieceId: 'elise-rh-am', hands: 'rh', defaultScope: 'follow' },
       { kind: 'blindplay', id: 'eliseBothAm', nameKey: 'module.blindplay.level.eliseBothAm.name', hintKey: 'module.blindplay.level.eliseBothAm.hint', pieceId: 'elise-both-am', hands: 'both', defaultScope: 'follow' },
       { kind: 'blindplay', id: 'molihuaBothC', nameKey: 'module.blindplay.level.molihuaBothC.name', hintKey: 'module.blindplay.level.molihuaBothC.hint', pieceId: 'molihua-both-c', hands: 'both', defaultScope: 'follow' },
+    ],
+  },
+  {
+    id: 'rhythm',
+    icon: '🥁',
+    color: 'amber',
+    kind: 'rhythm',
+    titleKey: 'module.rhythm.title',
+    promptKey: 'module.rhythm.prompt',
+    howToKey: 'module.rhythm.howTo',
+    blurbKey: 'module.rhythm.blurb',
+    tipKey: 'module.rhythm.tip',
+    window: 8,
+    need: 6,
+    levels: [
+      { kind: 'rhythm', id: 'quarters', tier: 'quarters', nameKey: 'module.rhythm.level.quarters.name', hintKey: 'module.rhythm.level.quarters.hint' },
+      { kind: 'rhythm', id: 'eighths', tier: 'eighths', nameKey: 'module.rhythm.level.eighths.name', hintKey: 'module.rhythm.level.eighths.hint' },
+      { kind: 'rhythm', id: 'waltz', tier: 'waltz', nameKey: 'module.rhythm.level.waltz.name', hintKey: 'module.rhythm.level.waltz.hint' },
+      { kind: 'rhythm', id: 'syncopated', tier: 'syncopated', nameKey: 'module.rhythm.level.syncopated.name', hintKey: 'module.rhythm.level.syncopated.hint' },
+      { kind: 'rhythm', id: 'sixteenths', tier: 'sixteenths', nameKey: 'module.rhythm.level.sixteenths.name', hintKey: 'module.rhythm.level.sixteenths.hint' },
+      { kind: 'rhythm', id: 'compound', tier: 'compound', nameKey: 'module.rhythm.level.compound.name', hintKey: 'module.rhythm.level.compound.hint' },
+    ],
+  },
+  {
+    id: 'harmonize',
+    icon: '🎹',
+    color: 'emerald',
+    kind: 'harmonize',
+    titleKey: 'module.harmonize.title',
+    promptKey: 'module.harmonize.prompt',
+    howToKey: 'module.harmonize.howTo',
+    blurbKey: 'module.harmonize.blurb',
+    tipKey: 'module.harmonize.tip',
+    window: 8,
+    need: 6,
+    levels: [
+      { kind: 'harmonize', id: 'twoChord', tier: 'two-chord', nameKey: 'module.harmonize.level.twoChord.name', hintKey: 'module.harmonize.level.twoChord.hint' },
+      { kind: 'harmonize', id: 'threeChord', tier: 'three-chord', nameKey: 'module.harmonize.level.threeChord.name', hintKey: 'module.harmonize.level.threeChord.hint' },
+      { kind: 'harmonize', id: 'popFour', tier: 'pop-four', nameKey: 'module.harmonize.level.popFour.name', hintKey: 'module.harmonize.level.popFour.hint' },
+      { kind: 'harmonize', id: 'fullDiatonic', tier: 'full-diatonic', nameKey: 'module.harmonize.level.fullDiatonic.name', hintKey: 'module.harmonize.level.fullDiatonic.hint' },
+      { kind: 'harmonize', id: 'minorBasic', tier: 'minor-basic', nameKey: 'module.harmonize.level.minorBasic.name', hintKey: 'module.harmonize.level.minorBasic.hint' },
     ],
   },
 ];

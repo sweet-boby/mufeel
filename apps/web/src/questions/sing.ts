@@ -73,6 +73,7 @@ export function generateSing(level: SingLevel, levelIdx: number, ctx: GenerateCo
     howTo: ctx.t(level.howToKey ?? 'module.pitch.sing.howTo'),
     rootName: midiName(root),
     noteNames: midiNamesFrom(root, midis),
+    targetMidis: midis,
     materialLabel: materialKey === null ? null : ctx.t(materialKey),
     keyIndex: index,
     play: () => ctx.play(events),

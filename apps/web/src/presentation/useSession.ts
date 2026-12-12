@@ -27,8 +27,10 @@ import {
   type BlindHandFocus,
   type BlindStreamState,
   type BlindStreamSummary,
+  type HarmonizeGradeSummary,
   type Judgment,
   type RankSequence,
+  type RhythmSummary,
 } from '@yuegan/core';
 import { MODULES, levelRule, moduleById } from '../course/curriculum';
 import {
@@ -104,6 +106,10 @@ interface SessionState {
   blindFirstPressAt: number | null;
   blindLastPressAt: number | null;
   blindEventSeq: number;
+  /** 节奏与拍感结算、听旋律配伴奏中间态与结算。 */
+  rhythmSummary: RhythmSummary | null;
+  harmonizePick: readonly (string | null)[];
+  harmonizeSummary: HarmonizeGradeSummary | null;
 }
 
 type Action =
@@ -115,12 +121,15 @@ type Action =
       result: QuestionResult;
       judgment: Judgment | null;
       blindSummary?: BlindStreamSummary | null;
+      rhythmSummary?: RhythmSummary | null;
+      harmonizeSummary?: HarmonizeGradeSummary | null;
       justCompleted: boolean;
       testReveal?: { judgments: readonly Judgment[]; correctGroups: number };
       singRating?: boolean;
     }
   | { type: 'choice-pick'; id: string }
   | { type: 'seq-pick'; seq: readonly (string | null)[] }
+  | { type: 'harmonize-pick'; barIdx: number; numeral: string }
   | { type: 'melody-pick'; notes: readonly number[] }
   | { type: 'rank-assign'; noteIndex: number; rank: number }
   | { type: 'blind-note'; midi: number; now: number; velocity?: number }
@@ -157,6 +166,9 @@ const initialState: SessionState = {
   blindFirstPressAt: null,
   blindLastPressAt: null,
   blindEventSeq: 0,
+  rhythmSummary: null,
+  harmonizePick: [],
+  harmonizeSummary: null,
 };
 
 function reducer(state: SessionState, action: Action): SessionState {
@@ -173,6 +185,7 @@ function reducer(state: SessionState, action: Action): SessionState {
         rankDraft: action.q.kind === 'rank' ? createAnswerDraft(action.q.noteCount) : [],
         // 序列题一开始就要有「每槽都空着」的草稿，否则 fillSlot 找不到第一个空槽
         seqPick: action.q.kind === 'sequence' ? action.q.answerSeq.map(() => null) : [],
+        harmonizePick: action.q.kind === 'harmonize' ? action.q.exercise.bars.map(() => null) : [],
         blindStream:
           action.q.kind === 'blindplay'
             ? (() => {
@@ -212,6 +225,11 @@ function reducer(state: SessionState, action: Action): SessionState {
       return { ...state, choicePick: action.id };
     case 'seq-pick':
       return { ...state, seqPick: action.seq };
+    case 'harmonize-pick':
+      return {
+        ...state,
+        harmonizePick: state.harmonizePick.map((v, i) => (i === action.barIdx ? action.numeral : v)),
+      };
     case 'melody-pick':
       return { ...state, melodyPick: action.notes };
     case 'rank-assign':
@@ -283,13 +301,19 @@ function reducer(state: SessionState, action: Action): SessionState {
       // 所以本关达成也不立刻盖浮层，改成等用户点「看结果」。
       const deferCelebration =
         action.justCompleted &&
-        (state.q?.kind === 'rank' || state.q?.kind === 'test' || state.q?.kind === 'sing');
+        (state.q?.kind === 'rank' ||
+          state.q?.kind === 'test' ||
+          state.q?.kind === 'sing' ||
+          state.q?.kind === 'rhythm' ||
+          state.q?.kind === 'harmonize');
       return {
         ...state,
         answered: true,
         result: action.result,
         judgment: action.judgment,
         blindSummary: action.blindSummary ?? null,
+        rhythmSummary: action.rhythmSummary ?? null,
+        harmonizeSummary: action.harmonizeSummary ?? null,
         testReveal: action.testReveal ?? null,
         singRating: action.singRating ?? null,
         answeredCount: state.answeredCount + 1,
@@ -329,6 +353,9 @@ export interface Session {
   submitTest: (answers: readonly RankSequence[]) => void;
   rateSing: (gotIt: boolean) => void;
   submitRank: () => void;
+  submitRhythm: (tapOffsetsMs: readonly number[]) => void;
+  pickHarmonizeBar: (barIdx: number, numeral: string) => void;
+  submitHarmonize: () => void;
   canSubmitRank: boolean;
   pressBlindNote: (midi: number, velocity?: number) => void;
   releaseBlindNote: (midi: number, pedalHeld?: boolean) => void;
@@ -577,6 +604,8 @@ export function useSession(cfg: SessionConfig): Session {
       judgment: Judgment | null,
       extra: {
         blindSummary?: BlindStreamSummary | null;
+        rhythmSummary?: RhythmSummary | null;
+        harmonizeSummary?: HarmonizeGradeSummary | null;
         testReveal?: { judgments: readonly Judgment[]; correctGroups: number };
         singRating?: boolean;
       } = {},
@@ -613,6 +642,44 @@ export function useSession(cfg: SessionConfig): Session {
     },
     [finish, state.answered, state.q],
   );
+
+  const submitRhythm = useCallback(
+    (tapOffsetsMs: readonly number[]) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'rhythm' || state.answered) {
+        return;
+      }
+      const { result, summary } = current.grade(tapOffsetsMs);
+      finish(result, null, { rhythmSummary: summary });
+    },
+    [finish, state.answered, state.q],
+  );
+
+  const pickHarmonizeBar = useCallback(
+    (barIdx: number, numeral: string) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'harmonize' || state.answered) {
+        return;
+      }
+      dispatch({ type: 'harmonize-pick', barIdx, numeral });
+      void current.playBar(barIdx, numeral);
+    },
+    [state.answered, state.q],
+  );
+
+  const submitHarmonize = useCallback(() => {
+    const current = state.q;
+    if (
+      current === null ||
+      current.kind !== 'harmonize' ||
+      state.answered ||
+      state.harmonizePick.includes(null)
+    ) {
+      return;
+    }
+    const { result, summary } = current.grade(state.harmonizePick);
+    finish(result, null, { harmonizeSummary: summary });
+  }, [finish, state.answered, state.harmonizePick, state.q]);
 
   /** 模唱自评：唱准了 / 还差一点。自评也记进存档，但文案上写明不是客观判分。 */
   const rateSing = useCallback(
@@ -1409,6 +1476,9 @@ export function useSession(cfg: SessionConfig): Session {
     submitTest,
     rateSing,
     submitRank,
+    submitRhythm,
+    pickHarmonizeBar,
+    submitHarmonize,
     canSubmitRank,
     pressBlindNote,
     releaseBlindNote,

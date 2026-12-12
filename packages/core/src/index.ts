@@ -34,6 +34,11 @@ export * from './domain/services/melody';
 export * from './domain/services/fingering';
 export * from './domain/services/midi-file';
 export * from './domain/services/blind-stream';
+export * from './domain/services/harmony-xray';
+export * from './domain/services/midi-theory-match';
+export * from './domain/services/rhythm';
+export * from './domain/services/harmonize';
+export * from './domain/services/pitch-detect';
 export * from './domain/services/training';
 export * from './domain/services/accompaniment';
 

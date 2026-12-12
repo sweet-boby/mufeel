@@ -18,8 +18,11 @@ import {
   type JSX,
 } from 'react';
 import {
+  analyzePhraseHarmony,
   describeAnchorTopography,
+  dominantMissedInterval,
   effectiveBlindErrorMode,
+  voiceNumeral,
   type BlindErrorMode,
   type BlindGuidanceTier,
   type BlindHandFocus,
@@ -28,13 +31,15 @@ import {
   type BlindTimingTag,
   type BlindVoicingBalance,
 } from '@yuegan/core';
+import { moduleById } from '../../course/curriculum';
 import { useT } from '../../i18n';
-import { midiName } from '../../i18n/domain-labels';
+import { intervalNameKey, midiName } from '../../i18n/domain-labels';
 import { pianoEngine } from '../../infrastructure/audio/piano-engine';
 import { midiEngine } from '../../infrastructure/midi/midi-engine';
 import { createPedalGestureController } from '../../infrastructure/midi/pedal-gestures';
 import * as Progress from '../../infrastructure/progress';
 import type { BlindPlayQuestion, BlindPracticeScope } from '../../questions/types';
+import { go } from '../hooks';
 import type { Session } from '../useSession';
 import { HandFingeringDiagram, type FlashKeyFeedback } from './HandFingeringDiagram';
 import { Piano, type PianoHandle } from './Piano';
@@ -176,6 +181,8 @@ export function BlindPlayAnswer({
   const [flashKey, setFlashKey] = useState<FlashKeyFeedback | null>(null);
   const [demoStepIdx, setDemoStepIdx] = useState<number | null>(null);
   const [metronomeOn, setMetronomeOn] = useState(false);
+  const [rhythmOnly, setRhythmOnly] = useState(false);
+  const [fillInMode, setFillInMode] = useState(false);
   const [rangeOpen, setRangeOpen] = useState(false);
   const [rangeStart, setRangeStart] = useState(() => question.phraseRange?.start ?? 0);
   const [rangeEnd, setRangeEnd] = useState(
@@ -293,12 +300,28 @@ export function BlindPlayAnswer({
   const handleKeyInput = useCallback(
     (midi: number, fromHardwareMidi: boolean, velocity = 80) => {
       if (answered) return;
+      const currStep =
+        stream !== null && !stream.completed ? question.plan.steps[stream.cursor] : undefined;
+      if (rhythmOnly && currStep !== undefined) {
+        const remaining = currStep.notes
+          .map((n) => n.midi)
+          .filter((m) => !(stream?.currentMatchedMidis.includes(m) ?? false));
+        const targets = remaining.length > 0 ? remaining : currStep.notes.map((n) => n.midi);
+        if (!fromHardwareMidi || Progress.getState().settings.midiSoundMode === 'web-echo') {
+          pianoEngine.unlock();
+          void pianoEngine.playEvents(targets.map((m) => ({ midi: m, at: 0, dur: 0.45 })));
+        }
+        flashSeqRef.current += 1;
+        setFlashKey({ midi: targets[0] ?? midi, ok: true, seq: flashSeqRef.current, velocity });
+        for (const m of targets) {
+          session.pressBlindNote(m, velocity);
+        }
+        return;
+      }
       if (!fromHardwareMidi || Progress.getState().settings.midiSoundMode === 'web-echo') {
         pianoEngine.unlock();
         void pianoEngine.playEvents([{ midi, at: 0, dur: 0.5 }]);
       }
-      const currStep =
-        stream !== null && !stream.completed ? question.plan.steps[stream.cursor] : undefined;
       const ok =
         errorMode === 'flow' ||
         (currStep !== undefined && currStep.notes.some((n) => n.midi === midi));
@@ -306,8 +329,26 @@ export function BlindPlayAnswer({
       setFlashKey({ midi, ok, seq: flashSeqRef.current, velocity });
       session.pressBlindNote(midi, velocity);
     },
-    [answered, errorMode, question.plan.steps, session, stream],
+    [answered, errorMode, question.plan.steps, rhythmOnly, session, stream],
   );
+
+  const playFillInPrompt = useCallback(() => {
+    const steps = question.plan.steps;
+    const cutCount = Math.max(2, steps.length - 2);
+    const events: { midi: number; at: number; dur: number }[] = [];
+    let tCursor = 0;
+    for (let i = 0; i < cutCount; i += 1) {
+      const step = steps[i];
+      if (step === undefined) continue;
+      const dur = Math.max(0.24, (step.durBeats ?? 1) * question.beatSec);
+      for (const n of step.notes) {
+        events.push({ midi: n.midi, at: tCursor, dur: Math.max(0.3, dur * 0.92) });
+      }
+      tCursor += dur;
+    }
+    pianoEngine.unlock();
+    void pianoEngine.playEvents(events);
+  }, [question.beatSec, question.plan.steps]);
 
   const answeredRef = useRef(answered);
   answeredRef.current = answered;
@@ -1196,6 +1237,37 @@ export function BlindPlayAnswer({
             ⏱ {t('blindplay.metronome')}
           </button>
 
+          <button
+            type="button"
+            className={rhythmOnly ? 'btn small active' : 'btn small'}
+            onClick={() => {
+              setRhythmOnly((v) => {
+                const next = !v;
+                showToast(t(next ? 'blindplay.rhythmOnlyOn' : 'blindplay.rhythmOnlyOff'));
+                return next;
+              });
+            }}
+          >
+            🥁 {t('blindplay.rhythmOnly')}
+          </button>
+
+          {!isFullStream && question.plan.steps.length >= 5 ? (
+            <button
+              type="button"
+              className={fillInMode ? 'btn small active' : 'btn small'}
+              onClick={() => {
+                const next = !fillInMode;
+                setFillInMode(next);
+                if (next) {
+                  showToast(t('blindplay.fillInTip'));
+                  playFillInPrompt();
+                }
+              }}
+            >
+              🧩 {t('blindplay.fillIn')}
+            </button>
+          ) : null}
+
           {isFullStream ? (
             <button
               type="button"
@@ -1287,6 +1359,31 @@ export function BlindPlayFeedback({
   }
 
   const isFullStream = question.scope === 'follow' || question.scope === 'full';
+  const xray = useMemo(
+    () => analyzePhraseHarmony(question.plan.steps, question.effectiveKeyRoot),
+    [question.effectiveKeyRoot, question.plan.steps],
+  );
+  const weakIntervalId = useMemo(
+    () => dominantMissedInterval(question.plan.steps, summary.stepResults),
+    [question.plan.steps, summary.stepResults],
+  );
+  const weakIntervalLevelIdx = useMemo(() => {
+    if (weakIntervalId === null) return null;
+    const ivMod = moduleById('intervals');
+    if (ivMod === undefined) return null;
+    const found = ivMod.levels.findIndex(
+      (lv) => lv.kind === 'intervals' && lv.items.includes(weakIntervalId),
+    );
+    return found >= 0 ? found : 0;
+  }, [weakIntervalId]);
+  const playXRayChord = useCallback(
+    (numeral: string) => {
+      const midis = voiceNumeral(question.effectiveKeyRoot, numeral);
+      pianoEngine.unlock();
+      void pianoEngine.playEvents(midis.map((midi) => ({ midi, at: 0, dur: 1.1 })));
+    },
+    [question.effectiveKeyRoot],
+  );
   const wrongPhraseIndices = isFullStream
     ? question.segments
         .filter((seg) => {
@@ -1319,6 +1416,23 @@ export function BlindPlayFeedback({
         {summary.voicingBalance !== null ? ` · ${t(voicingBalanceKey(summary.voicingBalance))}` : ''}
       </div>
 
+      {xray.chords.length > 0 ? (
+        <div className="blind-xray-chords">
+          <span className="muted tiny">{t('blindplay.xrayTitle')}</span>
+          {xray.chords.slice(0, 12).map((ch, idx) => (
+            <button
+              key={`${ch.startStep}-${ch.numeral}-${idx}`}
+              type="button"
+              className="blind-xray-pill"
+              onClick={() => playXRayChord(ch.numeral)}
+              title={t('blindplay.xrayChordHint')}
+            >
+              {ch.numeral}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
       {isFullStream ? (
         <div className="blind-full-review-list">
           {question.segments.map((seg) => {
@@ -1350,6 +1464,9 @@ export function BlindPlayFeedback({
                     const clean = stepRes?.clean === true;
                     const tag = stepRes?.timingTag ?? null;
                     const names = step.notes.map((n) => midiName(n.midi)).join('+');
+                    const degs = (xray.stepDegrees[globalIdx] ?? [])
+                      .map((d) => (settings.degreeLabels === 'number' ? d.number : d.solfege))
+                      .join('+');
                     const fingers = stepLabel(
                       step,
                       t('blindplay.handLeftShort'),
@@ -1358,6 +1475,7 @@ export function BlindPlayFeedback({
                     return (
                       <span key={globalIdx} className={`blind-review-chip ${clean ? 'good' : 'bad'}`}>
                         <strong>{names}</strong>
+                        {degs.length > 0 ? <span className="brc-deg">{degs}</span> : null}
                         <span className="muted">({fingers})</span>
                         {tag !== null ? (
                           <span className={`bs-rhythm-tag tag-${tag}`}>{t(timingTagKey(tag))}</span>
@@ -1377,6 +1495,9 @@ export function BlindPlayFeedback({
             const clean = stepRes?.clean === true;
             const tag = stepRes?.timingTag ?? null;
             const names = step.notes.map((n) => midiName(n.midi)).join('+');
+            const degs = (xray.stepDegrees[idx] ?? [])
+              .map((d) => (settings.degreeLabels === 'number' ? d.number : d.solfege))
+              .join('+');
             const fingers = stepLabel(
               step,
               t('blindplay.handLeftShort'),
@@ -1388,6 +1509,7 @@ export function BlindPlayFeedback({
                 className={`blind-review-chip ${clean ? 'good' : 'bad'} ${reviewStepIdx === idx ? 'active' : ''}`}
               >
                 <strong>{names}</strong>
+                {degs.length > 0 ? <span className="brc-deg">{degs}</span> : null}
                 <span className="muted">({fingers})</span>
                 {tag !== null ? (
                   <span className={`bs-rhythm-tag tag-${tag}`}>{t(timingTagKey(tag))}</span>
@@ -1436,6 +1558,15 @@ export function BlindPlayFeedback({
           <span>↺ {t(isFullStream ? 'blindplay.repeatFullSong' : 'blindplay.repeatPhrase')}</span>
           <kbd className="blind-kbd">{t('blindplay.pedalAndTabBadge')}</kbd>
         </button>
+        {weakIntervalId !== null && weakIntervalLevelIdx !== null ? (
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => go(`#/practice/intervals/${weakIntervalLevelIdx}`)}
+          >
+            🎯 {t('blindplay.bridgeInterval', { name: t(intervalNameKey(weakIntervalId)) })}
+          </button>
+        ) : null}
       </div>
 
       {showReviewBoard ? (
