@@ -4,12 +4,13 @@
 
 import { useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX } from 'react';
 import { moduleById, type LevelDef } from '../../course/curriculum';
-import { BLIND_PIECES, CHORDS, DEGREES, INTERVALS } from '@yuegan/core';
+import { BLIND_PIECES, CHORDS, DEGREES, INTERVALS, type MidiInspection } from '@yuegan/core';
 import { scaleNameKey, INTERVAL_NAME_KEYS, SCALE_NAME_KEYS } from '../../i18n/domain-labels';
 import { useT } from '../../i18n';
 import {
   getCustomMidiSnapshot,
   importCustomMidiFile,
+  inspectCustomMidiBuffer,
   removeCustomMidiPiece,
   subscribeCustomMidi,
 } from '../../infrastructure/midi/custom-midi-store';
@@ -17,12 +18,23 @@ import * as Progress from '../../infrastructure/progress';
 import { Ring, TopBar, formatPct, moduleColor } from '../components/Chrome';
 import { go, useProgressVersion } from '../hooks';
 
+type PendingTrackRole = 'rh' | 'lh' | 'ignore';
+
+interface PendingMidiDraft {
+  readonly fileName: string;
+  readonly buffer: ArrayBuffer;
+  readonly inspection: MidiInspection;
+  readonly roles: Record<number, PendingTrackRole>;
+  readonly richChords: boolean;
+}
+
 export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
   const t = useT();
   useProgressVersion();
   const customMidiList = useSyncExternalStore(subscribeCustomMidi, getCustomMidiSnapshot);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [pendingMidi, setPendingMidi] = useState<PendingMidiDraft | null>(null);
   const mod = moduleById(moduleId);
 
   const handleImportMidi = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
@@ -31,7 +43,46 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
     if (file === undefined) return;
     try {
       const buf = await file.arrayBuffer();
+      const inspection = inspectCustomMidiBuffer(buf);
+      if (inspection.tracks.length >= 2) {
+        const roles: Record<number, PendingTrackRole> = {};
+        for (const tr of inspection.tracks) {
+          roles[tr.trackIndex] = tr.suggestedRole;
+        }
+        setPendingMidi({
+          fileName: file.name,
+          buffer: buf,
+          inspection,
+          roles,
+          richChords: true,
+        });
+        setImportError(null);
+        return;
+      }
       const entry = importCustomMidiFile(file.name, buf);
+      setPendingMidi(null);
+      setImportError(null);
+      go(`#/practice/blindplay/custom-${entry.id}`);
+    } catch (err: unknown) {
+      setImportError(err instanceof Error ? err.message : t('module.blindplay.importMidiFailed'));
+    }
+  };
+
+  const confirmPendingMidi = (): void => {
+    if (pendingMidi === null) return;
+    try {
+      const rhTracks = Object.entries(pendingMidi.roles)
+        .filter(([, role]) => role === 'rh')
+        .map(([idx]) => Number(idx));
+      const lhTracks = Object.entries(pendingMidi.roles)
+        .filter(([, role]) => role === 'lh')
+        .map(([idx]) => Number(idx));
+      const entry = importCustomMidiFile(pendingMidi.fileName, pendingMidi.buffer, {
+        rhTracks,
+        lhTracks,
+        richChords: pendingMidi.richChords,
+      });
+      setPendingMidi(null);
       setImportError(null);
       go(`#/practice/blindplay/custom-${entry.id}`);
     } catch (err: unknown) {
@@ -94,7 +145,21 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
         level.defaultScope === 'follow' || level.defaultScope === 'full'
           ? 'module.blindplay.chipFullSong'
           : 'module.blindplay.chipPhraseMode';
-      return [t(scopeKey), t(handKey), t('module.blindplay.chipPhrases', { n: phraseCount })];
+      const chips = [t(scopeKey), t(handKey), t('module.blindplay.chipPhrases', { n: phraseCount })];
+      const rec = Progress.getBlindPieceRecord(level.pieceId);
+      const mastered = Object.values(rec.phraseMastery).filter((v) => v === 1).length;
+      if (mastered > 0) {
+        chips.push(t('module.blindplay.chipMastered', { done: mastered, total: phraseCount }));
+      }
+      if (rec.bestTier !== null && rec.bestAccuracyPct > 0) {
+        chips.push(
+          t('module.blindplay.chipBest', {
+            tier: t(`blindplay.tier.${rec.bestTier}`),
+            acc: rec.bestAccuracyPct,
+          }),
+        );
+      }
+      return chips;
     }
     if ('items' in level) return level.items.map(itemLabel);
     if ('pool' in level) return level.pool.map(itemLabel);
@@ -138,6 +203,73 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
           </button>
           <span className="tiny muted">{t('module.blindplay.importMidiHint')}</span>
           {importError !== null ? <span className="tiny bad-text">{importError}</span> : null}
+        </div>
+      ) : null}
+
+      {moduleId === 'blindplay' && pendingMidi !== null ? (
+        <div className="card blind-midi-track-picker">
+          <div className="bmtp-head">
+            <strong>
+              {t('module.blindplay.trackPickerTitle', {
+                title: pendingMidi.fileName,
+                bpm: pendingMidi.inspection.estimatedBpm,
+              })}
+            </strong>
+            <div className="bmtp-actions">
+              <label className="tiny" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                <input
+                  type="checkbox"
+                  checked={pendingMidi.richChords}
+                  onChange={(e) =>
+                    setPendingMidi({ ...pendingMidi, richChords: e.target.checked })
+                  }
+                />
+                {t('module.blindplay.trackRichChords')}
+              </label>
+              <button type="button" className="btn small" onClick={confirmPendingMidi}>
+                {t('module.blindplay.trackConfirmImport')}
+              </button>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => setPendingMidi(null)}
+              >
+                {t('common.back')}
+              </button>
+            </div>
+          </div>
+          <div className="bmtp-list">
+            {pendingMidi.inspection.tracks.map((tr) => {
+              const role = pendingMidi.roles[tr.trackIndex] ?? tr.suggestedRole;
+              return (
+                <div key={tr.trackIndex} className="bmtp-row">
+                  <span className="bmtp-name">
+                    #{tr.trackIndex + 1} {tr.name || t('module.blindplay.trackUnnamed')} ·{' '}
+                    <span className="muted tiny">
+                      {t('module.blindplay.trackNotesCount', { n: tr.noteCount })}
+                    </span>
+                  </span>
+                  <div className="blind-seg">
+                    {(['rh', 'lh', 'ignore'] as const).map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        className={role === r ? 'blind-seg-btn active' : 'blind-seg-btn'}
+                        onClick={() =>
+                          setPendingMidi({
+                            ...pendingMidi,
+                            roles: { ...pendingMidi.roles, [tr.trackIndex]: r },
+                          })
+                        }
+                      >
+                        {t(`module.blindplay.trackRole.${r}`)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       ) : null}
 

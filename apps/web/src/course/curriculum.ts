@@ -509,7 +509,7 @@ export const MODULES: readonly ModuleDef[] = [
     window: 10,
     need: 7,
     levels: [
-      { kind: 'blindplay', id: 'qhcVerseRH', nameKey: 'module.blindplay.level.qhcVerseRH.name', hintKey: 'module.blindplay.level.qhcVerseRH.hint', pieceId: 'qhc-verse-rh', hands: 'rh', defaultScope: 'phrase' },
+      { kind: 'blindplay', id: 'qhcVerseRH', sectionKey: 'module.blindplay.section.qinghuaci', nameKey: 'module.blindplay.level.qhcVerseRH.name', hintKey: 'module.blindplay.level.qhcVerseRH.hint', pieceId: 'qhc-verse-rh', hands: 'rh', defaultScope: 'phrase' },
       { kind: 'blindplay', id: 'qhcChorusRH', nameKey: 'module.blindplay.level.qhcChorusRH.name', hintKey: 'module.blindplay.level.qhcChorusRH.hint', pieceId: 'qhc-chorus-rh', hands: 'rh', defaultScope: 'phrase' },
       { kind: 'blindplay', id: 'qhcBassLH', nameKey: 'module.blindplay.level.qhcBassLH.name', hintKey: 'module.blindplay.level.qhcBassLH.hint', pieceId: 'qhc-bass-lh', hands: 'lh', defaultScope: 'phrase' },
       { kind: 'blindplay', id: 'qhcChorusOriginalA', nameKey: 'module.blindplay.level.qhcChorusOriginalA.name', hintKey: 'module.blindplay.level.qhcChorusOriginalA.hint', pieceId: 'qhc-chorus-a-rh', hands: 'rh', defaultScope: 'phrase' },
@@ -520,6 +520,14 @@ export const MODULES: readonly ModuleDef[] = [
       { kind: 'blindplay', id: 'qhcFullBothC', nameKey: 'module.blindplay.level.qhcFullBothC.name', hintKey: 'module.blindplay.level.qhcFullBothC.hint', pieceId: 'qhc-full-both-c', hands: 'both', defaultScope: 'follow' },
       { kind: 'blindplay', id: 'qhcFullBothOriginalA', nameKey: 'module.blindplay.level.qhcFullBothOriginalA.name', hintKey: 'module.blindplay.level.qhcFullBothOriginalA.hint', pieceId: 'qhc-full-both-a', hands: 'both', defaultScope: 'follow' },
       { kind: 'blindplay', id: 'qhcChorusArpC', nameKey: 'module.blindplay.level.qhcChorusArpC.name', hintKey: 'module.blindplay.level.qhcChorusArpC.hint', pieceId: 'qhc-chorus-arp-c', hands: 'both', defaultScope: 'follow' },
+      { kind: 'blindplay', id: 'odeRHC', sectionKey: 'module.blindplay.section.classics', nameKey: 'module.blindplay.level.odeRHC.name', hintKey: 'module.blindplay.level.odeRHC.hint', pieceId: 'ode-rh-c', hands: 'rh', defaultScope: 'phrase' },
+      { kind: 'blindplay', id: 'odeBothC', nameKey: 'module.blindplay.level.odeBothC.name', hintKey: 'module.blindplay.level.odeBothC.hint', pieceId: 'ode-both-c', hands: 'both', defaultScope: 'follow' },
+      { kind: 'blindplay', id: 'minuetGBoth', nameKey: 'module.blindplay.level.minuetGBoth.name', hintKey: 'module.blindplay.level.minuetGBoth.hint', pieceId: 'minuet-g-both', hands: 'both', defaultScope: 'follow' },
+      { kind: 'blindplay', id: 'canonCRH', nameKey: 'module.blindplay.level.canonCRH.name', hintKey: 'module.blindplay.level.canonCRH.hint', pieceId: 'canon-c-rh', hands: 'rh', defaultScope: 'follow' },
+      { kind: 'blindplay', id: 'canonCBoth', nameKey: 'module.blindplay.level.canonCBoth.name', hintKey: 'module.blindplay.level.canonCBoth.hint', pieceId: 'canon-c-both', hands: 'both', defaultScope: 'follow' },
+      { kind: 'blindplay', id: 'eliseRHAm', nameKey: 'module.blindplay.level.eliseRHAm.name', hintKey: 'module.blindplay.level.eliseRHAm.hint', pieceId: 'elise-rh-am', hands: 'rh', defaultScope: 'follow' },
+      { kind: 'blindplay', id: 'eliseBothAm', nameKey: 'module.blindplay.level.eliseBothAm.name', hintKey: 'module.blindplay.level.eliseBothAm.hint', pieceId: 'elise-both-am', hands: 'both', defaultScope: 'follow' },
+      { kind: 'blindplay', id: 'molihuaBothC', nameKey: 'module.blindplay.level.molihuaBothC.name', hintKey: 'module.blindplay.level.molihuaBothC.hint', pieceId: 'molihua-both-c', hands: 'both', defaultScope: 'follow' },
     ],
   },
 ];

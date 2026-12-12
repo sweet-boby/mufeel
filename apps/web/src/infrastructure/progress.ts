@@ -10,7 +10,7 @@
  */
 
 import { MODULES, levelRule, moduleById } from '../course/curriculum';
-import type { BlindErrorMode, BlindGuidanceTier } from '@yuegan/core';
+import type { BlindErrorMode, BlindGuidanceTier, BlindHandFocus } from '@yuegan/core';
 import type { Lang } from '../i18n/types';
 import { DEFAULT_LANG, isLang } from '../i18n/languages';
 
@@ -74,6 +74,22 @@ export interface Settings {
   blindQwertyPianoWhenMidi: boolean;
 }
 
+export type BlindTempoScale = 0.6 | 0.75 | 0.9 | 1 | 1.15;
+
+export interface BlindPieceRecord {
+  lastPhraseIndex: number;
+  transposeSemitones: number;
+  tempoScale: BlindTempoScale;
+  autoRamp: boolean;
+  scope?: 'phrase' | 'follow' | 'full';
+  handFocus: BlindHandFocus;
+  bestTier: BlindGuidanceTier | null;
+  bestAccuracyPct: number;
+  bestSpeedNpm: number | null;
+  bestRhythmPct: number | null;
+  phraseMastery: Record<string, 0 | 1>;
+}
+
 export interface ProgressState {
   version: 1;
   onboarded: boolean;
@@ -82,6 +98,7 @@ export interface ProgressState {
   preUnlock: Record<string, number>;
   items: Record<string, ItemStats>;
   levels: Record<string, LevelStats>;
+  blindRecords: Record<string, BlindPieceRecord>;
   confusions: Record<string, number>;
   activity: Record<string, { a: number; c: number }>;
   streak: { current: number; best: number; lastDay: string | null };
@@ -127,6 +144,7 @@ function blank(): ProgressState {
     preUnlock: {},
     items: {},
     levels: {},
+    blindRecords: {},
     confusions: {},
     activity: {},
     streak: { current: 0, best: 0, lastDay: null },
@@ -236,12 +254,92 @@ function normalizeSettings(raw: unknown): Settings {
   };
 }
 
+const TEMPO_SCALES: readonly BlindTempoScale[] = [0.6, 0.75, 0.9, 1, 1.15];
+
+function clampTempoScale(val: unknown): BlindTempoScale {
+  if (typeof val === 'number') {
+    for (const s of TEMPO_SCALES) {
+      if (Math.abs(val - s) < 0.02) return s;
+    }
+  }
+  return 1;
+}
+
+function defaultBlindRecord(): BlindPieceRecord {
+  return {
+    lastPhraseIndex: 0,
+    transposeSemitones: 0,
+    tempoScale: 1,
+    autoRamp: false,
+    handFocus: 'both',
+    bestTier: null,
+    bestAccuracyPct: 0,
+    bestSpeedNpm: null,
+    bestRhythmPct: null,
+    phraseMastery: {},
+  };
+}
+
+function normalizeBlindRecords(raw: unknown): Record<string, BlindPieceRecord> {
+  if (typeof raw !== 'object' || raw === null) return {};
+  const out: Record<string, BlindPieceRecord> = {};
+  for (const [k, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof val !== 'object' || val === null) continue;
+    const r = val as Partial<BlindPieceRecord>;
+    const base = defaultBlindRecord();
+    const tierRank = r.bestTier;
+    const validTier: BlindGuidanceTier | null =
+      tierRank === 'guided' || tierRank === 'anchor' || tierRank === 'fingering' || tierRank === 'blind'
+        ? tierRank
+        : null;
+    const validScope =
+      r.scope === 'phrase' || r.scope === 'follow' || r.scope === 'full' ? r.scope : undefined;
+    const validHand: BlindHandFocus =
+      r.handFocus === 'rh' || r.handFocus === 'lh' || r.handFocus === 'both' ? r.handFocus : 'both';
+    const mastery: Record<string, 0 | 1> = {};
+    if (typeof r.phraseMastery === 'object' && r.phraseMastery !== null) {
+      for (const [idx, m] of Object.entries(r.phraseMastery)) {
+        if (m === 0 || m === 1) mastery[idx] = m;
+      }
+    }
+    out[k] = {
+      ...base,
+      lastPhraseIndex:
+        typeof r.lastPhraseIndex === 'number' && r.lastPhraseIndex >= 0
+          ? Math.trunc(r.lastPhraseIndex)
+          : 0,
+      transposeSemitones:
+        typeof r.transposeSemitones === 'number'
+          ? Math.max(-5, Math.min(6, Math.trunc(r.transposeSemitones)))
+          : 0,
+      tempoScale: clampTempoScale(r.tempoScale),
+      autoRamp: typeof r.autoRamp === 'boolean' ? r.autoRamp : false,
+      ...(validScope === undefined ? {} : { scope: validScope }),
+      handFocus: validHand,
+      bestTier: validTier,
+      bestAccuracyPct:
+        typeof r.bestAccuracyPct === 'number'
+          ? Math.max(0, Math.min(100, Math.round(r.bestAccuracyPct)))
+          : 0,
+      bestSpeedNpm: typeof r.bestSpeedNpm === 'number' ? Math.round(r.bestSpeedNpm) : null,
+      bestRhythmPct: typeof r.bestRhythmPct === 'number' ? Math.round(r.bestRhythmPct) : null,
+      phraseMastery: mastery,
+    };
+  }
+  return out;
+}
+
 export function load(): void {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw !== null) {
       const data = JSON.parse(raw) as Partial<ProgressState>;
-      state = { ...blank(), ...data, settings: normalizeSettings(data.settings) };
+      state = {
+        ...blank(),
+        ...data,
+        settings: normalizeSettings(data.settings),
+        blindRecords: normalizeBlindRecords(data.blindRecords),
+      };
     }
   } catch (error) {
     console.warn('yuegan: 读取存档失败', error);
@@ -533,6 +631,90 @@ export function topConfusions(limit = 8): ConfusionRow[] {
     .slice(0, limit);
 }
 
+export function getBlindPieceRecord(pieceId: string): BlindPieceRecord {
+  const rec = state.blindRecords[pieceId];
+  return rec ?? defaultBlindRecord();
+}
+
+export function updateBlindPiecePrefs(
+  pieceId: string,
+  patch: Partial<
+    Pick<
+      BlindPieceRecord,
+      'lastPhraseIndex' | 'transposeSemitones' | 'tempoScale' | 'autoRamp' | 'scope' | 'handFocus'
+    >
+  >,
+): void {
+  const prev = state.blindRecords[pieceId] ?? defaultBlindRecord();
+  state.blindRecords[pieceId] = {
+    ...prev,
+    ...patch,
+    ...(patch.tempoScale !== undefined ? { tempoScale: clampTempoScale(patch.tempoScale) } : {}),
+    ...(patch.transposeSemitones !== undefined
+      ? {
+          transposeSemitones: Math.max(-5, Math.min(6, Math.trunc(patch.transposeSemitones))),
+        }
+      : {}),
+  };
+  save();
+  emit();
+}
+
+const TIER_ORDER: Record<BlindGuidanceTier, number> = {
+  guided: 1,
+  anchor: 2,
+  fingering: 3,
+  blind: 4,
+};
+
+export function recordBlindAttempt(
+  pieceId: string,
+  input: {
+    readonly tier: BlindGuidanceTier;
+    readonly accuracyPct: number;
+    readonly speedNpm: number | null;
+    readonly rhythmPct: number | null;
+    readonly phraseResults: readonly { readonly phraseIndex: number; readonly clean: boolean }[];
+  },
+): void {
+  const prev = state.blindRecords[pieceId] ?? defaultBlindRecord();
+  const nextMastery = { ...prev.phraseMastery };
+  for (const pr of input.phraseResults) {
+    const key = String(pr.phraseIndex);
+    if (pr.clean) {
+      nextMastery[key] = 1;
+    } else if (nextMastery[key] !== 1) {
+      nextMastery[key] = 0;
+    }
+  }
+  let nextBestTier = prev.bestTier;
+  if (input.accuracyPct >= 85) {
+    if (nextBestTier === null || TIER_ORDER[input.tier] > TIER_ORDER[nextBestTier]) {
+      nextBestTier = input.tier;
+    }
+  }
+  state.blindRecords[pieceId] = {
+    ...prev,
+    bestTier: nextBestTier,
+    bestAccuracyPct: Math.max(prev.bestAccuracyPct, input.accuracyPct),
+    bestSpeedNpm:
+      input.speedNpm === null
+        ? prev.bestSpeedNpm
+        : prev.bestSpeedNpm === null
+          ? input.speedNpm
+          : Math.max(prev.bestSpeedNpm, input.speedNpm),
+    bestRhythmPct:
+      input.rhythmPct === null
+        ? prev.bestRhythmPct
+        : prev.bestRhythmPct === null
+          ? input.rhythmPct
+          : Math.max(prev.bestRhythmPct, input.rhythmPct),
+    phraseMastery: nextMastery,
+  };
+  save();
+  emit();
+}
+
 export function applyOnboarding(unlocks: Record<string, number>): void {
   state.preUnlock = { ...unlocks };
   state.onboarded = true;
@@ -551,7 +733,12 @@ export function importJSON(text: string): void {
   if (typeof data !== 'object' || data === null || data.version !== 1) {
     throw new Error('invalid-backup');
   }
-  state = { ...blank(), ...data, settings: normalizeSettings(data.settings) };
+  state = {
+    ...blank(),
+    ...data,
+    settings: normalizeSettings(data.settings),
+    blindRecords: normalizeBlindRecords(data.blindRecords),
+  };
   save();
   emit();
 }

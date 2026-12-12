@@ -28,6 +28,7 @@ export interface FlashKeyFeedback {
   readonly midi: number;
   readonly ok: boolean;
   readonly seq: number;
+  readonly velocity?: number;
 }
 
 export type HandVisualStyle = 'holo' | 'wire' | 'skin';
@@ -413,7 +414,11 @@ function computeHandPose(
 
     tipY = Math.max(40, tipY);
     if (isPressed) {
-      tipY += 5;
+      const vel =
+        flashKey !== null && flashKey !== undefined && flashKey.midi === target?.midi
+          ? (flashKey.velocity ?? 80)
+          : 80;
+      tipY += 3 + Math.round((vel / 127) * 5);
     }
 
     tips[f] = {
@@ -1422,9 +1427,13 @@ export function HandFingeringDiagram({
   const hoverMidiRef = useRef<number | null>(null);
   const [hoverTick, setHoverTick] = useState(0);
 
-  const flashSeqAtRef = useRef<{ seq: number; expiresAt: number; midi: number; ok: boolean } | null>(
-    null,
-  );
+  const flashSeqAtRef = useRef<{
+    seq: number;
+    expiresAt: number;
+    midi: number;
+    ok: boolean;
+    velocity: number;
+  } | null>(null);
   useEffect(() => {
     if (flashKey !== null && flashKey !== undefined) {
       flashSeqAtRef.current = {
@@ -1432,6 +1441,7 @@ export function HandFingeringDiagram({
         expiresAt: performance.now() + 280,
         midi: flashKey.midi,
         ok: flashKey.ok,
+        velocity: flashKey.velocity ?? 80,
       };
     } else {
       flashSeqAtRef.current = null;
@@ -1610,18 +1620,19 @@ export function HandFingeringDiagram({
             );
           }
 
-          // 游戏触键波纹（命中瞬间向外扩散发光圈）
+          // 游戏触键波纹（命中瞬间向外扩散发光圈，半径与亮度和真琴击键力度联动）
           if (fl !== null && fl.ok && now <= fl.expiresAt && params.showKeyboard) {
             const slot = params.layout.byMidi.get(fl.midi);
             if (slot !== undefined) {
               const progress = Math.max(0, Math.min(1, 1 - (fl.expiresAt - now) / 280));
+              const velNorm = Math.max(0.25, Math.min(1, fl.velocity / 115));
               const ry = slot.isBlack ? KEY_TOP + 88 : KEY_TOP + 144;
               ctx.save();
               ctx.strokeStyle = '#34d399';
-              ctx.globalAlpha = (1 - progress) * 0.85;
-              ctx.lineWidth = 2.4;
+              ctx.globalAlpha = (1 - progress) * (0.45 + velNorm * 0.5);
+              ctx.lineWidth = 1.6 + velNorm * 1.6;
               ctx.beginPath();
-              ctx.arc(slot.centerX, ry, 10 + progress * 24, 0, Math.PI * 2);
+              ctx.arc(slot.centerX, ry, 8 + progress * (16 + velNorm * 16), 0, Math.PI * 2);
               ctx.stroke();
               ctx.restore();
             }

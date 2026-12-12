@@ -7,6 +7,7 @@
  */
 
 import type {
+  BlindHandFocus,
   BlindPhrasePlan,
   BlindStreamState,
   BlindStreamSummary,
@@ -154,12 +155,17 @@ export interface BlindPlayQuestion extends QuestionCommon {
   readonly stepTimingsMs: readonly BlindStepTiming[];
   readonly plan: BlindPhrasePlan;
   readonly hands: 'rh' | 'lh' | 'both';
+  /** 原编配的真实声部模式（支持在 both 曲目下切换 rh/lh 单手伴奏练习）。 */
+  readonly pieceHands: 'rh' | 'lh' | 'both';
+  readonly handFocus: BlindHandFocus;
+  readonly tempoScale: number;
+  readonly autoRamp: boolean;
   /** 相对原编配的移调半音数（-5..+6）及移调后实际生效主音 MIDI。 */
   readonly transposeSemitones: number;
   readonly effectiveKeyRoot: number;
   readonly phraseRange: BlindPhraseRange | null;
   readonly isSubsetDrill: boolean;
-  /** 八分音符拍长（秒），供柔和木鱼节拍器按四分拍 `beatSec * 2` 打拍。 */
+  /** 八分音符拍长（秒），已按 `tempoScale` 缩放，供柔和木鱼节拍器按四分拍 `beatSec * 2` 打拍。 */
   readonly beatSec: number;
   getPlayWindow(): BlindPlayWindow | null;
   playAtStep(stepIndex: number): Promise<void>;
@@ -171,6 +177,8 @@ export interface BlindPlayQuestion extends QuestionCommon {
   playAnchorOnly(): Promise<void>;
   /** 卡位卡壳时的纯听觉救济：只响当前步目标音，不泄音名。 */
   playStepAudio(stepIndex: number): Promise<void>;
+  /** 分手模式下由系统柔和叠加对侧伴奏音，不打断主旋律发声。 */
+  playStepAccompany(stepIndex: number): void;
   grade(stream: BlindStreamState, elapsedMs?: number): { result: QuestionResult; summary: BlindStreamSummary };
 }
 

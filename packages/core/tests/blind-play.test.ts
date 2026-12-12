@@ -5,7 +5,9 @@ import {
   BLIND_PIECES,
   buildHandAnchor,
   createBlindStreamState,
+  describeAnchorTopography,
   effectiveBlindErrorMode,
+  inspectMidiBytes,
   isBlackMidi,
   jumpBlindStreamToStep,
   parseMidiBytesToPiece,
@@ -359,7 +361,7 @@ describe('真实曲谱库（《青花瓷》全部 10 套编配：分句与全曲
       expect(hasBlack).toBe(piece.keyRoot % 12 !== 0);
     }
 
-    expect(Object.keys(BLIND_PIECES)).toHaveLength(11);
+    expect(Object.keys(BLIND_PIECES)).toHaveLength(19);
   });
 
   it('跨句全局指法保持同音同指、人工指法优先、12 调移调全合法且支持 A-B 区间切片', () => {
@@ -467,6 +469,126 @@ describe('真实曲谱库（《青花瓷》全部 10 套编配：分句与全曲
     expect(full.steps[0]?.notes[1]?.hand).toBe('R');
 
     expect(() => parseMidiBytesToPiece(new Uint8Array([1, 2, 3]))).toThrow(/MIDI/);
+  });
+
+  it('全部 19 套曲谱在分手伴奏（rh/lh）与黑键地形路标下都满足不变量', () => {
+    for (const [pieceId, piece] of Object.entries(BLIND_PIECES)) {
+      if (piece.hands === 'both') {
+        for (const focus of ['rh', 'lh'] as const) {
+          const plan = planFullSong(pieceId, { handFocus: focus });
+          expect(plan.steps.length, `${pieceId} focus=${focus}`).toBeGreaterThan(0);
+          expect(plan.segments.length, `${pieceId} segs`).toBeGreaterThan(0);
+          const hasAccompany =
+            (plan.leadInAccompany?.length ?? 0) > 0 ||
+            plan.steps.some((s) => (s.accompany?.length ?? 0) > 0);
+          expect(hasAccompany, `${pieceId} focus=${focus} should produce accompaniment`).toBe(true);
+          for (const step of plan.steps) {
+            for (const note of step.notes) {
+              expect(note.hand).toBe(focus === 'rh' ? 'R' : 'L');
+              expect([1, 2, 3, 4, 5]).toContain(note.finger);
+            }
+          }
+        }
+      }
+      const p0 = planSongPhrase(pieceId, 0);
+      for (const anchor of p0.anchors) {
+        const topo = describeAnchorTopography(anchor);
+        expect([2, 3]).toContain(topo.blackGroup);
+        expect(topo.groupOffset).toBeGreaterThanOrEqual(0);
+        expect(topo.groupOffset).toBeLessThan(topo.blackGroup === 2 ? 3 : 4);
+      }
+    }
+  });
+
+  it('lastMissHint 给出方向性盲摸位移，且 velocity 记录能区分旋律突出与伴奏偏重', () => {
+    const steps = [
+      {
+        notes: [
+          { midi: 48, hand: 'L' as const, finger: 5 as const, gesture: 'home' as const },
+          { midi: 66, hand: 'R' as const, finger: 3 as const, gesture: 'black' as const },
+        ],
+      },
+      {
+        notes: [
+          { midi: 48, hand: 'L' as const, finger: 5 as const, gesture: 'home' as const },
+          { midi: 64, hand: 'R' as const, finger: 2 as const, gesture: 'home' as const },
+        ],
+      },
+      {
+        notes: [
+          { midi: 48, hand: 'L' as const, finger: 5 as const, gesture: 'home' as const },
+          { midi: 62, hand: 'R' as const, finger: 1 as const, gesture: 'home' as const },
+        ],
+      },
+    ];
+
+    // 误触 F4(65)（应该探黑键 F#4(66)），给出 targetIsBlack=true, playedIsBlack=false
+    let s = createBlindStreamState(steps, 'gate');
+    s = advanceBlindStream(s, 65, 1000, 90);
+    expect(s.lastOutcome).toBe('miss');
+    expect(s.lastMissHint?.targetIsBlack).toBe(true);
+    expect(s.lastMissHint?.playedIsBlack).toBe(false);
+    expect(s.lastMissHint?.semitoneDelta).toBe(-1);
+
+    // 右手强奏(96) + 左手轻伴奏(55) -> melody-clear
+    s = advanceBlindStream(s, 48, 1100, 55);
+    s = advanceBlindStream(s, 66, 1110, 96);
+    expect(s.lastMissHint).toBeNull();
+    s = advanceBlindStream(s, 48, 1500, 52);
+    s = advanceBlindStream(s, 64, 1510, 94);
+    s = advanceBlindStream(s, 48, 1900, 54);
+    s = advanceBlindStream(s, 62, 1910, 98);
+    const clearSum = summarizeBlindStream(s, 900);
+    expect(clearSum.voicingBalance).toBe('melody-clear');
+    expect((clearSum.meanVelocity ?? 0) > 65).toBe(true);
+
+    // 左手重(108) + 右手轻(62) -> bass-heavy
+    let heavy = createBlindStreamState(steps, 'gate');
+    for (const [idx, step] of steps.entries()) {
+      const t = 1000 + idx * 400;
+      heavy = advanceBlindStream(heavy, step.notes[0]!.midi, t, 108);
+      heavy = advanceBlindStream(heavy, step.notes[1]!.midi, t + 10, 62);
+    }
+    const heavySum = summarizeBlindStream(heavy, 900);
+    expect(heavySum.voicingBalance).toBe('bass-heavy');
+  });
+
+  it('inspectMidiBytes 能嗅探多轨 MIDI 并按选中音轨+柱式和弦解析', () => {
+    // 构造 Format 1 2 轨 MIDI：轨 0 右手双音 (C5+E5=72,76)，轨 1 左手 (C3=48)
+    const trk0 = [
+      0x00, 0xff, 0x03, 0x02, 0x52, 0x48, // Meta TrackName "RH"
+      0x00, 0x90, 72, 90,
+      0x00, 0x90, 76, 90,
+      0x83, 0x60, 0x80, 72, 0x00,
+      0x00, 0x80, 76, 0x00,
+      0x00, 0xff, 0x2f, 0x00,
+    ];
+    const trk1 = [
+      0x00, 0xff, 0x03, 0x02, 0x4c, 0x48, // Meta TrackName "LH"
+      0x00, 0x91, 48, 70,
+      0x83, 0x60, 0x81, 48, 0x00,
+      0x00, 0xff, 0x2f, 0x00,
+    ];
+    const midi2 = new Uint8Array([
+      0x4d, 0x54, 0x68, 0x64, 0x00, 0x00, 0x00, 0x06, 0x00, 0x01, 0x00, 0x02, 0x01, 0xe0,
+      0x4d, 0x54, 0x72, 0x6b, 0x00, 0x00, 0x00, trk0.length, ...trk0,
+      0x4d, 0x54, 0x72, 0x6b, 0x00, 0x00, 0x00, trk1.length, ...trk1,
+    ]);
+    const info = inspectMidiBytes(midi2);
+    expect(info.tracks).toHaveLength(2);
+    expect(info.tracks[0]?.name).toBe('RH');
+    expect(info.tracks[0]?.suggestedRole).toBe('rh');
+    expect(info.tracks[1]?.name).toBe('LH');
+    expect(info.tracks[1]?.suggestedRole).toBe('lh');
+
+    const richPiece = parseMidiBytesToPiece(midi2, {
+      id: 'rich-2tr',
+      rhTracks: [0],
+      lhTracks: [1],
+      richChords: true,
+    });
+    const plan = planParsedPieceFull(richPiece);
+    expect(plan.steps[0]?.notes.length).toBe(3);
   });
 
   it('未知曲目 id 会显式抛错', () => {

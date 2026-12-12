@@ -5,7 +5,13 @@
  * 并通过 `useSyncExternalStore` 通知界面刷新自定义曲目列表。
  */
 
-import { parseMidiBytesToPiece, type ParsedMidiPiece } from '@yuegan/core';
+import {
+  inspectMidiBytes,
+  parseMidiBytesToPiece,
+  type MidiInspection,
+  type MidiParseOptions,
+  type ParsedMidiPiece,
+} from '@yuegan/core';
 
 const STORAGE_KEY = 'yuegan.customMidi.v1';
 
@@ -69,10 +75,18 @@ export function getCustomMidiPiece(id: string): CustomMidiEntry | undefined {
   return getCustomMidiSnapshot().find((entry) => entry.id === id);
 }
 
-export function importCustomMidiFile(fileName: string, buffer: ArrayBuffer): CustomMidiEntry {
+export function inspectCustomMidiBuffer(buffer: ArrayBuffer): MidiInspection {
+  return inspectMidiBytes(new Uint8Array(buffer));
+}
+
+export function importCustomMidiFile(
+  fileName: string,
+  buffer: ArrayBuffer,
+  options?: Omit<MidiParseOptions, 'id'>,
+): CustomMidiEntry {
   const id = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
   const cleanTitle = fileName.replace(/\.(mid|midi)$/i, '').trim() || id;
-  const piece = parseMidiBytesToPiece(new Uint8Array(buffer), id);
+  const piece = parseMidiBytesToPiece(new Uint8Array(buffer), { ...options, id });
   const entry: CustomMidiEntry = {
     id,
     title: cleanTitle,

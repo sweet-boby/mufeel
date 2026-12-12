@@ -15,6 +15,8 @@ import {
   planParsedPiecePhrase,
   planSongPhrase,
   summarizeBlindStream,
+  type AccompanyNoteEvent,
+  type BlindHandFocus,
   type BlindPhrasePlan,
   type BlindStreamState,
   type FullSongPlan,
@@ -23,7 +25,9 @@ import {
 } from '@yuegan/core';
 import type { BlindPlayLevel, ModuleDef } from '../course/curriculum';
 import { songPhraseCueKey, songTitleKey } from '../i18n/domain-labels';
+import { pianoEngine } from '../infrastructure/audio/piano-engine';
 import type { CustomMidiEntry } from '../infrastructure/midi/custom-midi-store';
+import * as Progress from '../infrastructure/progress';
 import { eventsDuration, shiftEvents, type PlaybackEvent } from './playback';
 import { playFresh } from './shared';
 import type {
@@ -42,13 +46,15 @@ const levelScopeOverrides = new Map<string, BlindPracticeScope>();
 const levelTranspose = new Map<string, number>();
 const levelPhraseRange = new Map<string, BlindPhraseRange>();
 const levelPhraseSubset = new Map<string, readonly number[]>();
+const levelHandFocus = new Map<string, BlindHandFocus>();
+const levelTempo = new Map<string, { tempoScale: Progress.BlindTempoScale; autoRamp: boolean }>();
 
 export function setBlindPieceCursor(pieceId: string, phraseIndex: number): void {
   pieceCursors.set(pieceId, phraseIndex);
 }
 
 export function getBlindPieceCursor(pieceId: string): number {
-  return pieceCursors.get(pieceId) ?? 0;
+  return pieceCursors.get(pieceId) ?? Progress.getBlindPieceRecord(pieceId).lastPhraseIndex;
 }
 
 export function setBlindLevelScope(levelId: string, scope: BlindPracticeScope): void {
@@ -58,6 +64,18 @@ export function setBlindLevelScope(levelId: string, scope: BlindPracticeScope): 
 export function setBlindLevelTranspose(levelId: string, semitones: number): void {
   const clamped = Math.max(-5, Math.min(6, Math.trunc(semitones)));
   levelTranspose.set(levelId, clamped);
+}
+
+export function setBlindLevelHandFocus(levelId: string, handFocus: BlindHandFocus): void {
+  levelHandFocus.set(levelId, handFocus);
+}
+
+export function setBlindLevelTempo(
+  levelId: string,
+  tempoScale: Progress.BlindTempoScale,
+  autoRamp: boolean,
+): void {
+  levelTempo.set(levelId, { tempoScale, autoRamp });
 }
 
 export function setBlindLevelRange(levelId: string, range: BlindPhraseRange | null): void {
@@ -82,15 +100,29 @@ export function clearBlindLevelScopes(): void {
   levelTranspose.clear();
   levelPhraseRange.clear();
   levelPhraseSubset.clear();
+  levelHandFocus.clear();
+  levelTempo.clear();
 }
 
 function buildTimedEventsForSteps(
   steps: BlindPhrasePlan['steps'],
   beatSec: number,
+  leadInAccompany?: readonly AccompanyNoteEvent[],
 ): { events: PlaybackEvent[]; timingsMs: BlindStepTiming[] } {
   const events: PlaybackEvent[] = [];
   const timingsMs: BlindStepTiming[] = [];
   let cursorSec = 0;
+
+  if (leadInAccompany !== undefined && leadInAccompany.length > 0) {
+    let leadMax = 0;
+    for (const acc of leadInAccompany) {
+      const at = acc.offsetBeats * beatSec;
+      const dur = Math.max(0.2, acc.durBeats * beatSec * 0.9);
+      events.push({ midi: acc.target.midi, at, dur, vel: 0.55 });
+      leadMax = Math.max(leadMax, at + acc.durBeats * beatSec);
+    }
+    cursorSec = leadMax;
+  }
 
   for (const step of steps) {
     const stepSec = (step.durBeats ?? 1) * beatSec;
@@ -100,6 +132,16 @@ function buildTimedEventsForSteps(
         ? { midi: midis[0] as number, at: cursorSec, dur: Math.max(0.22, stepSec * 0.9) }
         : { midis, at: cursorSec, dur: Math.max(0.24, stepSec * 0.92) },
     );
+    if (step.accompany !== undefined && step.accompany.length > 0) {
+      for (const acc of step.accompany) {
+        events.push({
+          midi: acc.target.midi,
+          at: cursorSec + acc.offsetBeats * beatSec,
+          dur: Math.max(0.22, acc.durBeats * beatSec * 0.9),
+          vel: 0.55,
+        });
+      }
+    }
     timingsMs.push({
       startMs: Math.round(cursorSec * 1000),
       durMs: Math.round(stepSec * 1000),
@@ -143,7 +185,7 @@ interface UnifiedBlindPieceInput {
   readonly totalPhrases: number;
   readonly cueForPhrase: (phraseId: string, phraseIndex: number) => string;
   readonly beatSec: number;
-  readonly planSingle: (phraseIndex: number, semitones: number) => SongPhrasePlan;
+  readonly planSingle: (phraseIndex: number, semitones: number, handFocus: BlindHandFocus) => SongPhrasePlan;
   readonly planSequence: (options: SongPlanOptions) => FullSongPlan;
   readonly phraseIds: readonly string[];
 }
@@ -152,15 +194,25 @@ function buildBlindQuestion(
   input: UnifiedBlindPieceInput,
   ctx: GenerateContext,
 ): BlindPlayQuestion {
+  const saved = Progress.getBlindPieceRecord(input.pieceId);
   const scope: BlindPracticeScope =
-    levelScopeOverrides.get(input.levelId) ?? input.defaultScope;
-  const transposeSemitones = levelTranspose.get(input.levelId) ?? 0;
+    levelScopeOverrides.get(input.levelId) ?? saved.scope ?? input.defaultScope;
+  const transposeSemitones = levelTranspose.get(input.levelId) ?? saved.transposeSemitones;
   const activeRange = levelPhraseRange.get(input.levelId) ?? null;
   const activeSubset = levelPhraseSubset.get(input.levelId) ?? null;
+  const handFocus: BlindHandFocus =
+    input.hands === 'both' ? (levelHandFocus.get(input.levelId) ?? saved.handFocus) : 'both';
+  const effectiveHands: 'rh' | 'lh' | 'both' =
+    input.hands === 'both' ? handFocus : input.hands;
+  const tempoPref = levelTempo.get(input.levelId);
+  const tempoScale = tempoPref?.tempoScale ?? saved.tempoScale;
+  const autoRamp = tempoPref?.autoRamp ?? saved.autoRamp;
+  const effectiveBeatSec = input.beatSec / tempoScale;
 
   if (scope === 'follow' || scope === 'full') {
     const planOptions: SongPlanOptions = {
       transposeSemitones,
+      handFocus,
       ...(activeSubset !== null && activeSubset.length > 0
         ? { phraseIndices: activeSubset }
         : activeRange !== null
@@ -173,6 +225,8 @@ function buildBlindQuestion(
       anchors: fullPlan.anchors,
       steps: fullPlan.steps,
       keyRange: fullPlan.keyRange,
+      ...(fullPlan.leadInAccompany === undefined ? {} : { leadInAccompany: fullPlan.leadInAccompany }),
+      pieceHands: input.hands,
     };
     const segments: BlindSongSegmentView[] = fullPlan.segments.map((seg) => ({
       phraseIndex: seg.phraseIndex,
@@ -183,7 +237,11 @@ function buildBlindQuestion(
     }));
     const anchorEvents = anchorEventsFromPlan(plan);
     const anchorLeadSec = eventsDuration(anchorEvents) + 0.35;
-    const { timingsMs } = buildTimedEventsForSteps(plan.steps, input.beatSec);
+    const { timingsMs } = buildTimedEventsForSteps(
+      plan.steps,
+      effectiveBeatSec,
+      plan.leadInAccompany,
+    );
 
     let activeWindow: BlindPlayWindow | null = null;
 
@@ -193,7 +251,11 @@ function buildBlindQuestion(
       includeAnchor: boolean,
     ): PlaybackEvent[] => {
       const slicedSteps = plan.steps.slice(fromStep, toStepExclusive);
-      const { events } = buildTimedEventsForSteps(slicedSteps, input.beatSec);
+      const { events } = buildTimedEventsForSteps(
+        slicedSteps,
+        effectiveBeatSec,
+        fromStep === 0 ? plan.leadInAccompany : undefined,
+      );
       const leadSec = includeAnchor ? anchorLeadSec : 0;
       return includeAnchor ? [...anchorEvents, ...shiftEvents(events, leadSec)] : events;
     };
@@ -232,12 +294,16 @@ function buildBlindQuestion(
       prompt: input.prompt,
       howTo: input.howTo,
       plan,
-      hands: input.hands,
+      hands: effectiveHands,
+      pieceHands: input.hands,
+      handFocus,
+      tempoScale,
+      autoRamp,
       transposeSemitones,
       effectiveKeyRoot: fullPlan.keyRoot,
       phraseRange: activeRange,
       isSubsetDrill: activeSubset !== null && activeSubset.length > 0,
-      beatSec: input.beatSec,
+      beatSec: effectiveBeatSec,
       getPlayWindow: () => activeWindow,
       play: () => {
         if (scope === 'full') {
@@ -271,10 +337,24 @@ function buildBlindQuestion(
         const midis = step.notes.map((n) => n.midi);
         return playFresh(ctx, [{ midis, at: 0, dur: 0.7 }]);
       },
+      playStepAccompany: (stepIndex: number) => {
+        const step = plan.steps[stepIndex];
+        const acc = step?.accompany;
+        if (acc === undefined || acc.length === 0) return;
+        pianoEngine.overlayEvents(
+          acc.map((a) => ({
+            midi: a.target.midi,
+            at: a.offsetBeats * effectiveBeatSec,
+            dur: Math.max(0.24, a.durBeats * effectiveBeatSec * 0.92),
+            vel: 0.52,
+          })),
+        );
+      },
       grade(stream: BlindStreamState, elapsedMs?: number) {
         const summary = summarizeBlindStream(stream, elapsedMs);
         const itemResults: ItemResult[] = [{ key: `bp:L${input.levelIdx}`, correct: summary.isCorrect }];
         const phraseCleanMap = new Map<string, boolean>();
+        const phraseResults: { phraseIndex: number; clean: boolean }[] = [];
         for (const seg of segments) {
           let segClean = true;
           for (let i = seg.startStep; i < seg.endStep; i += 1) {
@@ -284,6 +364,7 @@ function buildBlindQuestion(
             }
           }
           phraseCleanMap.set(seg.phraseId, (phraseCleanMap.get(seg.phraseId) ?? true) && segClean);
+          phraseResults.push({ phraseIndex: seg.phraseIndex, clean: segClean });
         }
         for (const [phraseId, clean] of phraseCleanMap) {
           itemResults.push({ key: `bp:p:${phraseId}`, correct: clean });
@@ -299,6 +380,16 @@ function buildBlindQuestion(
         for (const [key, correct] of fingerMap) {
           itemResults.push({ key, correct });
         }
+        Progress.recordBlindAttempt(fullPlan.pieceId, {
+          tier: Progress.getState().settings.blindTier,
+          accuracyPct: summary.firstTryAccuracyPct,
+          speedNpm: summary.notesPerMinute,
+          rhythmPct: summary.rhythmScorePct,
+          phraseResults,
+        });
+        if (activeRange === null && (activeSubset === null || activeSubset.length === 0)) {
+          Progress.updateBlindPiecePrefs(fullPlan.pieceId, { lastPhraseIndex: 0 });
+        }
         return {
           result: {
             correct: summary.isCorrect,
@@ -313,11 +404,16 @@ function buildBlindQuestion(
 
   // 分句精练模式
   const currentIdx = getBlindPieceCursor(input.pieceId);
-  const plan: SongPhrasePlan = input.planSingle(currentIdx, transposeSemitones);
+  const plan: SongPhrasePlan = input.planSingle(currentIdx, transposeSemitones, handFocus);
   pieceCursors.set(input.pieceId, (plan.phraseIndex + 1) % plan.totalPhrases);
+  Progress.updateBlindPiecePrefs(plan.pieceId, { lastPhraseIndex: plan.phraseIndex });
 
   const anchorEvents = anchorEventsFromPlan(plan);
-  const { events: phraseEvents, timingsMs } = buildTimedEventsForSteps(plan.steps, input.beatSec);
+  const { events: phraseEvents, timingsMs } = buildTimedEventsForSteps(
+    plan.steps,
+    effectiveBeatSec,
+    plan.leadInAccompany,
+  );
   const phraseStartSec = eventsDuration(anchorEvents) + 0.35;
   const fullEvents: PlaybackEvent[] = [
     ...anchorEvents,
@@ -360,12 +456,16 @@ function buildBlindQuestion(
     prompt: input.prompt,
     howTo: input.howTo,
     plan,
-    hands: input.hands,
+    hands: effectiveHands,
+    pieceHands: input.hands,
+    handFocus,
+    tempoScale,
+    autoRamp,
     transposeSemitones,
     effectiveKeyRoot: plan.keyRoot,
     phraseRange: null,
     isSubsetDrill: false,
-    beatSec: input.beatSec,
+    beatSec: effectiveBeatSec,
     getPlayWindow: () => activeWindow,
     play: () => launchSingle(true),
     playAtStep: () => launchSingle(true),
@@ -378,6 +478,19 @@ function buildBlindQuestion(
       if (step === undefined) return Promise.resolve();
       const midis = step.notes.map((n) => n.midi);
       return playFresh(ctx, [{ midis, at: 0, dur: 0.7 }]);
+    },
+    playStepAccompany: (stepIndex: number) => {
+      const step = plan.steps[stepIndex];
+      const acc = step?.accompany;
+      if (acc === undefined || acc.length === 0) return;
+      pianoEngine.overlayEvents(
+        acc.map((a) => ({
+          midi: a.target.midi,
+          at: a.offsetBeats * effectiveBeatSec,
+          dur: Math.max(0.24, a.durBeats * effectiveBeatSec * 0.92),
+          vel: 0.52,
+        })),
+      );
     },
     grade(stream: BlindStreamState, elapsedMs?: number) {
       const summary = summarizeBlindStream(stream, elapsedMs);
@@ -396,6 +509,13 @@ function buildBlindQuestion(
       for (const [key, correct] of fingerMap) {
         itemResults.push({ key, correct });
       }
+      Progress.recordBlindAttempt(plan.pieceId, {
+        tier: Progress.getState().settings.blindTier,
+        accuracyPct: summary.firstTryAccuracyPct,
+        speedNpm: summary.notesPerMinute,
+        rhythmPct: summary.rhythmScorePct,
+        phraseResults: [{ phraseIndex: plan.phraseIndex, clean: summary.isCorrect }],
+      });
       return {
         result: {
           correct: summary.isCorrect,
@@ -432,8 +552,11 @@ export function generateBlindPlay(
       phraseIds,
       cueForPhrase: (phraseId) => ctx.t(songPhraseCueKey(phraseId)),
       beatSec: ctx.settings.melodyTempo * 0.72,
-      planSingle: (phraseIndex, semitones) =>
-        planSongPhrase(level.pieceId, phraseIndex, { transposeSemitones: semitones }),
+      planSingle: (phraseIndex, semitones, focus) =>
+        planSongPhrase(level.pieceId, phraseIndex, {
+          transposeSemitones: semitones,
+          handFocus: focus,
+        }),
       planSequence: (opts) => planFullSong(level.pieceId, opts),
     },
     ctx,
@@ -465,8 +588,11 @@ export function generateCustomMidiBlindPlay(
       phraseIds,
       cueForPhrase: (_id, idx) => ctx.t('blindplay.customPhraseCue', { n: idx + 1 }),
       beatSec,
-      planSingle: (phraseIndex, semitones) =>
-        planParsedPiecePhrase(entry.piece, phraseIndex, { transposeSemitones: semitones }),
+      planSingle: (phraseIndex, semitones, focus) =>
+        planParsedPiecePhrase(entry.piece, phraseIndex, {
+          transposeSemitones: semitones,
+          handFocus: focus,
+        }),
       planSequence: (opts) => planParsedPieceFull(entry.piece, opts),
     },
     ctx,

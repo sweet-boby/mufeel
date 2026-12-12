@@ -12,6 +12,7 @@ import type { BlindStep } from './fingering';
 export type BlindGuidanceTier = 'guided' | 'anchor' | 'fingering' | 'blind';
 export type BlindErrorMode = 'gate' | 'flow';
 export type BlindTimingTag = 'steady' | 'rushed' | 'dragged' | 'clipped';
+export type BlindVoicingBalance = 'melody-clear' | 'balanced' | 'bass-heavy';
 export type BlindPressOutcome =
   | 'hit'
   | 'partial'
@@ -24,6 +25,19 @@ export interface ActiveNotePress {
   readonly midi: number;
   readonly stepIndex: number;
   readonly downAtMs: number;
+}
+
+export interface BlindMissHint {
+  readonly semitoneDelta: number;
+  readonly whiteKeyDelta: number;
+  readonly targetIsBlack: boolean;
+  readonly playedIsBlack: boolean;
+}
+
+export interface StepNoteVelocity {
+  readonly midi: number;
+  readonly hand: 'L' | 'R';
+  readonly velocity: number;
 }
 
 export interface BlindStreamState {
@@ -42,12 +56,15 @@ export interface BlindStreamState {
   readonly onsetMsByStep: readonly (number | null)[];
   /** 每一步实际保持按下的最久时长（ms，踩住延音时记为长保持）。 */
   readonly heldMsByStep: readonly (number | null)[];
+  /** 每一步采集到的真实触键力度（1..127），用于声部平衡分析。 */
+  readonly velocitiesByStep: readonly (readonly StepNoteVelocity[])[];
   /** 当前仍按住尚未抬起的琴键，用于配对 NoteOff / keyup 计算时值。 */
   readonly activePresses: readonly ActiveNotePress[];
   readonly totalMistakes: number;
   readonly completed: boolean;
   readonly lastOutcome: BlindPressOutcome | null;
   readonly lastMidi: number | null;
+  readonly lastMissHint: BlindMissHint | null;
 }
 
 export interface BlindStepResult {
@@ -67,6 +84,8 @@ export interface BlindStreamSummary {
   readonly totalMistakes: number;
   readonly firstTryAccuracyPct: number;
   readonly rhythmScorePct: number | null;
+  readonly meanVelocity: number | null;
+  readonly voicingBalance: BlindVoicingBalance | null;
   readonly notesPerMinute: number | null;
   readonly stepResults: readonly BlindStepResult[];
 }
@@ -93,12 +112,34 @@ export function createBlindStreamState(
     mistakesByStep: steps.map(() => []),
     onsetMsByStep: steps.map(() => null),
     heldMsByStep: steps.map(() => null),
+    velocitiesByStep: steps.map(() => []),
     activePresses: [],
     totalMistakes: 0,
     completed: steps.length === 0,
     lastOutcome: null,
     lastMidi: null,
+    lastMissHint: null,
   };
+}
+
+const BLACK_CHROMA_SET = new Set([1, 3, 6, 8, 10]);
+
+function isBlackKeyMidi(midi: number): boolean {
+  return BLACK_CHROMA_SET.has(((midi % 12) + 12) % 12);
+}
+
+/** 计算两个 MIDI 音高之间带符号的白键个数差（played - target）。 */
+function signedWhiteKeyDelta(targetMidi: number, playedMidi: number): number {
+  if (targetMidi === playedMidi) return 0;
+  const lo = Math.min(targetMidi, playedMidi);
+  const hi = Math.max(targetMidi, playedMidi);
+  let whites = 0;
+  for (let m = lo + 1; m <= hi; m += 1) {
+    if (!isBlackKeyMidi(m)) {
+      whites += 1;
+    }
+  }
+  return playedMidi > targetMidi ? whites : -whites;
 }
 
 function sameMidiSet(a: readonly number[], b: readonly number[]): boolean {
@@ -116,6 +157,7 @@ export function advanceBlindStream(
   state: BlindStreamState,
   midi: number,
   nowMs?: number,
+  velocity?: number,
 ): BlindStreamState {
   if (state.completed || state.cursor >= state.steps.length) {
     return { ...state, lastOutcome: 'ignored', lastMidi: midi };
@@ -128,6 +170,10 @@ export function advanceBlindStream(
 
   const targets = step.notes.map((n) => n.midi);
   const stamp = nowMs !== undefined && Number.isFinite(nowMs) ? nowMs : null;
+  const clampedVel =
+    velocity !== undefined && Number.isFinite(velocity)
+      ? Math.max(1, Math.min(127, Math.round(velocity)))
+      : 80;
 
   const recordOnsetAndPress = (stepIdx: number) => {
     const nextOnset =
@@ -138,7 +184,12 @@ export function advanceBlindStream(
       stamp === null
         ? state.activePresses
         : [...state.activePresses, { midi, stepIndex: stepIdx, downAtMs: stamp }];
-    return { nextOnset, nextActive };
+    const matchedNote = step.notes.find((n) => n.midi === midi);
+    const hand = matchedNote?.hand ?? (midi < 60 ? 'L' : 'R');
+    const nextVels = state.velocitiesByStep.map((arr, i) =>
+      i === stepIdx ? [...arr, { midi, hand, velocity: clampedVel }] : arr,
+    );
+    return { nextOnset, nextActive, nextVels };
   };
 
   if (state.errorMode === 'gate') {
@@ -146,7 +197,7 @@ export function advanceBlindStream(
       return { ...state, lastOutcome: 'already-matched', lastMidi: midi };
     }
     if (targets.includes(midi)) {
-      const { nextOnset, nextActive } = recordOnsetAndPress(state.cursor);
+      const { nextOnset, nextActive, nextVels } = recordOnsetAndPress(state.cursor);
       const nextMatched = [...state.currentMatchedMidis, midi];
       if (nextMatched.length >= targets.length) {
         const nextPlayed = state.playedByStep.map((arr, idx) =>
@@ -159,21 +210,44 @@ export function advanceBlindStream(
           currentMatchedMidis: [],
           playedByStep: nextPlayed,
           onsetMsByStep: nextOnset,
+          velocitiesByStep: nextVels,
           activePresses: nextActive,
           completed: nextCursor >= state.steps.length,
           lastOutcome: 'hit',
           lastMidi: midi,
+          lastMissHint: null,
         };
       }
       return {
         ...state,
         currentMatchedMidis: nextMatched,
         onsetMsByStep: nextOnset,
+        velocitiesByStep: nextVels,
         activePresses: nextActive,
         lastOutcome: 'partial',
         lastMidi: midi,
+        lastMissHint: null,
       };
     }
+
+    // 盲摸方向性纠偏：找到最近尚未命中的目标音，生成纯相对位移提示（不泄露音名）
+    const remaining = targets.filter((m) => !state.currentMatchedMidis.includes(m));
+    const pool = remaining.length > 0 ? remaining : targets;
+    let closestTarget = pool[0] ?? midi;
+    let bestDist = Infinity;
+    for (const candidate of pool) {
+      const d = Math.abs(midi - candidate);
+      if (d < bestDist) {
+        bestDist = d;
+        closestTarget = candidate;
+      }
+    }
+    const missHint: BlindMissHint = {
+      semitoneDelta: midi - closestTarget,
+      whiteKeyDelta: signedWhiteKeyDelta(closestTarget, midi),
+      targetIsBlack: isBlackKeyMidi(closestTarget),
+      playedIsBlack: isBlackKeyMidi(midi),
+    };
 
     const nextMistakes = state.mistakesByStep.map((arr, idx) =>
       idx === state.cursor ? [...arr, midi] : arr,
@@ -184,6 +258,7 @@ export function advanceBlindStream(
       totalMistakes: state.totalMistakes + 1,
       lastOutcome: 'miss',
       lastMidi: midi,
+      lastMissHint: missHint,
     };
   }
 
@@ -191,16 +266,18 @@ export function advanceBlindStream(
   if (state.currentPickedMidis.includes(midi)) {
     return { ...state, lastOutcome: 'already-matched', lastMidi: midi };
   }
-  const { nextOnset, nextActive } = recordOnsetAndPress(state.cursor);
+  const { nextOnset, nextActive, nextVels } = recordOnsetAndPress(state.cursor);
   const nextPicked = [...state.currentPickedMidis, midi];
   if (nextPicked.length < targets.length) {
     return {
       ...state,
       currentPickedMidis: nextPicked,
       onsetMsByStep: nextOnset,
+      velocitiesByStep: nextVels,
       activePresses: nextActive,
       lastOutcome: 'partial',
       lastMidi: midi,
+      lastMissHint: null,
     };
   }
   const nextPlayed = state.playedByStep.map((arr, idx) =>
@@ -213,10 +290,12 @@ export function advanceBlindStream(
     currentPickedMidis: [],
     playedByStep: nextPlayed,
     onsetMsByStep: nextOnset,
+    velocitiesByStep: nextVels,
     activePresses: nextActive,
     completed: nextCursor >= state.steps.length,
     lastOutcome: 'recorded',
     lastMidi: midi,
+    lastMissHint: null,
   };
 }
 
@@ -456,6 +535,23 @@ export function summarizeBlindStream(
       ? Math.min(600, Math.round((totalNotes / (elapsedMs / 1000)) * 60))
       : null;
 
+  const allVels = state.velocitiesByStep.flat();
+  const hasRealDynamicVels = allVels.some((v) => v.velocity !== 80);
+  const meanVelocity =
+    allVels.length > 0 && hasRealDynamicVels
+      ? Math.round(allVels.reduce((s, v) => s + v.velocity, 0) / allVels.length)
+      : null;
+
+  const lhVels = allVels.filter((v) => v.hand === 'L').map((v) => v.velocity);
+  const rhVels = allVels.filter((v) => v.hand === 'R').map((v) => v.velocity);
+  let voicingBalance: BlindVoicingBalance | null = null;
+  if (hasRealDynamicVels && lhVels.length >= 3 && rhVels.length >= 3) {
+    const lhMean = lhVels.reduce((s, v) => s + v, 0) / lhVels.length;
+    const rhMean = rhVels.reduce((s, v) => s + v, 0) / rhVels.length;
+    const diff = rhMean - lhMean;
+    voicingBalance = diff >= 6 ? 'melody-clear' : diff >= -6 ? 'balanced' : 'bass-heavy';
+  }
+
   return {
     isCorrect,
     totalSteps,
@@ -464,6 +560,8 @@ export function summarizeBlindStream(
     totalMistakes,
     firstTryAccuracyPct,
     rhythmScorePct: scorePct,
+    meanVelocity,
+    voicingBalance,
     notesPerMinute,
     stepResults,
   };

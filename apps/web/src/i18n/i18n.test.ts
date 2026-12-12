@@ -225,6 +225,21 @@ describe('课程表与乐理数据的 key', () => {
         missing.push(`blindplay.tier.${tier}`);
       }
     }
+    for (const focus of ['lh', 'both', 'rh']) {
+      if (zh[`blindplay.handFocus.${focus}`] === undefined) {
+        missing.push(`blindplay.handFocus.${focus}`);
+      }
+    }
+    for (const voicing of ['melody-clear', 'balanced', 'bass-heavy']) {
+      if (zh[`blindplay.voicing.${voicing}`] === undefined) {
+        missing.push(`blindplay.voicing.${voicing}`);
+      }
+    }
+    for (const role of ['rh', 'lh', 'ignore']) {
+      if (zh[`module.blindplay.trackRole.${role}`] === undefined) {
+        missing.push(`module.blindplay.trackRole.${role}`);
+      }
+    }
     for (const scope of ['phrase', 'follow', 'full']) {
       if (zh[`blindplay.scope.${scope}`] === undefined) {
         missing.push(`blindplay.scope.${scope}`);

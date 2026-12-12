@@ -93,7 +93,7 @@ pnpm test     # 跑 i18n 门禁（vitest）
 | `sequence` | 逐槽填级数（和弦进行），填满自动提交 | 逐槽对错，给定提示槽不计入技能项 |
 | `melody` | 屏幕键盘（听写），弹满即提交 | 逐音对错，可「在键盘上显示」正确答案 |
 | `rank` | n 列档位梯（每列一个音，数字越大 = 音越高） | core 的判分器；反馈逐音给出「你填 / 正确 / 真实音高 / 与上一个音差几个半音」 |
-| `blindplay` | 窗口化流式盲盒槽 + 歌词提词器 + 琴上全息动态双手 Canvas 舞台（L1 引导、L1+ 首音锚定、L2 仅动态指法、L3 全隐），支持分句/跟弹/独奏三态、12 调实时移调、A-B 选段循环、柔和木鱼节拍器与 `.mid` 导入 | core 的 `planSongPhrase`、`planFullSong`、`planParsedPieceFull`、`parseMidiBytesToPiece` 与 `summarizeBlindStream`（含自适应节奏与时值评分）；反馈揭晓真实音名、指法、节奏标签、慢速回放及「单练此句 / 专练错句」 |
+| `blindplay` | 窗口化流式盲盒槽 + 歌词/结构提词器 + 琴上全息动态双手 Canvas 舞台（L1 引导、L1+ 首音锚定、L2 仅动态指法、L3 全隐），支持分句/跟弹/独奏、双手关 `左 \| 双 \| 右` 拆练自动伴奏、`0.6×–1.15×` 调速与自动提速、12 调实时移调、A-B 选段循环、指令踏板（按住踏板+A0..C♯1）、防蹭音过滤与点击热力图定位、多轨 `.mid` 导入选择器 | core 的 `planSongPhrase`、`planFullSong`、`planParsedPieceFull`、`describeAnchorTopography`、`inspectMidiBytes`、`parseMidiBytesToPiece` 与 `summarizeBlindStream`（含方向提示、节奏与声部平衡评估）；本地 `blindRecords` 持久化分段掌握与 PB；反馈揭晓真实音名、指法、节奏/声部标签、慢速回放及「单练此句 / 专练错句」 |
 | `test` | 六组五音排序，全部提交后统一反馈 | 单组调用core全对判分；每轮至少5/6组正确才通过，练满3轮且最近3轮2轮通过才完成关卡 |
 | `sing` | 听示范 → 留白自唱/自行弹回 → 重听校对 → 自评 | 练满6遍且最近6遍5遍自评唱准才完成；不录音、不检测音准，不是客观判唱 |
 

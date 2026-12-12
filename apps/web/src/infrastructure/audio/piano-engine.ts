@@ -151,38 +151,58 @@ export class PianoEngine {
     this.#timer = setTimeout(settle, Math.ceil((total + 0.25) * 1000));
 
     for (const event of events) {
-      const midis = event.midis ?? (event.midi === undefined ? [] : [event.midi]);
-      const vel = event.vel ?? 1;
-      for (const midi of midis) {
-        const { buffer, playbackRate } = samples.pick(midi - 60);
-        const source = samples.context.createBufferSource();
-        source.buffer = buffer;
-        source.playbackRate.value = playbackRate;
-
-        const gain = samples.context.createGain();
-        const noteStart = startAt + event.at;
-        const noteEnd = noteStart + event.dur;
-        const peak = Math.max(0.001, vel);
-        gain.gain.setValueAtTime(0, noteStart);
-        gain.gain.linearRampToValueAtTime(peak, noteStart + 0.01);
-        // 结尾做一个短淡出，避免采样被硬切造成咔哒声。
-        gain.gain.setValueAtTime(peak, Math.max(noteStart, noteEnd - 0.08));
-        gain.gain.linearRampToValueAtTime(0, noteEnd);
-
-        source.connect(gain).connect(this.#master ?? samples.context.destination);
-        source.start(noteStart);
-        source.stop(noteEnd);
-        source.onended = () => {
-          this.#active = this.#active.filter((item) => item !== source);
-          if (this.#active.length === 0) {
-            settle();
-          }
-        };
-        this.#active.push(source);
-      }
+      this.#scheduleEvent(samples, startAt, event, true);
     }
 
     await finished;
+  }
+
+  /** 叠加柔和伴奏事件（不中断当前正在发声的主旋律，供分手伴奏使用）。 */
+  overlayEvents(events: readonly PlaybackEvent[]): void {
+    const samples = this.#samples;
+    if (samples === null || events.length === 0) return;
+    this.unlock();
+    const startAt = samples.context.currentTime + 0.02;
+    for (const event of events) {
+      this.#scheduleEvent(samples, startAt, event, false);
+    }
+  }
+
+  #scheduleEvent(
+    samples: PianoSamples,
+    startAt: number,
+    event: PlaybackEvent,
+    trackActiveForSettle: boolean,
+  ): void {
+    const midis = event.midis ?? (event.midi === undefined ? [] : [event.midi]);
+    const vel = event.vel ?? 1;
+    for (const midi of midis) {
+      const { buffer, playbackRate } = samples.pick(midi - 60);
+      const source = samples.context.createBufferSource();
+      source.buffer = buffer;
+      source.playbackRate.value = playbackRate;
+
+      const gain = samples.context.createGain();
+      const noteStart = startAt + event.at;
+      const noteEnd = noteStart + event.dur;
+      const peak = Math.max(0.001, vel);
+      gain.gain.setValueAtTime(0, noteStart);
+      gain.gain.linearRampToValueAtTime(peak, noteStart + 0.01);
+      // 结尾做一个短淡出，避免采样被硬切造成咔哒声。
+      gain.gain.setValueAtTime(peak, Math.max(noteStart, noteEnd - 0.08));
+      gain.gain.linearRampToValueAtTime(0, noteEnd);
+
+      source.connect(gain).connect(this.#master ?? samples.context.destination);
+      source.start(noteStart);
+      source.stop(noteEnd);
+      source.onended = () => {
+        this.#active = this.#active.filter((item) => item !== source);
+        if (trackActiveForSettle && this.#active.length === 0) {
+          this.#settle?.();
+        }
+      };
+      this.#active.push(source);
+    }
   }
 
   /** 同步停掉所有正在发声的采样（换题、离开页面时用）。 */

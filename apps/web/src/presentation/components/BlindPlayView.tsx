@@ -18,11 +18,15 @@ import {
   type JSX,
 } from 'react';
 import {
+  describeAnchorTopography,
   effectiveBlindErrorMode,
   type BlindErrorMode,
   type BlindGuidanceTier,
+  type BlindHandFocus,
+  type BlindMissHint,
   type BlindStep,
   type BlindTimingTag,
+  type BlindVoicingBalance,
 } from '@yuegan/core';
 import { useT } from '../../i18n';
 import { midiName } from '../../i18n/domain-labels';
@@ -42,10 +46,39 @@ const TIERS: readonly { id: BlindGuidanceTier; labelKey: string }[] = [
   { id: 'blind', labelKey: 'blindplay.tier.blind' },
 ];
 
+const HAND_FOCUS_OPTIONS: readonly { id: BlindHandFocus; labelKey: string }[] = [
+  { id: 'lh', labelKey: 'blindplay.handFocus.lh' },
+  { id: 'both', labelKey: 'blindplay.handFocus.both' },
+  { id: 'rh', labelKey: 'blindplay.handFocus.rh' },
+];
+
+const TEMPO_OPTIONS: readonly Progress.BlindTempoScale[] = [0.6, 0.75, 0.9, 1, 1.15];
+
 const TRANSPOSE_OFFSETS = [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6] as const;
 
 function timingTagKey(tag: BlindTimingTag): string {
   return `blindplay.timing.${tag}`;
+}
+
+function voicingBalanceKey(balance: BlindVoicingBalance): string {
+  return `blindplay.voicing.${balance}`;
+}
+
+function formatMissDirection(
+  hint: BlindMissHint,
+  t: ReturnType<typeof useT>,
+): string {
+  if (hint.targetIsBlack && !hint.playedIsBlack && Math.abs(hint.semitoneDelta) <= 2) {
+    return t('blindplay.miss.needBlack');
+  }
+  if (!hint.targetIsBlack && hint.playedIsBlack && Math.abs(hint.semitoneDelta) <= 2) {
+    return t('blindplay.miss.needWhite');
+  }
+  const absWhite = Math.max(1, Math.abs(hint.whiteKeyDelta));
+  if (hint.semitoneDelta < 0) {
+    return t('blindplay.miss.tooLow', { n: absWhite });
+  }
+  return t('blindplay.miss.tooHigh', { n: absWhite });
 }
 
 /** 下排 17 半音钢琴键盘映射（Z S X D C V G B H N J M , L . ; /）。 */
@@ -148,12 +181,35 @@ export function BlindPlayAnswer({
   const [rangeEnd, setRangeEnd] = useState(
     () => question.phraseRange?.end ?? Math.max(0, question.totalPhrases - 1),
   );
+  const [cmdToast, setCmdToast] = useState<string | null>(null);
+  const cmdToastTimerRef = useRef<number | null>(null);
   const flashSeqRef = useRef(0);
   const pedalHeldRef = useRef(false);
   const pressedKeysRef = useRef(new Map<string, number>());
 
   const isMidiConnected = midiSnapshot.status === 'connected';
   const isFullStream = question.scope === 'follow' || question.scope === 'full';
+  const pieceRecord = Progress.getBlindPieceRecord(question.pieceId);
+
+  const showToast = useCallback((msg: string) => {
+    setCmdToast(msg);
+    if (cmdToastTimerRef.current !== null) {
+      window.clearTimeout(cmdToastTimerRef.current);
+    }
+    cmdToastTimerRef.current = window.setTimeout(() => {
+      cmdToastTimerRef.current = null;
+      setCmdToast(null);
+    }, 1500);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (cmdToastTimerRef.current !== null) {
+        window.clearTimeout(cmdToastTimerRef.current);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     void midiEngine.reconnectIfGranted();
@@ -235,7 +291,7 @@ export function BlindPlayAnswer({
   }, [session.state.blindEventSeq, stream]);
 
   const handleKeyInput = useCallback(
-    (midi: number, fromHardwareMidi: boolean) => {
+    (midi: number, fromHardwareMidi: boolean, velocity = 80) => {
       if (answered) return;
       if (!fromHardwareMidi || Progress.getState().settings.midiSoundMode === 'web-echo') {
         pianoEngine.unlock();
@@ -247,8 +303,8 @@ export function BlindPlayAnswer({
         errorMode === 'flow' ||
         (currStep !== undefined && currStep.notes.some((n) => n.midi === midi));
       flashSeqRef.current += 1;
-      setFlashKey({ midi, ok, seq: flashSeqRef.current });
-      session.pressBlindNote(midi);
+      setFlashKey({ midi, ok, seq: flashSeqRef.current, velocity });
+      session.pressBlindNote(midi, velocity);
     },
     [answered, errorMode, question.plan.steps, session, stream],
   );
@@ -261,8 +317,28 @@ export function BlindPlayAnswer({
   sessionRef.current = session;
   const handleKeyInputRef = useRef(handleKeyInput);
   handleKeyInputRef.current = handleKeyInput;
+  const liveCtxRef = useRef({
+    tier,
+    scope: question.scope,
+    pieceHands: question.pieceHands,
+    handFocus: question.handFocus,
+    tempoScale: question.tempoScale,
+    autoRamp: question.autoRamp,
+    t,
+    showToast,
+  });
+  liveCtxRef.current = {
+    tier,
+    scope: question.scope,
+    pieceHands: question.pieceHands,
+    handFocus: question.handFocus,
+    tempoScale: question.tempoScale,
+    autoRamp: question.autoRamp,
+    t,
+    showToast,
+  };
 
-  // 监听罗兰电钢琴 MIDI 输入（单例持久踏板手势控制器：跨结算态不丢失踩下状态）
+  // 监听罗兰电钢琴 MIDI 输入（单例持久踏板手势控制器 + 踏板按住+A0区组合命令 + 轻触防蹭滤波）
   useEffect(() => {
     const runAction = (action: ShortcutAction): void => {
       const s = sessionRef.current;
@@ -297,6 +373,47 @@ export function BlindPlayAnswer({
       }
       if (event.type !== 'noteon') return;
 
+      // 踏板组合指令：边踩住延音踏板边轻点极低音区 A0..C#1，全程免摸鼠标切换模式
+      if (pedalHeldRef.current && event.midi >= 21 && event.midi <= 25) {
+        pedalCtrl.onNoteOn();
+        const lc = liveCtxRef.current;
+        const s = sessionRef.current;
+        if (event.midi === 21) {
+          const tiers: readonly BlindGuidanceTier[] = ['guided', 'anchor', 'fingering', 'blind'];
+          const next = tiers[(tiers.indexOf(lc.tier) + 1) % tiers.length]!;
+          s.setBlindGuidance(next);
+          lc.showToast(lc.t('blindplay.toastCmd', { label: lc.t(`blindplay.tier.${next}`) }));
+        } else if (event.midi === 22) {
+          setMetronomeOn((prev) => {
+            const nextVal = !prev;
+            lc.showToast(
+              lc.t('blindplay.toastCmd', {
+                label: `${lc.t('blindplay.metronome')} ${lc.t(nextVal ? 'blindplay.tuner.on' : 'blindplay.tuner.off')}`,
+              }),
+            );
+            return nextVal;
+          });
+        } else if (event.midi === 23) {
+          const idx = TEMPO_OPTIONS.findIndex((v) => Math.abs(v - lc.tempoScale) < 0.02);
+          const nextTempo = TEMPO_OPTIONS[(idx + 1) % TEMPO_OPTIONS.length] ?? 1;
+          s.setBlindTempo(nextTempo, lc.autoRamp);
+          lc.showToast(lc.t('blindplay.toastCmd', { label: `${nextTempo}×` }));
+        } else if (event.midi === 24) {
+          const scopes: readonly BlindPracticeScope[] = ['phrase', 'follow', 'full'];
+          const nextScope = scopes[(scopes.indexOf(lc.scope) + 1) % scopes.length]!;
+          s.setBlindScope(nextScope);
+          lc.showToast(lc.t('blindplay.toastCmd', { label: lc.t(`blindplay.scope.${nextScope}`) }));
+        } else if (event.midi === 25 && lc.pieceHands === 'both') {
+          const focuses: readonly BlindHandFocus[] = ['both', 'rh', 'lh'];
+          const nextFocus = focuses[(focuses.indexOf(lc.handFocus) + 1) % focuses.length]!;
+          s.setBlindHandFocus(nextFocus);
+          lc.showToast(
+            lc.t('blindplay.toastCmd', { label: lc.t(`blindplay.handFocus.${nextFocus}`) }),
+          );
+        }
+        return;
+      }
+
       if (event.midi === curSettings.blindMidiHearNote) {
         runAction('hearNote');
         return;
@@ -319,8 +436,17 @@ export function BlindPlayAnswer({
         return;
       }
 
+      // 防蹭键幽灵音过滤：极轻力度（velocity <= 14）误擦到非目标邻键时忽略，保护真实盲摸手感与连击
+      const st = sessionRef.current.state.blindStream;
+      if (event.velocity > 0 && event.velocity <= 14 && st !== null && !st.completed) {
+        const curTargets = st.steps[st.cursor]?.notes ?? [];
+        if (!curTargets.some((n) => n.midi === event.midi)) {
+          return;
+        }
+      }
+
       pedalCtrl.onNoteOn();
-      handleKeyInputRef.current(event.midi, true);
+      handleKeyInputRef.current(event.midi, true, event.velocity);
     });
 
     return () => {
@@ -619,6 +745,24 @@ export function BlindPlayAnswer({
                   {rangeLabel} ▾
                 </button>
               ) : null}
+              {cursorStep === visibleStartStep && question.plan.anchors.length > 0 ? (
+                <span className="blind-topo-pill">
+                  {question.plan.anchors
+                    .map((anchor) => {
+                      const topo = describeAnchorTopography(anchor);
+                      const handShort =
+                        topo.hand === 'L' ? t('blindplay.handLeftShort') : t('blindplay.handRightShort');
+                      return topo.rootIsBlack
+                        ? t('blindplay.topoBlack', { hand: handShort, group: topo.blackGroup })
+                        : t('blindplay.topoWhite', {
+                            hand: handShort,
+                            group: topo.blackGroup,
+                            pos: topo.groupOffset + 1,
+                          });
+                    })
+                    .join(' · ')}
+                </span>
+              ) : null}
               {isFullStream && nextSegment !== null ? (
                 <span className="blind-hud-next">
                   {t('blindplay.nextPhrasePreview', { cue: nextSegment.cue })}
@@ -641,6 +785,21 @@ export function BlindPlayAnswer({
               ))}
             </div>
 
+            {question.pieceHands === 'both' ? (
+              <div className="blind-seg" role="group" aria-label={t('blindplay.handFocusLabel')}>
+                {HAND_FOCUS_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={question.handFocus === opt.id ? 'blind-seg-btn active' : 'blind-seg-btn'}
+                    onClick={() => session.setBlindHandFocus(opt.id)}
+                  >
+                    {t(opt.labelKey)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
             <select
               className="blind-select-key"
               aria-label={t('blindplay.transposeLabel')}
@@ -661,6 +820,35 @@ export function BlindPlayAnswer({
                   </option>
                 );
               })}
+            </select>
+
+            <select
+              className="blind-select-key"
+              aria-label={t('blindplay.tempoLabel')}
+              value={String(question.tempoScale)}
+              onChange={(e) => {
+                const raw = e.target.value;
+                if (raw === 'toggle-ramp') {
+                  session.setBlindTempo(
+                    question.tempoScale as Progress.BlindTempoScale,
+                    !question.autoRamp,
+                  );
+                } else {
+                  session.setBlindTempo(
+                    Number(raw) as Progress.BlindTempoScale,
+                    question.autoRamp,
+                  );
+                }
+              }}
+            >
+              {TEMPO_OPTIONS.map((spd) => (
+                <option key={spd} value={String(spd)}>
+                  {question.autoRamp ? `⚡${spd}×` : `${spd}×`}
+                </option>
+              ))}
+              <option value="toggle-ramp">
+                {question.autoRamp ? t('blindplay.tempoRampOn') : t('blindplay.tempoRampOff')}
+              </option>
             </select>
 
             <div className="blind-seg" role="group" aria-label={t('blindplay.tierLabel')}>
@@ -740,58 +928,53 @@ export function BlindPlayAnswer({
           </div>
         ) : null}
 
-        {question.scope === 'phrase' ? (
-          question.totalPhrases <= 12 ? (
-            <div className="blind-phrase-pills" role="group" aria-label={t('blindplay.phrasePicker')}>
-              {Array.from({ length: question.totalPhrases }, (_, idx) => (
+        {question.scope === 'phrase' && question.totalPhrases <= 12 ? (
+          <div className="blind-phrase-pills" role="group" aria-label={t('blindplay.phrasePicker')}>
+            {Array.from({ length: question.totalPhrases }, (_, idx) => {
+              const mastery = pieceRecord.phraseMastery[String(idx)];
+              const masteryCls =
+                mastery === 1 ? ' is-clean' : mastery === 0 ? ' is-missed' : '';
+              return (
                 <button
                   key={idx}
                   type="button"
-                  className={idx === question.phraseIndex ? 'blind-phrase-pill active' : 'blind-phrase-pill'}
-                  onClick={() => session.selectBlindPhrase(idx)}
+                  className={
+                    (idx === question.phraseIndex ? 'blind-phrase-pill active' : 'blind-phrase-pill') +
+                    masteryCls
+                  }
+                  onClick={() => session.jumpBlindToPhrase(idx)}
                 >
                   {idx + 1}
                 </button>
-              ))}
-            </div>
-          ) : (
-            <div className="blind-phrase-jump" role="group" aria-label={t('blindplay.phrasePicker')}>
-              <button
-                type="button"
-                className="blind-phrase-pill"
-                aria-label={t('blindplay.prevPhrase')}
-                onClick={() =>
-                  session.selectBlindPhrase(
-                    (question.phraseIndex - 1 + question.totalPhrases) % question.totalPhrases,
-                  )
-                }
-              >
-                ‹
-              </button>
-              <select
-                className="blind-phrase-select"
-                value={question.phraseIndex}
-                aria-label={t('blindplay.phrasePicker')}
-                onChange={(e) => session.selectBlindPhrase(Number(e.target.value))}
-              >
-                {question.segments.map((seg) => (
-                  <option key={seg.phraseIndex} value={seg.phraseIndex}>
-                    {seg.phraseIndex + 1}/{question.totalPhrases} · {seg.cue}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="blind-phrase-pill"
-                aria-label={t('blindplay.nextPhrase')}
-                onClick={() =>
-                  session.selectBlindPhrase((question.phraseIndex + 1) % question.totalPhrases)
-                }
-              >
-                ›
-              </button>
-            </div>
-          )
+              );
+            })}
+          </div>
+        ) : question.totalPhrases > 1 ? (
+          <div className="blind-heatmap-bar" role="group" aria-label={t('blindplay.heatmapLabel')}>
+            {Array.from({ length: question.totalPhrases }, (_, idx) => {
+              const mastery = pieceRecord.phraseMastery[String(idx)];
+              const activeIdx = isFullStream
+                ? (currentSegment?.phraseIndex ?? activeSegmentIndex)
+                : question.phraseIndex;
+              const cls = ['blind-heatmap-cell'];
+              if (idx === activeIdx) cls.push('is-active');
+              if (mastery === 1) cls.push('is-clean');
+              else if (mastery === 0) cls.push('is-missed');
+              const cue =
+                question.segments.find((s) => s.phraseIndex === idx)?.cue ??
+                t('blindplay.phraseCounter', { n: idx + 1, total: question.totalPhrases });
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  className={cls.join(' ')}
+                  title={`${idx + 1}/${question.totalPhrases} · ${cue}`}
+                  aria-label={`${idx + 1}/${question.totalPhrases}`}
+                  onClick={() => session.jumpBlindToPhrase(idx)}
+                />
+              );
+            })}
+          </div>
         ) : (
           <div className="blind-song-progress" aria-hidden="true">
             <div className="blind-song-progress-bar" style={{ width: `${songProgressPct}%` }} />
@@ -849,7 +1032,17 @@ export function BlindPlayAnswer({
                     </div>
                   )}
                   {isCurrent && stream !== null && stream.currentMatchedMidis.length > 0 ? (
-                    <span className="bs-partial-tag">1/2</span>
+                    <span className="bs-partial-tag">
+                      {stream.currentMatchedMidis.length}/{step.notes.length}
+                    </span>
+                  ) : null}
+                  {isCurrent &&
+                  stream !== null &&
+                  stream.lastOutcome === 'miss' &&
+                  stream.lastMissHint !== null ? (
+                    <span className="bs-miss-hint">
+                      {formatMissDirection(stream.lastMissHint, t)}
+                    </span>
                   ) : null}
                 </div>
               );
@@ -1030,6 +1223,12 @@ export function BlindPlayAnswer({
           ) : null}
         </div>
       ) : null}
+
+      {cmdToast !== null ? (
+        <div className="blind-cmd-toast" role="status" aria-live="polite">
+          {cmdToast}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1117,6 +1316,7 @@ export function BlindPlayFeedback({
         {summary.rhythmScorePct !== null
           ? ` · ${t('blindplay.rhythmSummary', { pct: summary.rhythmScorePct })}`
           : ''}
+        {summary.voicingBalance !== null ? ` · ${t(voicingBalanceKey(summary.voicingBalance))}` : ''}
       </div>
 
       {isFullStream ? (

@@ -1227,6 +1227,45 @@ button.blind-midi-pill:hover {
   margin-bottom: 0.75rem;
 }
 
+.blind-midi-track-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-bottom: 0.85rem;
+  padding: 0.75rem 0.9rem;
+}
+.bmtp-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+.bmtp-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.bmtp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.bmtp-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.32rem 0.55rem;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.bmtp-name {
+  font-size: 0.82rem;
+}
+
 .custom-midi-row {
   align-items: center;
 }
@@ -1316,6 +1355,22 @@ button.blind-midi-pill:hover {
 }
 @media (prefers-reduced-motion: reduce) {
   .blind-slot.is-shake { animation: none; }
+}
+.bs-miss-hint {
+  position: absolute;
+  top: -18px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  pointer-events: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(239, 68, 68, 0.55);
+  color: #fca5a5;
+  z-index: 4;
 }
 
 .bs-dots {
@@ -1472,6 +1527,70 @@ button.blind-midi-pill:hover {
   background: var(--mc, var(--accent));
   border-color: transparent;
   color: #0b0e14;
+}
+.blind-phrase-pill.is-clean:not(.active) {
+  border-color: rgba(34, 197, 94, 0.55);
+  color: #86efac;
+}
+.blind-phrase-pill.is-missed:not(.active) {
+  border-color: rgba(245, 158, 11, 0.6);
+  color: #fcd34d;
+}
+.blind-topo-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
+  white-space: nowrap;
+}
+.blind-heatmap-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  height: 8px;
+  margin-top: 2px;
+}
+.blind-heatmap-cell {
+  flex: 1 1 0;
+  min-width: 3px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: transform 0.12s, background 0.12s;
+}
+.blind-heatmap-cell:hover {
+  filter: brightness(1.25);
+}
+.blind-heatmap-cell.is-clean {
+  background: rgba(34, 197, 94, 0.65);
+}
+.blind-heatmap-cell.is-missed {
+  background: rgba(245, 158, 11, 0.72);
+}
+.blind-heatmap-cell.is-active {
+  background: var(--mc, var(--accent));
+  transform: scaleY(1.35);
+}
+.blind-cmd-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  padding: 0.42rem 0.78rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid var(--mc, var(--accent));
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+  pointer-events: none;
 }
 
 /* ── 琴上写实动态双手舞台 ── */

@@ -23,6 +23,21 @@ export type Hand = 'L' | 'R';
 export type Finger = 1 | 2 | 3 | 4 | 5;
 export type FingerGesture = 'home' | 'black' | 'stretch' | 'cross';
 export type BlackKeyGroup = 2 | 3;
+export type BlindHandFocus = 'both' | 'rh' | 'lh';
+
+export interface AnchorTopography {
+  readonly hand: Hand;
+  readonly blackGroup: BlackKeyGroup;
+  readonly groupOffset: number;
+  readonly rootIsBlack: boolean;
+}
+
+export interface AccompanyNoteEvent {
+  readonly target: FingerNoteTarget;
+  /** 相对所属主步起点的八分音符偏移拍数（0 = 同时发声，> 0 = 补间伴奏步）。 */
+  readonly offsetBeats: number;
+  readonly durBeats: number;
+}
 
 export interface HandAnchor {
   readonly hand: Hand;
@@ -43,10 +58,12 @@ export interface FingerNoteTarget {
 }
 
 export interface BlindStep {
-  /** 单音步长 1；双手齐奏步长 2，固定按 [左手低音, 右手旋律] 排序。 */
+  /** 单音步长 1；双手齐奏或扩展和弦步按左手→右手排列。 */
   readonly notes: readonly FingerNoteTarget[];
   /** 可选节拍时长（八分音符拍数），用于真实曲谱播放与手指同步。 */
   readonly durBeats?: number;
+  /** 单手分手练（handFocus = 'rh' | 'lh'）时由系统代弹的对侧伴奏音。 */
+  readonly accompany?: readonly AccompanyNoteEvent[];
 }
 
 export type BlindPhraseMode =
@@ -72,6 +89,9 @@ export interface BlindPhrasePlan {
   readonly anchors: readonly HandAnchor[];
   readonly steps: readonly BlindStep[];
   readonly keyRange: readonly [number, number];
+  /** 分手模式下落在首个主手音之前的引导伴奏。 */
+  readonly leadInAccompany?: readonly AccompanyNoteEvent[];
+  readonly pieceHands?: 'rh' | 'lh' | 'both';
 }
 
 const FINGERS: readonly Finger[] = [1, 2, 3, 4, 5];
@@ -106,6 +126,16 @@ export function buildHandAnchor(hand: Hand, rootMidi: number, spanSemitones = 7)
     highMidi: rootMidi + spanSemitones,
     blackGroup,
     groupOffset,
+  };
+}
+
+/** 提取纯几何黑键组触觉路标（不含音名，不泄音高）。 */
+export function describeAnchorTopography(anchor: HandAnchor): AnchorTopography {
+  return {
+    hand: anchor.hand,
+    blackGroup: anchor.blackGroup,
+    groupOffset: anchor.groupOffset,
+    rootIsBlack: isBlackMidi(anchor.rootMidi),
   };
 }
 
@@ -569,6 +599,8 @@ export interface SongPlanOptions {
   readonly endPhrase?: number;
   /** 指定要串练的句号子集（如错句特训）。 */
   readonly phraseIndices?: readonly number[];
+  /** 双手编配的分手练习焦点（both=双手合奏，rh=弹右手+系统代弹左手伴奏，lh=反之）。 */
+  readonly handFocus?: BlindHandFocus;
 }
 
 interface PiecePlanSource {
@@ -606,11 +638,45 @@ function sourceFromParsedMidi(piece: ParsedMidiPiece): PiecePlanSource {
   };
 }
 
+function assignChordExtras(
+  hand: Hand,
+  primary: FingerNoteTarget,
+  extraMidis: readonly number[] | undefined,
+): FingerNoteTarget[] {
+  if (extraMidis === undefined || extraMidis.length === 0) {
+    return [primary];
+  }
+  const used = new Set<Finger>([primary.finger]);
+  const extras: FingerNoteTarget[] = [];
+  for (const raw of extraMidis) {
+    const midi = clampToPianoStage(raw);
+    if (midi === primary.midi || extras.some((e) => e.midi === midi)) continue;
+    const free = FINGERS.filter((f) => !used.has(f));
+    if (free.length === 0) break;
+    const diff = midi - primary.midi;
+    const wantHigherFinger = hand === 'R' ? diff > 0 : diff < 0;
+    const preferred = free.filter((f) =>
+      wantHigherFinger ? f > primary.finger : f < primary.finger,
+    );
+    const pool = preferred.length > 0 ? preferred : free;
+    const chosen = pool[0] as Finger;
+    used.add(chosen);
+    extras.push({
+      midi,
+      hand,
+      finger: chosen,
+      gesture: isBlackMidi(midi) ? 'black' : 'home',
+    });
+  }
+  return [primary, ...extras].sort((a, b) => a.midi - b.midi);
+}
+
 /** 对整组乐句整体平移调性与八度归位（绝不破坏 lh < rh 相对音高），并执行跨句全局指法动态规划。 */
 function solvePieceSequence(
   source: PiecePlanSource,
   selectedPhraseIndices: readonly number[],
   transposeSemitones = 0,
+  handFocus: BlindHandFocus = 'both',
 ): FullSongPlan {
   const phrases = source.phrases;
   const indices =
@@ -631,6 +697,16 @@ function solvePieceSequence(
       }
       if (step.rh !== undefined) {
         const m = baseShifted + step.rh;
+        if (m < rawMin) rawMin = m;
+        if (m > rawMax) rawMax = m;
+      }
+      for (const ex of step.lhExtra ?? []) {
+        const m = baseShifted + ex;
+        if (m < rawMin) rawMin = m;
+        if (m > rawMax) rawMax = m;
+      }
+      for (const ex of step.rhExtra ?? []) {
+        const m = baseShifted + ex;
         if (m < rawMin) rawMin = m;
         if (m > rawMax) rawMax = m;
       }
@@ -662,6 +738,8 @@ function solvePieceSequence(
   interface StepSlotRef {
     readonly lhIdx?: number;
     readonly rhIdx?: number;
+    readonly lhExtras?: readonly number[];
+    readonly rhExtras?: readonly number[];
     readonly durBeats: number;
   }
   const slotRefs: StepSlotRef[] = [];
@@ -692,6 +770,12 @@ function solvePieceSequence(
       slotRefs.push({
         ...(lhIdx === undefined ? {} : { lhIdx }),
         ...(rhIdx === undefined ? {} : { rhIdx }),
+        ...(step.lhExtra === undefined
+          ? {}
+          : { lhExtras: step.lhExtra.map((x) => effectiveKeyRoot + x) }),
+        ...(step.rhExtra === undefined
+          ? {}
+          : { rhExtras: step.rhExtra.map((x) => effectiveKeyRoot + x) }),
         durBeats: step.durBeats,
       });
     }
@@ -726,13 +810,13 @@ function solvePieceSequence(
     phraseBreakIndices: rhBreaks,
   });
 
-  const allSteps: BlindStep[] = slotRefs.map((ref) => {
+  const baseSteps: BlindStep[] = slotRefs.map((ref) => {
     const notes: FingerNoteTarget[] = [];
     if (ref.lhIdx !== undefined) {
-      notes.push(lhTargets[ref.lhIdx] as FingerNoteTarget);
+      notes.push(...assignChordExtras('L', lhTargets[ref.lhIdx] as FingerNoteTarget, ref.lhExtras));
     }
     if (ref.rhIdx !== undefined) {
-      notes.push(rhTargets[ref.rhIdx] as FingerNoteTarget);
+      notes.push(...assignChordExtras('R', rhTargets[ref.rhIdx] as FingerNoteTarget, ref.rhExtras));
     }
     return { notes, durBeats: ref.durBeats };
   });
@@ -747,9 +831,90 @@ function solvePieceSequence(
     anchors.push(buildHandAnchor('R', rhRoot, rhSpan));
   }
 
-  const [rawLo, rawHi] = rangeFromSteps(allSteps);
+  const [rawLo, rawHi] = rangeFromSteps(baseSteps);
   const lo = Math.max(36, rawLo - 1);
   const hi = Math.min(84, Math.max(rawHi + 1, lo + 14));
+
+  // 双手编配支持「先分手、再合手」：保持同一套指法规划，另一手折叠为实时跟弹伴奏
+  if (source.hands === 'both' && handFocus !== 'both') {
+    const wantHand: Hand = handFocus === 'rh' ? 'R' : 'L';
+    interface MutableFocusedStep {
+      readonly notes: FingerNoteTarget[];
+      durBeats: number;
+      readonly accompany: AccompanyNoteEvent[];
+    }
+    const focusedSteps: MutableFocusedStep[] = [];
+    const leadInAccompany: AccompanyNoteEvent[] = [];
+    let leadOffset = 0;
+    const focusedSegments: FullSongSegment[] = [];
+
+    for (const seg of segments) {
+      const segStart = focusedSteps.length;
+      for (let i = seg.startStep; i < seg.endStep; i += 1) {
+        const s = baseSteps[i]!;
+        const dur = s.durBeats ?? 1;
+        const mine = s.notes.filter((n) => n.hand === wantHand);
+        const other = s.notes.filter((n) => n.hand !== wantHand);
+        if (mine.length > 0) {
+          focusedSteps.push({
+            notes: mine,
+            durBeats: dur,
+            accompany: other.map((target) => ({
+              target,
+              offsetBeats: 0,
+              durBeats: dur,
+            })),
+          });
+        } else if (other.length > 0) {
+          if (focusedSteps.length === 0) {
+            for (const target of other) {
+              leadInAccompany.push({
+                target,
+                offsetBeats: leadOffset,
+                durBeats: dur,
+              });
+            }
+            leadOffset += dur;
+          } else {
+            const prev = focusedSteps[focusedSteps.length - 1]!;
+            const offset = prev.durBeats;
+            for (const target of other) {
+              prev.accompany.push({
+                target,
+                offsetBeats: offset,
+                durBeats: dur,
+              });
+            }
+            prev.durBeats += dur;
+          }
+        }
+      }
+      if (focusedSteps.length > segStart) {
+        focusedSegments.push({
+          phraseId: seg.phraseId,
+          phraseIndex: seg.phraseIndex,
+          startStep: segStart,
+          endStep: focusedSteps.length,
+        });
+      }
+    }
+
+    if (focusedSteps.length > 0 && focusedSegments.length > 0) {
+      const focusedAnchors = anchors.filter((a) => a.hand === wantHand);
+      return {
+        pieceId: source.id,
+        songId: source.songId,
+        totalPhrases: source.phrases.length,
+        segments: focusedSegments,
+        keyRoot: effectiveKeyRoot,
+        anchors: focusedAnchors.length > 0 ? focusedAnchors : anchors,
+        steps: focusedSteps,
+        keyRange: [lo, hi],
+        ...(leadInAccompany.length > 0 ? { leadInAccompany } : {}),
+        pieceHands: source.hands,
+      };
+    }
+  }
 
   return {
     pieceId: source.id,
@@ -758,8 +923,9 @@ function solvePieceSequence(
     segments,
     keyRoot: effectiveKeyRoot,
     anchors,
-    steps: allSteps,
+    steps: baseSteps,
     keyRange: [lo, hi],
+    pieceHands: source.hands,
   };
 }
 
@@ -777,11 +943,11 @@ function resolveSelectedIndices(total: number, options?: SongPlanOptions): numbe
   return list;
 }
 
-/** 按真实钢琴曲谱编配与分句索引规划指法、手位与演奏节拍（支持 12 调移调）。 */
+/** 按真实钢琴曲谱编配与分句索引规划指法、手位与演奏节拍（支持 12 调移调与分手伴奏）。 */
 export function planSongPhrase(
   pieceId: string,
   phraseIndex: number,
-  options?: Pick<SongPlanOptions, 'transposeSemitones'>,
+  options?: Pick<SongPlanOptions, 'transposeSemitones' | 'handFocus'>,
 ): SongPhrasePlan {
   const source = sourceFromBuiltInPiece(pieceId);
   return planSourcePhrase(source, phraseIndex, options);
@@ -791,14 +957,19 @@ export function planSongPhrase(
 export function planFullSong(pieceId: string, options?: SongPlanOptions): FullSongPlan {
   const source = sourceFromBuiltInPiece(pieceId);
   const indices = resolveSelectedIndices(source.phrases.length, options);
-  return solvePieceSequence(source, indices, options?.transposeSemitones ?? 0);
+  return solvePieceSequence(
+    source,
+    indices,
+    options?.transposeSemitones ?? 0,
+    options?.handFocus ?? 'both',
+  );
 }
 
 /** 为导入的外部 `.mid` 曲目规划单句练习。 */
 export function planParsedPiecePhrase(
   piece: ParsedMidiPiece,
   phraseIndex: number,
-  options?: Pick<SongPlanOptions, 'transposeSemitones'>,
+  options?: Pick<SongPlanOptions, 'transposeSemitones' | 'handFocus'>,
 ): SongPhrasePlan {
   const source = sourceFromParsedMidi(piece);
   return planSourcePhrase(source, phraseIndex, options);
@@ -811,17 +982,27 @@ export function planParsedPieceFull(
 ): FullSongPlan {
   const source = sourceFromParsedMidi(piece);
   const indices = resolveSelectedIndices(source.phrases.length, options);
-  return solvePieceSequence(source, indices, options?.transposeSemitones ?? 0);
+  return solvePieceSequence(
+    source,
+    indices,
+    options?.transposeSemitones ?? 0,
+    options?.handFocus ?? 'both',
+  );
 }
 
 function planSourcePhrase(
   source: PiecePlanSource,
   phraseIndex: number,
-  options?: Pick<SongPlanOptions, 'transposeSemitones'>,
+  options?: Pick<SongPlanOptions, 'transposeSemitones' | 'handFocus'>,
 ): SongPhrasePlan {
   const totalPhrases = source.phrases.length;
   const safeIdx = ((phraseIndex % totalPhrases) + totalPhrases) % totalPhrases;
-  const solved = solvePieceSequence(source, [safeIdx], options?.transposeSemitones ?? 0);
+  const solved = solvePieceSequence(
+    source,
+    [safeIdx],
+    options?.transposeSemitones ?? 0,
+    options?.handFocus ?? 'both',
+  );
   const phrase = source.phrases[safeIdx]!;
   return {
     pieceId: solved.pieceId,
@@ -833,5 +1014,7 @@ function planSourcePhrase(
     anchors: solved.anchors,
     steps: solved.steps,
     keyRange: solved.keyRange,
+    ...(solved.leadInAccompany === undefined ? {} : { leadInAccompany: solved.leadInAccompany }),
+    ...(solved.pieceHands === undefined ? {} : { pieceHands: solved.pieceHands }),
   };
 }

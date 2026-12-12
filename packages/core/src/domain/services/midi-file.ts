@@ -18,10 +18,41 @@ export interface ParsedMidiPiece {
   readonly estimatedBpm: number;
 }
 
+export interface MidiTrackInfo {
+  readonly trackIndex: number;
+  readonly name: string;
+  readonly noteCount: number;
+  readonly minMidi: number;
+  readonly maxMidi: number;
+  readonly medianMidi: number;
+  readonly suggestedRole: 'rh' | 'lh';
+}
+
+export interface MidiInspection {
+  readonly format: number;
+  readonly trackCount: number;
+  readonly estimatedBpm: number;
+  readonly tracks: readonly MidiTrackInfo[];
+}
+
+export interface MidiParseOptions {
+  readonly id?: string;
+  readonly rhTracks?: readonly number[];
+  readonly lhTracks?: readonly number[];
+  readonly richChords?: boolean;
+}
+
 interface RawNoteEvent {
   readonly startTick: number;
   readonly endTick: number;
   readonly midi: number;
+  readonly trackIndex: number;
+}
+
+interface ParsedTrackInternal {
+  readonly trackIndex: number;
+  readonly name: string;
+  readonly notes: RawNoteEvent[];
 }
 
 class ByteReader {
@@ -96,10 +127,29 @@ class ByteReader {
   }
 }
 
-export function parseMidiBytesToPiece(
-  bytes: Uint8Array,
-  id = 'custom-midi',
-): ParsedMidiPiece {
+function sanitizeTrackName(bytes: readonly number[]): string {
+  let out = '';
+  for (const b of bytes) {
+    if (b >= 32 && b < 127) {
+      out += String.fromCharCode(b);
+    }
+  }
+  return out.trim();
+}
+
+function medianOf(nums: readonly number[]): number {
+  if (nums.length === 0) return 60;
+  const sorted = [...nums].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? 60;
+}
+
+function decodeMidiTracks(bytes: Uint8Array): {
+  readonly format: number;
+  readonly trackCount: number;
+  readonly tpq: number;
+  readonly estimatedBpm: number;
+  readonly tracks: ParsedTrackInternal[];
+} {
   if (bytes.length < 14) {
     throw new Error('不是有效的标准 MIDI 文件（文件过短）');
   }
@@ -112,8 +162,7 @@ export function parseMidiBytesToPiece(
   if (headerLen < 6) {
     throw new Error('MIDI 文件头长度非法');
   }
-  const _format = reader.readU16BE();
-  void _format;
+  const format = reader.readU16BE();
   const trackCount = reader.readU16BE();
   const division = reader.readU16BE();
   const tpq = (division & 0x8000) === 0 && division > 0 ? division : 480;
@@ -121,7 +170,7 @@ export function parseMidiBytesToPiece(
     reader.skip(headerLen - 6);
   }
 
-  const notes: RawNoteEvent[] = [];
+  const tracks: ParsedTrackInternal[] = [];
   let tempoUsPerQuarter = 500_000;
 
   for (let tr = 0; tr < trackCount && reader.remaining >= 8; tr += 1) {
@@ -135,7 +184,9 @@ export function parseMidiBytesToPiece(
 
     let absTick = 0;
     let runningStatus = 0;
+    let trackName = '';
     const active = new Map<string, number>();
+    const notes: RawNoteEvent[] = [];
 
     while (reader.offset < trackEnd) {
       const delta = reader.readVlq();
@@ -164,6 +215,14 @@ export function parseMidiBytesToPiece(
           const b3 = reader.readU8();
           const us = (b1 << 16) | (b2 << 8) | b3;
           if (us > 10_000) tempoUsPerQuarter = us;
+        } else if (metaType === 0x03 && metaLen > 0 && trackName === '') {
+          const nameBytes: number[] = [];
+          const count = Math.min(metaLen, reader.remaining, trackEnd - reader.offset);
+          for (let k = 0; k < count; k += 1) {
+            nameBytes.push(reader.readU8());
+          }
+          trackName = sanitizeTrackName(nameBytes);
+          if (metaLen > count) reader.skip(metaLen - count);
         } else {
           reader.skip(metaLen);
         }
@@ -204,6 +263,7 @@ export function parseMidiBytesToPiece(
             startTick,
             endTick: Math.max(startTick + Math.round(tpq / 4), absTick),
             midi: d1,
+            trackIndex: tr,
           });
         }
       }
@@ -216,10 +276,77 @@ export function parseMidiBytesToPiece(
         startTick,
         endTick: Math.max(startTick + tpq, absTick),
         midi,
+        trackIndex: tr,
       });
     }
 
+    tracks.push({ trackIndex: tr, name: trackName, notes });
     reader.seek(trackEnd);
+  }
+
+  const estimatedBpm = Math.max(40, Math.min(200, Math.round(60_000_000 / tempoUsPerQuarter)));
+  return { format, trackCount, tpq, estimatedBpm, tracks };
+}
+
+/** 预览 `.mid` 文件内各音轨的音域分布与推荐左右手分配，用于多轨导入前筛选。 */
+export function inspectMidiBytes(bytes: Uint8Array): MidiInspection {
+  const decoded = decodeMidiTracks(bytes);
+  const infos: MidiTrackInfo[] = [];
+  for (const tr of decoded.tracks) {
+    if (tr.notes.length === 0) continue;
+    let minMidi = Infinity;
+    let maxMidi = -Infinity;
+    const pitches: number[] = [];
+    for (const n of tr.notes) {
+      if (n.midi < minMidi) minMidi = n.midi;
+      if (n.midi > maxMidi) maxMidi = n.midi;
+      pitches.push(n.midi);
+    }
+    const medianMidi = medianOf(pitches);
+    infos.push({
+      trackIndex: tr.trackIndex,
+      name: tr.name,
+      noteCount: tr.notes.length,
+      minMidi,
+      maxMidi,
+      medianMidi,
+      suggestedRole: medianMidi < 57 ? 'lh' : 'rh',
+    });
+  }
+  return {
+    format: decoded.format,
+    trackCount: decoded.trackCount,
+    estimatedBpm: decoded.estimatedBpm,
+    tracks: infos,
+  };
+}
+
+export function parseMidiBytesToPiece(
+  bytes: Uint8Array,
+  idOrOptions?: string | MidiParseOptions,
+): ParsedMidiPiece {
+  const opts: MidiParseOptions =
+    typeof idOrOptions === 'string'
+      ? { id: idOrOptions }
+      : (idOrOptions ?? {});
+  const id = opts.id ?? 'custom-midi';
+  const hasExplicitTracks = opts.rhTracks !== undefined || opts.lhTracks !== undefined;
+  const rhTrackSet = new Set(opts.rhTracks ?? []);
+  const lhTrackSet = new Set(opts.lhTracks ?? []);
+  const richChords = opts.richChords === true;
+
+  const decoded = decodeMidiTracks(bytes);
+  const tpq = decoded.tpq;
+  const notes: RawNoteEvent[] = [];
+  for (const tr of decoded.tracks) {
+    if (
+      hasExplicitTracks &&
+      !rhTrackSet.has(tr.trackIndex) &&
+      !lhTrackSet.has(tr.trackIndex)
+    ) {
+      continue;
+    }
+    notes.push(...tr.notes);
   }
 
   if (notes.length === 0) {
@@ -230,16 +357,24 @@ export function parseMidiBytesToPiece(
 
   // 将同时击键聚合成步（容差 1/6 拍，应对真人弹奏微小不同步）
   const chordTolerance = Math.max(1, Math.round(tpq / 6));
-  const groups: { startTick: number; endTick: number; midis: number[] }[] = [];
+  const groups: {
+    startTick: number;
+    endTick: number;
+    notes: { midi: number; trackIndex: number }[];
+  }[] = [];
   for (const note of notes) {
     const last = groups[groups.length - 1];
     if (last !== undefined && note.startTick - last.startTick <= chordTolerance) {
-      last.midis.push(note.midi);
+      last.notes.push({ midi: note.midi, trackIndex: note.trackIndex });
       if (note.endTick > last.endTick) {
         last.endTick = note.endTick;
       }
     } else {
-      groups.push({ startTick: note.startTick, endTick: note.endTick, midis: [note.midi] });
+      groups.push({
+        startTick: note.startTick,
+        endTick: note.endTick,
+        notes: [{ midi: note.midi, trackIndex: note.trackIndex }],
+      });
     }
   }
 
@@ -247,7 +382,7 @@ export function parseMidiBytesToPiece(
   const boundedGroups = groups.slice(0, MAX_GROUPS);
 
   // 先做中位八度移位让整体接近 C4(60)
-  const allPitches = boundedGroups.flatMap((g) => g.midis).sort((a, b) => a - b);
+  const allPitches = boundedGroups.flatMap((g) => g.notes.map((n) => n.midi)).sort((a, b) => a - b);
   const median = allPitches[Math.floor(allPitches.length / 2)] ?? 60;
   const baseOctShift = Math.round((60 - median) / 12) * 12;
 
@@ -263,6 +398,8 @@ export function parseMidiBytesToPiece(
     readonly durBeats: number;
     readonly lh?: number;
     readonly rh?: number;
+    readonly lhExtra?: readonly number[];
+    readonly rhExtra?: readonly number[];
   }
 
   const rawSteps: RawStep[] = [];
@@ -272,9 +409,6 @@ export function parseMidiBytesToPiece(
   for (let i = 0; i < boundedGroups.length; i += 1) {
     const g = boundedGroups[i]!;
     const nextGroup = boundedGroups[i + 1];
-    const uniqueSorted = [...new Set(g.midis.map(normalizeOne))].sort((a, b) => a - b);
-    const highest = uniqueSorted[uniqueSorted.length - 1] as number;
-    const lowest = uniqueSorted[0] as number;
 
     const spanTicks =
       nextGroup !== undefined
@@ -283,14 +417,86 @@ export function parseMidiBytesToPiece(
     const eighthBeats = Math.round(((spanTicks / tpq) * 2) * 2) / 2;
     const durBeats = Math.max(0.5, Math.min(4, eighthBeats > 0 ? eighthBeats : 1));
 
+    if (hasExplicitTracks) {
+      const rhRaw = [
+        ...new Set(
+          g.notes.filter((n) => rhTrackSet.has(n.trackIndex)).map((n) => normalizeOne(n.midi)),
+        ),
+      ].sort((a, b) => b - a);
+      const lhRaw = [
+        ...new Set(
+          g.notes.filter((n) => lhTrackSet.has(n.trackIndex)).map((n) => normalizeOne(n.midi)),
+        ),
+      ].sort((a, b) => a - b);
+
+      const rhPrimary = rhRaw[0];
+      let lhPrimary = lhRaw[0];
+      if (rhPrimary !== undefined && lhPrimary !== undefined && lhPrimary >= rhPrimary) {
+        lhPrimary = undefined;
+      }
+
+      const rhExtras =
+        richChords && rhPrimary !== undefined
+          ? rhRaw
+              .slice(1)
+              .filter(
+                (m) =>
+                  m < rhPrimary &&
+                  rhPrimary - m <= 10 &&
+                  (lhPrimary === undefined || m > lhPrimary),
+              )
+              .slice(0, 2)
+              .map((m) => m - 60)
+          : [];
+      const lhExtras =
+        richChords && lhPrimary !== undefined
+          ? lhRaw
+              .slice(1)
+              .filter(
+                (m) =>
+                  m > lhPrimary &&
+                  m - lhPrimary <= 10 &&
+                  (rhPrimary === undefined || m < rhPrimary),
+              )
+              .slice(0, 2)
+              .map((m) => m - 60)
+          : [];
+
+      if (rhPrimary !== undefined || lhPrimary !== undefined) {
+        if (lhPrimary !== undefined) hasLh = true;
+        if (rhPrimary !== undefined) hasRh = true;
+        rawSteps.push({
+          startTick: g.startTick,
+          durBeats,
+          ...(lhPrimary === undefined ? {} : { lh: lhPrimary - 60 }),
+          ...(rhPrimary === undefined ? {} : { rh: rhPrimary - 60 }),
+          ...(lhExtras.length === 0 ? {} : { lhExtra: lhExtras }),
+          ...(rhExtras.length === 0 ? {} : { rhExtra: rhExtras }),
+        });
+      }
+      continue;
+    }
+
+    const uniqueSorted = [...new Set(g.notes.map((n) => normalizeOne(n.midi)))].sort((a, b) => a - b);
+    const highest = uniqueSorted[uniqueSorted.length - 1] as number;
+    const lowest = uniqueSorted[0] as number;
+
     if (uniqueSorted.length >= 2 && highest > lowest) {
       hasLh = true;
       hasRh = true;
+      const rhExtras = richChords
+        ? uniqueSorted
+            .slice(1, -1)
+            .filter((m) => highest - m <= 9 && m - lowest >= 7)
+            .slice(-2)
+            .map((m) => m - 60)
+        : [];
       rawSteps.push({
         startTick: g.startTick,
         durBeats,
         lh: lowest - 60,
         rh: highest - 60,
+        ...(rhExtras.length === 0 ? {} : { rhExtra: rhExtras }),
       });
     } else if (highest < 55) {
       hasLh = true;
@@ -330,6 +536,8 @@ export function parseMidiBytesToPiece(
     bucket.push({
       ...(s.lh === undefined ? {} : { lh: s.lh }),
       ...(s.rh === undefined ? {} : { rh: s.rh }),
+      ...(s.lhExtra === undefined ? {} : { lhExtra: s.lhExtra }),
+      ...(s.rhExtra === undefined ? {} : { rhExtra: s.rhExtra }),
       durBeats: s.durBeats,
     });
     const next = rawSteps[i + 1];
@@ -342,13 +550,12 @@ export function parseMidiBytesToPiece(
 
   const hands: ParsedMidiPiece['hands'] =
     hasLh && hasRh ? 'both' : hasLh ? 'lh' : 'rh';
-  const estimatedBpm = Math.max(40, Math.min(200, Math.round(60_000_000 / tempoUsPerQuarter)));
 
   return {
     id,
     keyRoot: 60,
     hands,
     phrases,
-    estimatedBpm,
+    estimatedBpm: decoded.estimatedBpm,
   };
 }
