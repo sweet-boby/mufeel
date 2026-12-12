@@ -44,8 +44,17 @@ export class MidiEngine {
   #lastPedalAt = new Map<number, number>();
 
   #outTimers: number[] = [];
+  #outLookaheadTimer: number | null = null;
+  #outStartPerfMs: number | null = null;
   #activeOutNotes = new Set<number>();
   #outSettle: (() => void) | null = null;
+
+  getPlaybackElapsedMs(): number | null {
+    if (this.#outStartPerfMs === null) {
+      return null;
+    }
+    return performance.now() - this.#outStartPerfMs;
+  }
 
   getSnapshot = (): MidiSnapshot => this.#snapshot;
 
@@ -206,7 +215,7 @@ export class MidiEngine {
     }
   }
 
-  /** 通过连接的 MIDI 输出口（例如罗兰 FP-30 自身音源）播放事件序列。 */
+  /** 通过连接的 MIDI 输出口（例如罗兰 FP-30 自身音源）以高精度硬件时间戳与滑动前瞻窗口播放事件序列。 */
   async playEvents(events: readonly PlaybackEvent[]): Promise<void> {
     const access = this.#access;
     if (access === null || access.outputs.size === 0) {
@@ -223,6 +232,33 @@ export class MidiEngine {
       throw new Error('MIDI 输出设备已断开');
     }
 
+    const raw: { midi: number; atMs: number; durMs: number; velByte: number }[] = [];
+    for (const event of events) {
+      const midis = event.midis ?? (event.midi === undefined ? [] : [event.midi]);
+      const velByte = Math.max(1, Math.min(127, Math.round((event.vel ?? 0.85) * 104)));
+      const atMs = Math.max(0, event.at * 1000);
+      const durMs = Math.max(55, event.dur * 1000);
+      for (const midi of midis) {
+        raw.push({ midi: Math.max(0, Math.min(127, midi)), atMs, durMs, velByte });
+      }
+    }
+    raw.sort((a, b) => a.atMs - b.atMs || a.midi - b.midi);
+
+    const nextSameMidiMs = new Map<number, number>();
+    const items = new Array<{ midi: number; onMs: number; offMs: number; velByte: number }>(raw.length);
+    for (let i = raw.length - 1; i >= 0; i -= 1) {
+      const r = raw[i]!;
+      const nextOn = nextSameMidiMs.get(r.midi);
+      const maxOff = nextOn !== undefined && nextOn > r.atMs + 25 ? nextOn - 10 : r.atMs + r.durMs;
+      items[i] = {
+        midi: r.midi,
+        onMs: r.atMs,
+        offMs: Math.max(r.atMs + 35, Math.min(r.atMs + r.durMs, maxOff)),
+        velByte: r.velByte,
+      };
+      nextSameMidiMs.set(r.midi, r.atMs);
+    }
+
     const total = eventsDuration(events);
     let finish: (() => void) | null = null;
     const finished = new Promise<void>((resolve) => {
@@ -232,51 +268,65 @@ export class MidiEngine {
       if (finish !== null) {
         const done = finish;
         finish = null;
+        if (this.#outLookaheadTimer !== null) {
+          window.clearInterval(this.#outLookaheadTimer);
+          this.#outLookaheadTimer = null;
+        }
+        this.#outStartPerfMs = null;
         this.#outSettle = null;
         done();
       }
     };
 
-    const sendAll = (bytes: [number, number, number]): void => {
+    const sendAllAt = (bytes: [number, number, number], targetPerfMs: number): void => {
       for (const out of outputs) {
         try {
-          out.send(bytes);
+          out.send(bytes, targetPerfMs);
         } catch {
           // 忽略热拔出瞬间的发送失败
         }
       }
     };
 
-    for (const event of events) {
-      const midis = event.midis ?? (event.midi === undefined ? [] : [event.midi]);
-      const velByte = Math.max(1, Math.min(127, Math.round((event.vel ?? 0.85) * 100)));
-      const onDelay = Math.max(0, Math.round(event.at * 1000));
-      const offDelay = Math.max(onDelay + 40, Math.round((event.at + event.dur) * 1000));
+    const startPerfMs = performance.now() + 25;
+    this.#outStartPerfMs = startPerfMs;
+    let nextIdx = 0;
 
-      for (const midi of midis) {
-        const clamped = Math.max(0, Math.min(127, midi));
-        const onTimer = window.setTimeout(() => {
-          this.#activeOutNotes.add(clamped);
-          sendAll([0x90, clamped, velByte]);
-        }, onDelay);
-        const offTimer = window.setTimeout(() => {
-          this.#activeOutNotes.delete(clamped);
-          sendAll([0x80, clamped, 0]);
-        }, offDelay);
-        this.#outTimers.push(onTimer, offTimer);
+    const pump = (): void => {
+      const horizonMs = performance.now() - startPerfMs + 950;
+      while (nextIdx < items.length && items[nextIdx]!.onMs <= horizonMs) {
+        const item = items[nextIdx]!;
+        this.#activeOutNotes.add(item.midi);
+        sendAllAt([0x90, item.midi, item.velByte], startPerfMs + item.onMs);
+        sendAllAt([0x80, item.midi, 0], startPerfMs + item.offMs);
+        nextIdx += 1;
       }
+      if (nextIdx >= items.length && this.#outLookaheadTimer !== null) {
+        window.clearInterval(this.#outLookaheadTimer);
+        this.#outLookaheadTimer = null;
+      }
+    };
+
+    pump();
+    if (nextIdx < items.length) {
+      this.#outLookaheadTimer = window.setInterval(pump, 140);
     }
 
     const endTimer = window.setTimeout(() => {
       this.#outTimers = [];
+      this.#activeOutNotes.clear();
       this.#outSettle?.();
-    }, Math.ceil((total + 0.15) * 1000));
+    }, Math.ceil((total + 0.18) * 1000));
     this.#outTimers.push(endTimer);
 
     await finished;
   }
 
   stopNow(): void {
+    if (this.#outLookaheadTimer !== null) {
+      window.clearInterval(this.#outLookaheadTimer);
+      this.#outLookaheadTimer = null;
+    }
     for (const timer of this.#outTimers) {
       window.clearTimeout(timer);
     }
@@ -286,6 +336,9 @@ export class MidiEngine {
     if (access !== null) {
       for (const out of access.outputs.values()) {
         try {
+          if ('clear' in out && typeof (out as MIDIOutput & { clear?: () => void }).clear === 'function') {
+            (out as MIDIOutput & { clear: () => void }).clear();
+          }
           for (const midi of this.#activeOutNotes) {
             out.send([0x80, midi, 0]);
           }
@@ -296,6 +349,7 @@ export class MidiEngine {
       }
     }
     this.#activeOutNotes.clear();
+    this.#outStartPerfMs = null;
     this.#outSettle?.();
     this.#outSettle = null;
   }

@@ -75,6 +75,7 @@ interface SessionState {
   result: QuestionResult | null;
   judgment: Judgment | null;
   playing: boolean;
+  fullDemoPlaying: boolean;
   /** 这一局答了几题、对了几题。 */
   answeredCount: number;
   correctCount: number;
@@ -114,7 +115,7 @@ interface SessionState {
 
 type Action =
   | { type: 'question'; q: Question; blindErrorMode?: BlindErrorMode }
-  | { type: 'playing'; value: boolean }
+  | { type: 'playing'; value: boolean; fullDemo?: boolean }
   | { type: 'played' }
   | {
       type: 'answered';
@@ -148,6 +149,7 @@ const initialState: SessionState = {
   result: null,
   judgment: null,
   playing: false,
+  fullDemoPlaying: false,
   answeredCount: 0,
   correctCount: 0,
   dailyDone: 0,
@@ -213,7 +215,11 @@ function reducer(state: SessionState, action: Action): SessionState {
             : null,
       };
     case 'playing':
-      return { ...state, playing: action.value };
+      return {
+        ...state,
+        playing: action.value,
+        fullDemoPlaying: action.value ? Boolean(action.fullDemo) : false,
+      };
     case 'played':
       // 首次播放只负责「解锁作答」；之后每一次主动播放才算重听（排序题的 3 次上限按这个算）。
       return {
@@ -522,13 +528,14 @@ export function useSession(cfg: SessionConfig): Session {
       if (question === null || question.kind !== 'blindplay') {
         return;
       }
-      if (state.playing) {
+      if (state.fullDemoPlaying) {
         stopPlayback();
         return;
       }
+      stopPlayback();
       const token = playTokenRef.current + 1;
       playTokenRef.current = token;
-      dispatch({ type: 'playing', value: true });
+      dispatch({ type: 'playing', value: true, fullDemo: true });
       dispatch({ type: 'played' });
       void question
         .playFullDemo(fromStep)
@@ -539,7 +546,7 @@ export function useSession(cfg: SessionConfig): Session {
           }
         });
     },
-    [state.playing, state.q, stopPlayback],
+    [state.fullDemoPlaying, state.q, stopPlayback],
   );
 
   // 若已在页面交互（warmup）或刚点击「开始」，自动接管采样加载；已就绪时直接跳过加载页。

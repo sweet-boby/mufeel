@@ -1234,6 +1234,54 @@ button.blind-midi-pill:hover {
   margin-bottom: 0.85rem;
   padding: 0.75rem 0.9rem;
 }
+
+.blind-notation-studio {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-bottom: 0.85rem;
+  padding: 0.8rem 0.95rem;
+}
+.bns-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.bns-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.bns-title-input {
+  flex: 1 1 200px;
+  min-width: 160px;
+  padding: 0.36rem 0.6rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.72);
+  color: var(--fg);
+  font-size: 0.86rem;
+}
+.bns-textarea {
+  width: 100%;
+  min-height: 126px;
+  padding: 0.55rem 0.68rem;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: rgba(10, 15, 28, 0.82);
+  color: var(--fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+.bns-textarea:focus,
+.bns-title-input:focus {
+  outline: 1px solid var(--accent);
+  border-color: var(--accent);
+}
 .bmtp-head {
   display: flex;
   flex-wrap: wrap;

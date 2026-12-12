@@ -25,7 +25,7 @@ export interface MidiTrackInfo {
   readonly minMidi: number;
   readonly maxMidi: number;
   readonly medianMidi: number;
-  readonly suggestedRole: 'rh' | 'lh';
+  readonly suggestedRole: 'rh' | 'lh' | 'ignore';
 }
 
 export interface MidiInspection {
@@ -288,12 +288,15 @@ function decodeMidiTracks(bytes: Uint8Array): {
   return { format, trackCount, tpq, estimatedBpm, tracks };
 }
 
-/** 预览 `.mid` 文件内各音轨的音域分布与推荐左右手分配，用于多轨导入前筛选。 */
+/** 预览 `.mid` 文件内各音轨的音域分布与推荐左右手分配（原生兼容 GitHub POP909 的 MELODY/BRIDGE/PIANO 分轨），用于多轨导入前筛选。 */
 export function inspectMidiBytes(bytes: Uint8Array): MidiInspection {
   const decoded = decodeMidiTracks(bytes);
-  const infos: MidiTrackInfo[] = [];
-  for (const tr of decoded.tracks) {
-    if (tr.notes.length === 0) continue;
+  const nonEmpty = decoded.tracks.filter((tr) => tr.notes.length > 0);
+  const namesUpper = nonEmpty.map((tr) => tr.name.trim().toUpperCase());
+  const isPop909Layout =
+    namesUpper.includes('MELODY') && namesUpper.includes('PIANO');
+
+  const rawInfos = nonEmpty.map((tr) => {
     let minMidi = Infinity;
     let maxMidi = -Infinity;
     const pitches: number[] = [];
@@ -303,21 +306,47 @@ export function inspectMidiBytes(bytes: Uint8Array): MidiInspection {
       pitches.push(n.midi);
     }
     const medianMidi = medianOf(pitches);
-    infos.push({
+    const upper = tr.name.trim().toUpperCase();
+    let role: 'rh' | 'lh' | 'ignore';
+    if (isPop909Layout) {
+      role = upper === 'MELODY' ? 'rh' : upper === 'PIANO' ? 'lh' : 'ignore';
+    } else if (/\b(BRIDGE|DRUM|PERC|SFX)\b/i.test(tr.name)) {
+      role = 'ignore';
+    } else if (/\b(LH|LEFT\s*HAND|BASS|ACCOMP\w*)\b|左手|伴奏|低音/.test(tr.name)) {
+      role = 'lh';
+    } else if (/\b(RH|RIGHT\s*HAND|TREBLE|MELODY|VOCAL|VOICE|LEAD)\b|右手|主旋律/.test(tr.name)) {
+      role = 'rh';
+    } else {
+      role = medianMidi < 57 ? 'lh' : 'rh';
+    }
+    return {
       trackIndex: tr.trackIndex,
       name: tr.name,
       noteCount: tr.notes.length,
       minMidi,
       maxMidi,
       medianMidi,
-      suggestedRole: medianMidi < 57 ? 'lh' : 'rh',
-    });
+      suggestedRole: role,
+    };
+  });
+
+  // 双轨钢琴谱若无明确轨名且两轨中位音都 >= 57（或都 < 57），自动把更高的一轨分给右手、更低的一轨分给左手
+  if (
+    rawInfos.length === 2 &&
+    rawInfos[0]!.suggestedRole === rawInfos[1]!.suggestedRole &&
+    rawInfos[0]!.suggestedRole !== 'ignore'
+  ) {
+    const hiIdx = rawInfos[0]!.medianMidi >= rawInfos[1]!.medianMidi ? 0 : 1;
+    const loIdx = 1 - hiIdx;
+    rawInfos[hiIdx] = { ...rawInfos[hiIdx]!, suggestedRole: 'rh' };
+    rawInfos[loIdx] = { ...rawInfos[loIdx]!, suggestedRole: 'lh' };
   }
+
   return {
     format: decoded.format,
     trackCount: decoded.trackCount,
     estimatedBpm: decoded.estimatedBpm,
-    tracks: infos,
+    tracks: rawInfos,
   };
 }
 

@@ -4,13 +4,23 @@
 
 import { useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX } from 'react';
 import { moduleById, type LevelDef } from '../../course/curriculum';
-import { BLIND_PIECES, CHORDS, DEGREES, INTERVALS, type MidiInspection } from '@yuegan/core';
+import {
+  BLIND_PIECES,
+  CHORDS,
+  DEGREES,
+  INTERVALS,
+  TEXT_NOTATION_PRESETS,
+  type MidiInspection,
+  type TextNotationFormat,
+  type TextNotationPresetDef,
+} from '@yuegan/core';
 import { scaleNameKey, INTERVAL_NAME_KEYS, SCALE_NAME_KEYS } from '../../i18n/domain-labels';
 import { useT } from '../../i18n';
 import {
   getCustomMidiSnapshot,
   importCustomMidiFile,
   importSongPackJson,
+  importTextNotation,
   inspectCustomMidiBuffer,
   removeCustomMidiPiece,
   sampleSongPackJson,
@@ -38,6 +48,29 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [pendingMidi, setPendingMidi] = useState<PendingMidiDraft | null>(null);
+  const [notationOpen, setNotationOpen] = useState(false);
+  const [notationTitle, setNotationTitle] = useState('');
+  const [notationFormat, setNotationFormat] = useState<TextNotationFormat>('auto');
+  const formatPresetNotation = (preset: TextNotationPresetDef): string => {
+    if (preset.id === 'songbie') {
+      return preset.notation
+        .replace('[P1]', `[${t('module.blindplay.notationPreset.songbie.p1')}]`)
+        .replace('[P2]', `[${t('module.blindplay.notationPreset.songbie.p2')}]`)
+        .replace('[P3]', `[${t('module.blindplay.notationPreset.songbie.p3')}]`)
+        .replace('[P4]', `[${t('module.blindplay.notationPreset.songbie.p4')}]`);
+    }
+    if (preset.id === 'canghai') {
+      return preset.notation
+        .replace('[P1]', `[${t('module.blindplay.notationPreset.canghai.p1')}]`)
+        .replace('[P2]', `[${t('module.blindplay.notationPreset.canghai.p2')}]`)
+        .replace('[P3]', `[${t('module.blindplay.notationPreset.canghai.p3')}]`);
+    }
+    return preset.notation;
+  };
+
+  const [notationText, setNotationText] = useState(
+    () => (TEXT_NOTATION_PRESETS[0] !== undefined ? formatPresetNotation(TEXT_NOTATION_PRESETS[0]) : ''),
+  );
   const mod = moduleById(moduleId);
 
   const triggerJsonDownload = (fileName: string, content: string): void => {
@@ -61,6 +94,20 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
         const text = await file.text();
         const lang = Progress.getState().settings.language;
         const entry = importSongPackJson(text, lang);
+        setPendingMidi(null);
+        setImportError(null);
+        go(`#/practice/blindplay/custom-${entry.id}`);
+        return;
+      }
+      if (/\.(abc|jianpu|txt)$/i.test(file.name)) {
+        const text = await file.text();
+        const lang = Progress.getState().settings.language;
+        const fallbackTitle = file.name.replace(/\.(abc|jianpu|txt)$/i, '').trim();
+        const entry = importTextNotation(text, {
+          ...(fallbackTitle.length > 0 ? { title: fallbackTitle } : {}),
+          format: /\.abc$/i.test(file.name) ? 'abc' : /\.jianpu$/i.test(file.name) ? 'jianpu' : 'auto',
+          lang,
+        });
         setPendingMidi(null);
         setImportError(null);
         go(`#/practice/blindplay/custom-${entry.id}`);
@@ -220,7 +267,7 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".mid,.midi,.song.json,.json"
+            accept=".mid,.midi,.song.json,.json,.abc,.jianpu,.txt"
             style={{ display: 'none' }}
             onChange={(e) => void handleImportMidi(e)}
           />
@@ -233,6 +280,16 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
           </button>
           <button
             type="button"
+            className={notationOpen ? 'btn small active' : 'btn small'}
+            onClick={() => {
+              setNotationOpen((v) => !v);
+              setImportError(null);
+            }}
+          >
+            📝 {t('module.blindplay.pasteNotationBtn')}
+          </button>
+          <button
+            type="button"
             className="btn small"
             onClick={() => triggerJsonDownload('sample-twinkle-groove.song.json', sampleSongPackJson())}
           >
@@ -240,6 +297,94 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
           </button>
           <span className="tiny muted">{t('module.blindplay.importMidiHint')}</span>
           {importError !== null ? <span className="tiny bad-text">{importError}</span> : null}
+        </div>
+      ) : null}
+
+      {moduleId === 'blindplay' && notationOpen ? (
+        <div className="card blind-notation-studio">
+          <div className="bmtp-head">
+            <strong>{t('module.blindplay.notationTitle')}</strong>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => setNotationOpen(false)}
+            >
+              ✕
+            </button>
+          </div>
+          <div className="bns-presets">
+            <span className="tiny muted">{t('module.blindplay.notationPresetsLabel')}</span>
+            {TEXT_NOTATION_PRESETS.map((preset: TextNotationPresetDef) => {
+              const label = t(`module.blindplay.notationPreset.${preset.id}`);
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className="btn small"
+                  onClick={() => {
+                    setNotationTitle(label);
+                    setNotationFormat(preset.format);
+                    setNotationText(formatPresetNotation(preset));
+                    setImportError(null);
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="bns-controls">
+            <input
+              type="text"
+              className="bns-title-input"
+              placeholder={t('module.blindplay.notationNamePlaceholder')}
+              value={notationTitle}
+              onChange={(e) => setNotationTitle(e.target.value)}
+            />
+            <div className="blind-seg">
+              {(['auto', 'jianpu', 'abc'] as const).map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  className={notationFormat === fmt ? 'blind-seg-btn active' : 'blind-seg-btn'}
+                  onClick={() => setNotationFormat(fmt)}
+                >
+                  {t(`module.blindplay.notationFmt.${fmt}`)}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="btn small primary"
+              onClick={() => {
+                try {
+                  const lang = Progress.getState().settings.language;
+                  const entry = importTextNotation(notationText, {
+                    ...(notationTitle.trim().length > 0 ? { title: notationTitle.trim() } : {}),
+                    format: notationFormat,
+                    lang,
+                  });
+                  setNotationOpen(false);
+                  setImportError(null);
+                  go(`#/practice/blindplay/custom-${entry.id}`);
+                } catch (err: unknown) {
+                  setImportError(
+                    err instanceof Error ? err.message : t('module.blindplay.importMidiFailed'),
+                  );
+                }
+              }}
+            >
+              {t('module.blindplay.notationCompileStart')}
+            </button>
+          </div>
+          <textarea
+            className="bns-textarea"
+            rows={6}
+            placeholder={t('module.blindplay.notationPlaceholder')}
+            value={notationText}
+            onChange={(e) => setNotationText(e.target.value)}
+          />
+          <span className="tiny muted">{t('module.blindplay.notationSyntaxHint')}</span>
         </div>
       ) : null}
 

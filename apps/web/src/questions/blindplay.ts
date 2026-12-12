@@ -10,6 +10,7 @@
 
 import {
   BLIND_PIECES,
+  SONGS,
   compileSongPack,
   planFullSong,
   planParsedPieceFull,
@@ -132,7 +133,8 @@ function buildTimedEventsForSteps(
     const step = steps[i]!;
     const beats = step.durBeats ?? 1;
     const stepSec = beats * beatSec;
-    const midis = step.notes.map((n) => n.midi);
+    const rhMidis = step.notes.filter((n) => n.hand === 'R').map((n) => n.midi);
+    const lhMidis = step.notes.filter((n) => n.hand === 'L').map((n) => n.midi);
     // 赋予真实钢琴强弱起伏：句首与长切分音突出歌唱性，短十六分经过音轻快灵巧
     const isLast = i === steps.length - 1;
     const vel =
@@ -143,21 +145,40 @@ function buildTimedEventsForSteps(
           : beats >= 1.5
             ? 0.94
             : beats <= 0.6
-              ? 0.72
-              : 0.84;
-    const noteDur = Math.max(0.13, stepSec * (beats >= 1.5 ? 0.94 : 0.88));
-    events.push(
-      midis.length === 1
-        ? { midi: midis[0] as number, at: cursorSec, dur: noteDur, vel }
-        : { midis, at: cursorSec, dur: noteDur, vel },
-    );
+              ? 0.74
+              : 0.85;
+    const rhDur = Math.max(0.16, stepSec * 0.99);
+    if (rhMidis.length > 0) {
+      events.push(
+        rhMidis.length === 1
+          ? { midi: rhMidis[0] as number, at: cursorSec, dur: rhDur, vel }
+          : { midis: rhMidis, at: cursorSec, dur: rhDur, vel },
+      );
+    }
+    if (lhMidis.length > 0) {
+      // 左手低音/琶音保持共鸣至下一个左手音出现（上限 6 个八分拍），还原真实钢琴半踏板温暖托底
+      let lhHoldBeats = beats;
+      for (let j = i + 1; j < steps.length && lhHoldBeats < 6; j += 1) {
+        if (steps[j]!.notes.some((n) => n.hand === 'L')) {
+          break;
+        }
+        lhHoldBeats += steps[j]!.durBeats ?? 1;
+      }
+      const lhDur = Math.max(rhDur, Math.min(6, lhHoldBeats) * beatSec * 0.98);
+      const lhVel = rhMidis.length > 0 ? vel * 0.78 : vel;
+      events.push(
+        lhMidis.length === 1
+          ? { midi: lhMidis[0] as number, at: cursorSec, dur: lhDur, vel: lhVel }
+          : { midis: lhMidis, at: cursorSec, dur: lhDur, vel: lhVel },
+      );
+    }
     if (step.accompany !== undefined && step.accompany.length > 0) {
       for (const acc of step.accompany) {
         events.push({
           midi: acc.target.midi,
           at: cursorSec + acc.offsetBeats * beatSec,
-          dur: Math.max(0.16, acc.durBeats * beatSec * 0.9),
-          vel: 0.52,
+          dur: Math.max(0.24, acc.durBeats * beatSec * 0.98),
+          vel: 0.54,
         });
       }
     }
@@ -603,6 +624,9 @@ export function generateBlindPlay(
   const piece = BLIND_PIECES[level.pieceId];
   const songId = piece?.songId ?? 'qinghuaci';
   const phraseIds = piece?.phraseIds ?? [];
+  const songBpm = SONGS[songId]?.defaultBpm ?? 94;
+  const userTempoScale = ctx.settings.melodyTempo / 0.55;
+  const eighthBeatSec = Math.max(0.22, Math.min(0.56, (60 / songBpm / 2) * userTempoScale));
   return buildBlindQuestion(
     {
       levelId: level.id,
@@ -617,7 +641,7 @@ export function generateBlindPlay(
       totalPhrases: phraseIds.length,
       phraseIds,
       cueForPhrase: (phraseId) => ctx.t(songPhraseCueKey(phraseId)),
-      beatSec: ctx.settings.melodyTempo * 0.72,
+      beatSec: eighthBeatSec,
       planSingle: (phraseIndex, semitones, focus) =>
         planSongPhrase(level.pieceId, phraseIndex, {
           transposeSemitones: semitones,

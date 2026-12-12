@@ -10,6 +10,7 @@ import {
   inspectMidiBytes,
   midiToSongPack,
   parseMidiBytesToPiece,
+  parseTextNotationToSongPack,
   resolveLocalizedText,
   songPackToParsedPiece,
   validateSongPack,
@@ -17,6 +18,7 @@ import {
   type MidiParseOptions,
   type ParsedMidiPiece,
   type SongPackSpec,
+  type TextNotationFormat,
 } from '@yuegan/core';
 
 const STORAGE_KEY = 'yuegan.customMidi.v1';
@@ -129,6 +131,35 @@ export function importSongPackJson(jsonText: string, lang: 'zh' | 'en' = 'zh'): 
     createdAt: Date.now(),
     piece,
     songPack: spec,
+  };
+  saveToDisk([entry, ...getCustomMidiSnapshot()]);
+  return entry;
+}
+
+export function importTextNotation(
+  notationText: string,
+  options?: { title?: string; format?: TextNotationFormat; lang?: 'zh' | 'en' },
+): CustomMidiEntry {
+  const id = `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+  const rawSpec = parseTextNotationToSongPack(notationText, {
+    id,
+    ...(options?.title !== undefined && options.title.trim().length > 0
+      ? { title: options.title.trim() }
+      : {}),
+    ...(options?.format !== undefined ? { format: options.format } : {}),
+  });
+  const checked = validateSongPack(rawSpec);
+  if (!checked.ok) {
+    throw new Error(checked.errors.slice(0, 2).join('；'));
+  }
+  const piece = songPackToParsedPiece(checked.spec);
+  const title = resolveLocalizedText(checked.spec.title, options?.lang ?? 'zh');
+  const entry: CustomMidiEntry = {
+    id,
+    title,
+    createdAt: Date.now(),
+    piece,
+    songPack: checked.spec,
   };
   saveToDisk([entry, ...getCustomMidiSnapshot()]);
   return entry;

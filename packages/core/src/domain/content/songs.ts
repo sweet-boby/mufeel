@@ -34,13 +34,13 @@ export interface BlindPieceContent {
   readonly phraseIds: readonly string[];
 }
 
-export const SONGS: Record<string, { readonly id: string }> = {
-  qinghuaci: { id: 'qinghuaci' },
-  ode_to_joy: { id: 'ode_to_joy' },
-  minuet_g: { id: 'minuet_g' },
-  canon_c: { id: 'canon_c' },
-  fur_elise: { id: 'fur_elise' },
-  molihua: { id: 'molihua' },
+export const SONGS: Record<string, { readonly id: string; readonly defaultBpm: number }> = {
+  qinghuaci: { id: 'qinghuaci', defaultBpm: 94 },
+  ode_to_joy: { id: 'ode_to_joy', defaultBpm: 108 },
+  minuet_g: { id: 'minuet_g', defaultBpm: 108 },
+  canon_c: { id: 'canon_c', defaultBpm: 84 },
+  fur_elise: { id: 'fur_elise', defaultBpm: 116 },
+  molihua: { id: 'molihua', defaultBpm: 88 },
 };
 
 function rhPhrase(

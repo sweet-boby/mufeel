@@ -1558,9 +1558,11 @@ export function HandFingeringDiagram({
   };
 
   const activeLoopDeps = tier !== 'blind' || reviewMode;
+  const kickRafRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (!activeLoopDeps) {
+      kickRafRef.current = null;
       return;
     }
 
@@ -1570,8 +1572,11 @@ export function HandFingeringDiagram({
 
     let rafId = 0;
     let lastTime = performance.now();
+    let disposed = false;
 
     const renderFrame = (now: number): void => {
+      rafId = 0;
+      if (disposed) return;
       const dt = Math.min(48, Math.max(1, now - lastTime));
       lastTime = now;
 
@@ -1768,10 +1773,28 @@ export function HandFingeringDiagram({
       }
     };
 
-    rafId = window.requestAnimationFrame(renderFrame);
-    return () => window.cancelAnimationFrame(rafId);
+    const kick = (): void => {
+      if (disposed || rafId !== 0) return;
+      lastTime = performance.now() - 16.67;
+      rafId = window.requestAnimationFrame(renderFrame);
+    };
+
+    kickRafRef.current = kick;
+    kick();
+
+    return () => {
+      disposed = true;
+      kickRafRef.current = null;
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [activeLoopDeps]);
+
+  // 当目标姿态、闪键、材质或镜头参数变化时，仅在 RAF 处于休眠态时唤醒下一帧，绝不中途取消正在排队的 VSync 帧
+  useEffect(() => {
+    kickRafRef.current?.();
   }, [
-    activeLoopDeps,
     blindNextPreview,
     fingerSpread,
     flashKey,

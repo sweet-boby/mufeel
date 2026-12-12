@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   compileSongPack,
   createSampleSongPack,
+  detectTextNotationFormat,
+  inspectMidiBytes,
   midiToScientificName,
   midiToSongPack,
   parseSongPitch,
+  parseTextNotationToSongPack,
   PERFORMANCE_PRESETS,
+  TEXT_NOTATION_PRESETS,
   validateSongPack,
   type SongPackSpec,
 } from '../src';
@@ -119,5 +123,126 @@ describe('SongPackSpec v1 与统一演奏编译器（compileSongPack）', () => 
     expect(checked.ok).toBe(true);
     const compiled = compileSongPack(pack);
     expect(compiled.plan.steps.length).toBe(3);
+  });
+
+  it('compileSongPack 对双手步执行左右手独立声部延音：左手根音持续托底至下一个左手音，不被右手短音硬切', () => {
+    const spec: SongPackSpec = {
+      schemaVersion: 1,
+      id: 'lh-sustain-test',
+      title: 'LH Sustain',
+      key: { root: 'C4', mode: 'major' },
+      meter: { timeSig: '4/4', bpm: 100, beatUnit: 'eighth' },
+      hands: 'both',
+      phrases: [
+        {
+          id: 'p1',
+          cue: 'P1',
+          steps: [
+            { lh: 'C3', rh: 'G4', dur: 0.5 },
+            { rh: 'G4', dur: 0.5 },
+            { rh: 'E4', dur: 1 },
+            { rh: 'D4', dur: 1 },
+            { lh: 'G2', rh: 'C4', dur: 2 },
+          ],
+        },
+      ],
+    };
+    const compiled = compileSongPack(spec);
+    const step0Events = compiled.audioEvents.filter((e) => e.stepIndex === 0);
+    expect(step0Events).toHaveLength(2);
+    const rhEv = step0Events.find((e) => e.midis.includes(67))!;
+    const lhEv = step0Events.find((e) => e.midis.includes(48))!;
+    // 左手 C3 跨越前 4 步（0.5 + 0.5 + 1 + 1 = 3 个八分拍），时值应显著大于右手十六分音符
+    expect(lhEv.durSec).toBeGreaterThan(rhEv.durSec * 4.5);
+  });
+
+  it('纯文本中文数字简谱编译器兼容日常网络简谱（下划线/括号/延音线/RH+LH双手对齐）与 GitHub jianpu-ly 语法', () => {
+    const webJianpu = [
+      '标题: 送别片段',
+      '1=D 4/4 BPM=86',
+      '[长亭外]',
+      'RH: 5 (35) 1\' - | 6 1\' 5 -',
+      'LH: 1, - 5, - | 4, - 1, -',
+    ].join('\n');
+    expect(detectTextNotationFormat(webJianpu)).toBe('jianpu');
+    const spec = parseTextNotationToSongPack(webJianpu);
+    expect(validateSongPack(spec).ok).toBe(true);
+    expect(spec.hands).toBe('both');
+    expect(spec.key.root).toBe('D4');
+    expect(spec.meter.bpm).toBe(86);
+    expect(spec.phrases).toHaveLength(1);
+    const compiled = compileSongPack(spec);
+    expect(compiled.plan.steps.length).toBeGreaterThanOrEqual(6);
+
+    // GitHub ssb22/jianpu-ly / Francium-223/jianpu-db 前缀时值与连音线语法
+    const jianpuLy = "1=G 4/4\nq5 s5 s3 q2 q3 | 6, -";
+    const lySpec = parseTextNotationToSongPack(jianpuLy);
+    expect(validateSongPack(lySpec).ok).toBe(true);
+    expect(lySpec.key.root).toBe('G4');
+    expect(lySpec.phrases[0]!.steps.map((s) => s.dur)).toEqual([1, 0.5, 0.5, 1, 1, 4]);
+  });
+
+  it('英文 ABC Notation 编译器支持 K: 调号、小节升降号记忆、切分 > 与双引号和弦左手自动低音', () => {
+    const abc = [
+      'X:1',
+      'T:Greensleeves Snippet',
+      'M:6/8',
+      'L:1/8',
+      'Q:1/4=96',
+      'K:Am',
+      '"Am" c2 d e>fe | "E" B2 ^G G2 A |',
+    ].join('\n');
+    expect(detectTextNotationFormat(abc)).toBe('abc');
+    const spec = parseTextNotationToSongPack(abc);
+    expect(validateSongPack(spec).ok).toBe(true);
+    expect(spec.hands).toBe('both');
+    expect(spec.meter.timeSig).toBe('6/8');
+    // 第 2 小节的 `^G` 临时升号在同一小节第二个 `G2` 上应持续生效为 G#4
+    const allRh = spec.phrases[0]!.steps.map((s) => s.rh);
+    expect(allRh.filter((p) => p === 'G#4')).toHaveLength(2);
+    // e>fe 附点切分应编译出 1.5 与 0.5 八分拍
+    expect(spec.phrases[0]!.steps.some((s) => s.dur === 1.5)).toBe(true);
+    expect(spec.phrases[0]!.steps.some((s) => s.dur === 0.5)).toBe(true);
+  });
+
+  it('内置 4 套公版中英纯文本简谱与 ABC 样板全部通过校验与人体工学指法编译', () => {
+    expect(TEXT_NOTATION_PRESETS.length).toBe(4);
+    for (const preset of TEXT_NOTATION_PRESETS) {
+      const spec = parseTextNotationToSongPack(preset.notation, {
+        id: `preset-${preset.id}`,
+        format: preset.format,
+      });
+      expect(validateSongPack(spec).ok).toBe(true);
+      const compiled = compileSongPack(spec);
+      expect(compiled.plan.steps.length).toBeGreaterThan(8);
+      expect(compiled.audioEvents.length).toBeGreaterThan(8);
+    }
+  });
+
+  it('inspectMidiBytes 原生识别 GitHub POP909 数据集的 MELODY / BRIDGE / PIANO 轨道角色', () => {
+    const buildNamedTrack = (name: string, midi: number): number[] => {
+      const nameBytes = [...name].map((c) => c.charCodeAt(0));
+      return [
+        0x00, 0xff, 0x03, nameBytes.length, ...nameBytes,
+        0x00, 0x90, midi, 90,
+        0x83, 0x60, 0x80, midi, 0,
+        0x00, 0xff, 0x2f, 0x00,
+      ];
+    };
+    const tMelody = buildNamedTrack('MELODY', 67);
+    const tBridge = buildNamedTrack('BRIDGE', 64);
+    const tPiano = buildNamedTrack('PIANO', 60); // 即使中位音 >= 57，POP909 的 PIANO 轨也应精准归入左手伴奏 lh
+    const smf = new Uint8Array([
+      0x4d, 0x54, 0x68, 0x64, 0x00, 0x00, 0x00, 0x06, 0x00, 0x01, 0x00, 0x03, 0x01, 0xe0,
+      0x4d, 0x54, 0x72, 0x6b, 0x00, 0x00, 0x00, tMelody.length, ...tMelody,
+      0x4d, 0x54, 0x72, 0x6b, 0x00, 0x00, 0x00, tBridge.length, ...tBridge,
+      0x4d, 0x54, 0x72, 0x6b, 0x00, 0x00, 0x00, tPiano.length, ...tPiano,
+    ]);
+    const info = inspectMidiBytes(smf);
+    expect(info.tracks.map((t) => [t.name, t.suggestedRole])).toEqual([
+      ['MELODY', 'rh'],
+      ['BRIDGE', 'ignore'],
+      ['PIANO', 'lh'],
+    ]);
   });
 });

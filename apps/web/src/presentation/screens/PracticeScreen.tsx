@@ -212,8 +212,7 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
     return midiEngine.subscribeEvents((event) => {
       if (event.type !== 'noteon') return;
       if (Progress.getState().settings.midiSoundMode === 'web-echo') {
-        pianoEngine.unlock();
-        void pianoEngine.playEvents([{ midi: event.midi, at: 0, dur: 0.7 }]);
+        pianoEngine.triggerNotes([event.midi], 0.7);
       }
       session.playMelodyNote(event.midi);
     });
@@ -463,8 +462,7 @@ function ChoiceAnswer({ session }: { session: Session }): JSX.Element {
     return midiEngine.subscribeEvents((ev) => {
       if (ev.type !== 'noteon') return;
       if (Progress.getState().settings.midiSoundMode === 'web-echo') {
-        pianoEngine.unlock();
-        void pianoEngine.playEvents([{ midi: ev.midi, at: 0, dur: 0.6 }]);
+        pianoEngine.triggerNotes([ev.midi], 0.65);
       }
       if (midiInput.kind === 'degree') {
         const matched = matchMidiToDegree(ev.midi, midiInput.rootMidi, midiInput.allowedIds);
@@ -696,7 +694,7 @@ function MelodyAnswer({
           tonic={q.tonicMidi}
           enabled={!session.state.answered}
           onKey={(midi) => {
-            void pianoEngine.playEvents([{ midi, at: 0, dur: 0.7 }]);
+            pianoEngine.triggerNotes([midi], 0.7);
             session.playMelodyNote(midi);
           }}
         />

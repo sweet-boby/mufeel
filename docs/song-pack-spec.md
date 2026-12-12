@@ -46,3 +46,11 @@
 | `steps[].dur` | 拍长（必须 `> 0`）；可选 `restBefore` 插入句内休止拍 |
 | `steps[].articulation` | `"legato"`（连奏）/ `"staccato"`（跳音）/ `"tenuto"`（保持重音） |
 | `steps[].rhFinger` / `lhFinger` | 可选人工锁定指法（`1..5`），未指定时由 v2 人体工学引擎自动求解 |
+
+## 4. 纯文本简谱、ABC Notation 与 POP909 直通接入
+
+除了直接导入 `.song.json` 与 `.mid`，[jianpu.ts](../packages/core/src/domain/services/jianpu.ts) 的 `parseTextNotationToSongPack()` 还支持从开源文本谱库一键编译为 `SongPackSpec v1`：
+
+- **中文数字简谱**：同时支持常见网络简谱（`1=C 4/4`、`5 3_ 5_ 1' -`、括号连音 `(55)`、延音线 `-`、附点 `.`、`RH:` / `LH:` 双手时间轴对齐）与 GitHub `ssb22/jianpu-ly` / `Francium-223/jianpu-db` 前缀时值语法（`q5 s6 1'`）。
+- **英文 `ABC Notation`**：支持标准 `X:` / `T:` / `M:` / `L:` / `Q:` / `K:` 谱头、全部大小调与中古调式升降号、小节内临时升降号记忆（`^` / `_` / `=`）、切分 `>` / `<` 以及 `"Am"` 等双引号和弦记号自动提取左手低音伴奏。
+- **GitHub `POP909` 分轨自动识别**：[midi-file.ts](../packages/core/src/domain/services/midi-file.ts) 的 `inspectMidiBytes()` 原生识别 `MELODY`（右手主旋律）、`PIANO`（左手钢琴伴奏）与 `BRIDGE`（副旋律），拖入 `.mid` 即自动配好双手声部。

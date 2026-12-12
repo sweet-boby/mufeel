@@ -505,8 +505,8 @@ export function compileSongPack(
       art === 'staccato'
         ? Math.min(0.48, profile.legatoRatio * 0.55)
         : art === 'tenuto'
-          ? Math.min(1.02, profile.legatoRatio * 1.06)
-          : profile.legatoRatio;
+          ? Math.min(1.04, profile.legatoRatio * 1.08)
+          : Math.max(0.96, profile.legatoRatio);
 
     const autoVel = meta?.isPhraseStart
       ? profile.velocity.accent
@@ -518,16 +518,48 @@ export function compileSongPack(
             ? profile.velocity.passing
             : profile.velocity.normal;
     const vel = Math.max(0.15, Math.min(1, meta?.vel ?? autoVel));
-    const durSec = Math.max(0.12, stepSec * artRatio);
+    const rhDurSec = Math.max(0.14, stepSec * artRatio);
 
-    audioEvents.push({
-      midis: step.notes.map((n) => n.midi),
-      atSec: onsetSec,
-      durSec,
-      vel,
-      isAccompany: false,
-      stepIndex: i,
-    });
+    const rhMidis = step.notes.filter((n) => n.hand === 'R').map((n) => n.midi);
+    const lhMidis = step.notes.filter((n) => n.hand === 'L').map((n) => n.midi);
+
+    if (rhMidis.length > 0) {
+      audioEvents.push({
+        midis: rhMidis,
+        atSec: onsetSec,
+        durSec: rhDurSec,
+        vel,
+        isAccompany: false,
+        stepIndex: i,
+      });
+    }
+
+    if (lhMidis.length > 0) {
+      // 左手低音声部独立延音：一直托底共鸣到下一个左手音出现（上限 6 个八分拍），告别短音步把低音掐断的卡顿感
+      let lhHoldBeats = beats;
+      if (art !== 'staccato') {
+        for (let j = i + 1; j < plan.steps.length && lhHoldBeats < 6; j += 1) {
+          if (plan.steps[j]!.notes.some((n) => n.hand === 'L')) {
+            break;
+          }
+          const nextRest = flatMeta[j]?.restBeforeBeats ?? 0;
+          lhHoldBeats += nextRest + (plan.steps[j]!.durBeats ?? 1);
+        }
+      }
+      const lhDurSec =
+        art === 'staccato'
+          ? rhDurSec
+          : Math.max(rhDurSec, Math.min(6, lhHoldBeats) * beatSec * 0.98);
+      const lhVel = rhMidis.length > 0 ? Math.max(0.22, vel * 0.78) : vel;
+      audioEvents.push({
+        midis: lhMidis,
+        atSec: onsetSec,
+        durSec: lhDurSec,
+        vel: lhVel,
+        isAccompany: false,
+        stepIndex: i,
+      });
+    }
 
     if (step.accompany !== undefined && step.accompany.length > 0) {
       for (const acc of step.accompany) {

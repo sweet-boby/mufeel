@@ -244,34 +244,52 @@ export function BlindPlayAnswer({
     setRangeEnd(question.phraseRange?.end ?? Math.max(0, question.totalPhrases - 1));
   }, [question]);
 
-  // 播题音频期间用 RAF 同步驱动琴上双手与歌词提词器高亮（支持单句、中途单句、全曲连播）
+  // 播题音频期间用 RAF 同步驱动琴上双手与歌词提词器高亮（直接锚定硬件音频时钟 + 仅在步号真正变化时更新 state）
   useEffect(() => {
     if (!session.state.playing || answered) {
       setDemoStepIdx(null);
       return;
     }
     let rafId = 0;
+    let lastActive: number | null = undefined as unknown as number | null;
+    const setIfChanged = (next: number | null): void => {
+      if (next !== lastActive) {
+        lastActive = next;
+        setDemoStepIdx(next);
+      }
+    };
+
     const tick = (): void => {
       const win = question.getPlayWindow();
       if (win === null) {
-        setDemoStepIdx(null);
+        setIfChanged(null);
         return;
       }
-      const elapsedSincePlay = performance.now() - win.startedAtPerfMs;
+      const hwElapsed =
+        pianoEngine.getPlaybackElapsedMs() ?? midiEngine.getPlaybackElapsedMs();
+      const elapsedSincePlay =
+        hwElapsed !== null ? hwElapsed : performance.now() - win.startedAtPerfMs;
       const songRelMs = elapsedSincePlay - win.phraseStartOffsetMs + win.baseStartMs;
       if (songRelMs < 0) {
-        setDemoStepIdx(null);
+        setIfChanged(null);
       } else {
+        let lo = win.fromStep;
+        let hi = Math.min(win.toStepExclusive, question.stepTimingsMs.length) - 1;
         let active: number | null = null;
-        for (let i = win.fromStep; i < win.toStepExclusive; i += 1) {
-          const timing = question.stepTimingsMs[i];
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          const timing = question.stepTimingsMs[mid];
           if (timing === undefined) break;
-          if (songRelMs >= timing.startMs && songRelMs < timing.startMs + timing.durMs) {
-            active = i;
+          if (songRelMs < timing.startMs) {
+            hi = mid - 1;
+          } else if (songRelMs >= timing.startMs + timing.durMs) {
+            lo = mid + 1;
+          } else {
+            active = mid;
             break;
           }
         }
-        setDemoStepIdx(active);
+        setIfChanged(active);
       }
       rafId = window.requestAnimationFrame(tick);
     };
@@ -308,8 +326,8 @@ export function BlindPlayAnswer({
           .filter((m) => !(stream?.currentMatchedMidis.includes(m) ?? false));
         const targets = remaining.length > 0 ? remaining : currStep.notes.map((n) => n.midi);
         if (!fromHardwareMidi || Progress.getState().settings.midiSoundMode === 'web-echo') {
-          pianoEngine.unlock();
-          void pianoEngine.playEvents(targets.map((m) => ({ midi: m, at: 0, dur: 0.45 })));
+          const velNorm = Math.max(0.28, Math.min(1, velocity / 110));
+          pianoEngine.triggerNotes(targets, 0.58, velNorm);
         }
         flashSeqRef.current += 1;
         setFlashKey({ midi: targets[0] ?? midi, ok: true, seq: flashSeqRef.current, velocity });
@@ -319,8 +337,8 @@ export function BlindPlayAnswer({
         return;
       }
       if (!fromHardwareMidi || Progress.getState().settings.midiSoundMode === 'web-echo') {
-        pianoEngine.unlock();
-        void pianoEngine.playEvents([{ midi, at: 0, dur: 0.5 }]);
+        const velNorm = Math.max(0.28, Math.min(1, velocity / 110));
+        pianoEngine.triggerNotes([midi], 0.65, velNorm);
       }
       const ok =
         errorMode === 'flow' ||
@@ -1271,10 +1289,10 @@ export function BlindPlayAnswer({
           {isFullStream ? (
             <button
               type="button"
-              className={`btn small ${session.state.playing ? 'active' : ''}`}
+              className={`btn small ${session.state.fullDemoPlaying ? 'active' : ''}`}
               onClick={() => session.playFullBlindDemo(stream?.cursor ?? 0)}
             >
-              {session.state.playing
+              {session.state.fullDemoPlaying
                 ? `⏹ ${t('blindplay.stopDemo')}`
                 : `▶ ${t('blindplay.playFullDemo')}`}
             </button>
@@ -1524,7 +1542,7 @@ export function BlindPlayFeedback({
         {isFullStream ? (
           <>
             <button type="button" className="btn small" onClick={() => session.playFullBlindDemo(0)}>
-              {session.state.playing
+              {session.state.fullDemoPlaying
                 ? `⏹ ${t('blindplay.stopDemo')}`
                 : `▶ ${t('blindplay.playFullDemo')}`}
             </button>
