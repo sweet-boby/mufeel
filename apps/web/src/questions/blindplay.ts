@@ -124,21 +124,36 @@ function buildTimedEventsForSteps(
     cursorSec = leadMax;
   }
 
-  for (const step of steps) {
-    const stepSec = (step.durBeats ?? 1) * beatSec;
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i]!;
+    const beats = step.durBeats ?? 1;
+    const stepSec = beats * beatSec;
     const midis = step.notes.map((n) => n.midi);
+    // 赋予真实钢琴强弱起伏：句首与长切分音突出歌唱性，短十六分经过音轻快灵巧
+    const isLast = i === steps.length - 1;
+    const vel =
+      i === 0
+        ? 0.9
+        : isLast
+          ? 0.8
+          : beats >= 1.5
+            ? 0.94
+            : beats <= 0.6
+              ? 0.72
+              : 0.84;
+    const noteDur = Math.max(0.13, stepSec * (beats >= 1.5 ? 0.94 : 0.88));
     events.push(
       midis.length === 1
-        ? { midi: midis[0] as number, at: cursorSec, dur: Math.max(0.22, stepSec * 0.9) }
-        : { midis, at: cursorSec, dur: Math.max(0.24, stepSec * 0.92) },
+        ? { midi: midis[0] as number, at: cursorSec, dur: noteDur, vel }
+        : { midis, at: cursorSec, dur: noteDur, vel },
     );
     if (step.accompany !== undefined && step.accompany.length > 0) {
       for (const acc of step.accompany) {
         events.push({
           midi: acc.target.midi,
           at: cursorSec + acc.offsetBeats * beatSec,
-          dur: Math.max(0.22, acc.durBeats * beatSec * 0.9),
-          vel: 0.55,
+          dur: Math.max(0.16, acc.durBeats * beatSec * 0.9),
+          vel: 0.52,
         });
       }
     }
