@@ -10,8 +10,11 @@ import { useT } from '../../i18n';
 import {
   getCustomMidiSnapshot,
   importCustomMidiFile,
+  importSongPackJson,
   inspectCustomMidiBuffer,
   removeCustomMidiPiece,
+  sampleSongPackJson,
+  serializeEntryToSongPackJson,
   subscribeCustomMidi,
 } from '../../infrastructure/midi/custom-midi-store';
 import * as Progress from '../../infrastructure/progress';
@@ -37,11 +40,32 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
   const [pendingMidi, setPendingMidi] = useState<PendingMidiDraft | null>(null);
   const mod = moduleById(moduleId);
 
+  const triggerJsonDownload = (fileName: string, content: string): void => {
+    const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const handleImportMidi = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (file === undefined) return;
     try {
+      if (/\.json$/i.test(file.name)) {
+        const text = await file.text();
+        const lang = Progress.getState().settings.language;
+        const entry = importSongPackJson(text, lang);
+        setPendingMidi(null);
+        setImportError(null);
+        go(`#/practice/blindplay/custom-${entry.id}`);
+        return;
+      }
       const buf = await file.arrayBuffer();
       const inspection = inspectCustomMidiBuffer(buf);
       if (inspection.tracks.length >= 2) {
@@ -196,7 +220,7 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".mid,.midi"
+            accept=".mid,.midi,.song.json,.json"
             style={{ display: 'none' }}
             onChange={(e) => void handleImportMidi(e)}
           />
@@ -206,6 +230,13 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
             onClick={() => fileInputRef.current?.click()}
           >
             📂 {t('module.blindplay.importMidi')}
+          </button>
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => triggerJsonDownload('sample-twinkle-groove.song.json', sampleSongPackJson())}
+          >
+            📥 {t('module.blindplay.downloadSongPackTemplate')}
           </button>
           <span className="tiny muted">{t('module.blindplay.importMidiHint')}</span>
           {importError !== null ? <span className="tiny bad-text">{importError}</span> : null}
@@ -306,6 +337,20 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
                   </div>
                 </button>
                 <div className="lv-side">
+                  <button
+                    type="button"
+                    className="btn small"
+                    aria-label={t('module.blindplay.exportSongPack')}
+                    title={t('module.blindplay.exportSongPack')}
+                    onClick={() =>
+                      triggerJsonDownload(
+                        `${entry.title.replace(/[^\w\u4e00-\u9fa5-]+/g, '_')}.song.json`,
+                        serializeEntryToSongPackJson(entry),
+                      )
+                    }
+                  >
+                    ⬇ JSON
+                  </button>
                   <button
                     type="button"
                     className="btn small"

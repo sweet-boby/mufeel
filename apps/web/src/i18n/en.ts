@@ -705,6 +705,8 @@ export const en: Dict = {
   'harmonize.midiHint': 'Click any bar to rehear it; on MIDI piano play a bass root or full triad to fill the active bar',
   'harmonize.summary': '{matched}/{total} bars harmonized cleanly',
   'harmonize.hearCorrectHarmony': 'Hear target harmony',
+  'module.blindplay.downloadSongPackTemplate': 'Download .song.json template',
+  'module.blindplay.exportSongPack': 'Export editable .song.json config',
   'practice.yourPick': 'Your pick',
   'practice.answer': 'Answer',
   'practice.undo': 'Undo',

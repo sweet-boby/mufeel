@@ -10,16 +10,20 @@
 
 import {
   BLIND_PIECES,
+  compileSongPack,
   planFullSong,
   planParsedPieceFull,
   planParsedPiecePhrase,
   planSongPhrase,
+  resolveLocalizedText,
   summarizeBlindStream,
   type AccompanyNoteEvent,
   type BlindHandFocus,
   type BlindPhrasePlan,
   type BlindStreamState,
+  type CompiledAudioEvent,
   type FullSongPlan,
+  type SongPackSpec,
   type SongPhrasePlan,
   type SongPlanOptions,
 } from '@yuegan/core';
@@ -203,6 +207,15 @@ interface UnifiedBlindPieceInput {
   readonly planSingle: (phraseIndex: number, semitones: number, handFocus: BlindHandFocus) => SongPhrasePlan;
   readonly planSequence: (options: SongPlanOptions) => FullSongPlan;
   readonly phraseIds: readonly string[];
+  readonly songPack?: SongPackSpec;
+}
+
+function compiledAudioToPlayback(events: readonly CompiledAudioEvent[]): PlaybackEvent[] {
+  return events.map((ev) =>
+    ev.midis.length === 1
+      ? { midi: ev.midis[0] as number, at: ev.atSec, dur: ev.durSec, vel: ev.vel }
+      : { midis: ev.midis, at: ev.atSec, dur: ev.durSec, vel: ev.vel },
+  );
 }
 
 function buildBlindQuestion(
@@ -252,11 +265,20 @@ function buildBlindQuestion(
     }));
     const anchorEvents = anchorEventsFromPlan(plan);
     const anchorLeadSec = eventsDuration(anchorEvents) + 0.35;
-    const { timingsMs } = buildTimedEventsForSteps(
-      plan.steps,
-      effectiveBeatSec,
-      plan.leadInAccompany,
-    );
+    const compiled =
+      input.songPack !== undefined
+        ? compileSongPack(input.songPack, {
+            transposeSemitones,
+            handFocus,
+            tempoScale,
+            phraseIndices: fullPlan.segments.map((s) => s.phraseIndex),
+          })
+        : null;
+    const timingsMs: BlindStepTiming[] =
+      compiled !== null
+        ? compiled.animationFrames.map((f) => ({ startMs: f.startMs, durMs: f.durMs }))
+        : buildTimedEventsForSteps(plan.steps, effectiveBeatSec, plan.leadInAccompany).timingsMs;
+    const compiledFullEvents = compiled !== null ? compiledAudioToPlayback(compiled.audioEvents) : null;
 
     let activeWindow: BlindPlayWindow | null = null;
 
@@ -265,12 +287,29 @@ function buildBlindQuestion(
       toStepExclusive: number,
       includeAnchor: boolean,
     ): PlaybackEvent[] => {
-      const slicedSteps = plan.steps.slice(fromStep, toStepExclusive);
-      const { events } = buildTimedEventsForSteps(
-        slicedSteps,
-        effectiveBeatSec,
-        fromStep === 0 ? plan.leadInAccompany : undefined,
-      );
+      let events: PlaybackEvent[];
+      if (compiled !== null && compiledFullEvents !== null) {
+        const baseSec = (timingsMs[fromStep]?.startMs ?? 0) / 1000;
+        events = compiled.audioEvents
+          .filter(
+            (ev) =>
+              (ev.stepIndex >= fromStep && ev.stepIndex < toStepExclusive) ||
+              (fromStep === 0 && ev.stepIndex === -1),
+          )
+          .map((ev) => {
+            const shiftedAt = Math.max(0, ev.atSec - baseSec);
+            return ev.midis.length === 1
+              ? { midi: ev.midis[0] as number, at: shiftedAt, dur: ev.durSec, vel: ev.vel }
+              : { midis: ev.midis, at: shiftedAt, dur: ev.durSec, vel: ev.vel };
+          });
+      } else {
+        const slicedSteps = plan.steps.slice(fromStep, toStepExclusive);
+        events = buildTimedEventsForSteps(
+          slicedSteps,
+          effectiveBeatSec,
+          fromStep === 0 ? plan.leadInAccompany : undefined,
+        ).events;
+      }
       const leadSec = includeAnchor ? anchorLeadSec : 0;
       return includeAnchor ? [...anchorEvents, ...shiftEvents(events, leadSec)] : events;
     };
@@ -424,11 +463,23 @@ function buildBlindQuestion(
   Progress.updateBlindPiecePrefs(plan.pieceId, { lastPhraseIndex: plan.phraseIndex });
 
   const anchorEvents = anchorEventsFromPlan(plan);
-  const { events: phraseEvents, timingsMs } = buildTimedEventsForSteps(
-    plan.steps,
-    effectiveBeatSec,
-    plan.leadInAccompany,
-  );
+  const compiledSingle =
+    input.songPack !== undefined
+      ? compileSongPack(input.songPack, {
+          transposeSemitones,
+          handFocus,
+          tempoScale,
+          phraseIndices: [plan.phraseIndex],
+        })
+      : null;
+  const builtSingle =
+    compiledSingle !== null
+      ? {
+          events: compiledAudioToPlayback(compiledSingle.audioEvents),
+          timingsMs: compiledSingle.animationFrames.map((f) => ({ startMs: f.startMs, durMs: f.durMs })),
+        }
+      : buildTimedEventsForSteps(plan.steps, effectiveBeatSec, plan.leadInAccompany);
+  const { events: phraseEvents, timingsMs } = builtSingle;
   const phraseStartSec = eventsDuration(anchorEvents) + 0.35;
   const fullEvents: PlaybackEvent[] = [
     ...anchorEvents,
@@ -588,6 +639,7 @@ export function generateCustomMidiBlindPlay(
   const rawEighthSec = (60 / Math.max(40, entry.piece.estimatedBpm)) * 0.5 * tempoScale;
   const beatSec = Math.max(0.24, Math.min(0.6, rawEighthSec));
 
+  const lang = Progress.getState().settings.language;
   return buildBlindQuestion(
     {
       levelId: `custom-${entry.id}`,
@@ -596,13 +648,22 @@ export function generateCustomMidiBlindPlay(
       levelIdx: -1,
       hands: entry.piece.hands,
       defaultScope: entry.piece.phrases.length > 1 ? 'follow' : 'phrase',
-      songTitle: entry.title,
+      songTitle:
+        entry.songPack !== undefined
+          ? resolveLocalizedText(entry.songPack.title, lang)
+          : entry.title,
       prompt: ctx.t(mod.promptKey),
       howTo: ctx.t(mod.howToKey ?? mod.tipKey),
       totalPhrases: phraseIds.length,
       phraseIds,
-      cueForPhrase: (_id, idx) => ctx.t('blindplay.customPhraseCue', { n: idx + 1 }),
+      cueForPhrase: (_id, idx) => {
+        const packPhrase = entry.songPack?.phrases[idx];
+        return packPhrase !== undefined
+          ? resolveLocalizedText(packPhrase.cue, lang)
+          : ctx.t('blindplay.customPhraseCue', { n: idx + 1 });
+      },
       beatSec,
+      ...(entry.songPack === undefined ? {} : { songPack: entry.songPack }),
       planSingle: (phraseIndex, semitones, focus) =>
         planParsedPiecePhrase(entry.piece, phraseIndex, {
           transposeSemitones: semitones,

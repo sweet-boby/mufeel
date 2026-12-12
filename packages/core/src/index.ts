@@ -33,6 +33,7 @@ export * from './domain/services/voicing';
 export * from './domain/services/melody';
 export * from './domain/services/fingering';
 export * from './domain/services/midi-file';
+export * from './domain/services/song-pack';
 export * from './domain/services/blind-stream';
 export * from './domain/services/harmony-xray';
 export * from './domain/services/midi-theory-match';

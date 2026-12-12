@@ -685,6 +685,8 @@ export const zh: Dict = {
   'harmonize.midiHint': '点击小节可单听该小节；连电钢琴时左手弹单音根音或三和弦即可直接填入',
   'harmonize.summary': '配对 {matched}/{total} 小节和声',
   'harmonize.hearCorrectHarmony': '听标准配伴奏',
+  'module.blindplay.downloadSongPackTemplate': '下载 .song.json 样板',
+  'module.blindplay.exportSongPack': '导出为可编辑 .song.json 曲谱配置',
   'practice.next': '下一题',
   'practice.seeResult': '看结果',
   'practice.correct': '✓ 答对了',
