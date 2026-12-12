@@ -2,7 +2,7 @@
  * 模块页：一关一关的阶梯，带进度圆环、筹码与解锁状态。
  */
 
-import { useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX } from 'react';
 import { moduleById, type LevelDef } from '../../course/curriculum';
 import {
   BLIND_PIECES,
@@ -10,9 +10,12 @@ import {
   DEGREES,
   INTERVALS,
   TEXT_NOTATION_PRESETS,
+  buildRepertoirePracticeSession,
   type MidiInspection,
   type OpenRepertoireSongMeta,
+  type RepertoireBarPhraseSlice,
   type RepertoireBarsPerPhrase,
+  type RepertoireMusicalSection,
   type TextNotationFormat,
   type TextNotationPresetDef,
 } from '@yuegan/core';
@@ -34,11 +37,18 @@ import {
   getPreferredBarsPerPhrase,
   getPreferredRepertoireScope,
   pop909PieceId,
+  prefetchPop909Batch,
+  prefetchPop909Song,
   retryPop909Catalog,
   setPreferredBarsPerPhrase,
   setPreferredRepertoireScope,
   usePop909Catalog,
+  usePop909Song,
 } from '../../infrastructure/repertoire/open-repertoire-store';
+import {
+  formatChordProgressionShort,
+  setBlindPieceCursor,
+} from '../../questions/blindplay';
 import { Ring, TopBar, formatPct, moduleColor } from '../components/Chrome';
 import { go, useProgressVersion } from '../hooks';
 
@@ -96,6 +106,230 @@ function isSongPracticed(songId: string): boolean {
   return rec.bestAccuracyPct > 0 || Object.keys(rec.phraseMastery).length > 0;
 }
 
+type SliceMetaItem = Omit<RepertoireBarPhraseSlice, 'startStep' | 'endStep'>;
+
+interface SectionSliceGroup {
+  readonly section: RepertoireMusicalSection;
+  readonly isChorusHighlight: boolean;
+  readonly startBar: number;
+  readonly endBar: number;
+  readonly slices: readonly SliceMetaItem[];
+}
+
+function groupSlicesBySection(slices: readonly SliceMetaItem[]): readonly SectionSliceGroup[] {
+  const groups: SectionSliceGroup[] = [];
+  for (const sl of slices) {
+    const sec: RepertoireMusicalSection = sl.musicalSection ?? 'verse';
+    const prev = groups[groups.length - 1];
+    if (prev !== undefined && prev.section === sec) {
+      groups[groups.length - 1] = {
+        ...prev,
+        isChorusHighlight: prev.isChorusHighlight || sl.isChorusHighlight,
+        endBar: sl.endBar,
+        slices: [...prev.slices, sl],
+      };
+    } else {
+      groups.push({
+        section: sec,
+        isChorusHighlight: sl.isChorusHighlight,
+        startBar: sl.startBar,
+        endBar: sl.endBar,
+        slices: [sl],
+      });
+    }
+  }
+  return groups;
+}
+
+function Pop909BarDrillDrawer({
+  songId,
+  barsPerPhrase,
+  onClose,
+}: {
+  songId: string;
+  barsPerPhrase: RepertoireBarsPerPhrase;
+  onClose: () => void;
+}): JSX.Element {
+  const t = useT();
+  const { status, song, error, retry } = usePop909Song(songId);
+  const pieceId = pop909PieceId(songId);
+  const rec = Progress.getBlindPieceRecord(pieceId);
+
+  const slicesMeta = useMemo((): readonly SliceMetaItem[] => {
+    if (song === undefined) return [];
+    const rep = buildRepertoirePracticeSession(song.performance, song.meta, song.annotation, {
+      barsPerPhrase,
+      handFocus: 'rh',
+      phraseIndices: [0],
+    });
+    return rep.allSlicesMeta;
+  }, [barsPerPhrase, song]);
+
+  const sectionGroups = useMemo(() => groupSlicesBySection(slicesMeta), [slicesMeta]);
+
+  const launchSliceDrill = (phraseIndex: number): void => {
+    setBlindPieceCursor(pieceId, phraseIndex);
+    Progress.updateBlindPiecePrefs(pieceId, {
+      barsPerPhrase,
+      scope: 'phrase',
+      lastPhraseIndex: phraseIndex,
+    });
+    go(`#/practice/blindplay/pop909-${songId}`);
+  };
+
+  const firstChorus = useMemo(
+    () =>
+      slicesMeta.find((s) => s.isChorusHighlight) ??
+      slicesMeta.find((s) => s.musicalSection === 'chorus'),
+    [slicesMeta],
+  );
+
+  const launchRandomSlice = (): void => {
+    if (slicesMeta.length === 0) {
+      launchSliceDrill(0);
+      return;
+    }
+    const unmastered = slicesMeta.filter((s) => rec.phraseMastery[String(s.phraseIndex)] !== 1);
+    const pool = unmastered.length > 0 ? unmastered : slicesMeta;
+    const picked = pool[Math.floor(Math.random() * pool.length)] ?? slicesMeta[0]!;
+    launchSliceDrill(picked.phraseIndex);
+  };
+
+  return (
+    <div className="pop909-drill-drawer" role="region" aria-label={t('module.blindplay.drillDrawerAria')}>
+      <div className="pdd-head">
+        <div className="pdd-title-wrap">
+          <span className="pop909-id">#{songId}</span>
+          <strong className="pdd-title">
+            {song !== undefined ? `${song.meta.title} · ${song.meta.artist}` : `POP909 #${songId}`}
+          </strong>
+          {slicesMeta.length > 0 ? (
+            <span className="tiny muted">
+              {t('module.blindplay.drillTotalSlices', {
+                slices: slicesMeta.length,
+                bars: barsPerPhrase,
+              })}
+            </span>
+          ) : null}
+        </div>
+        <div className="pdd-quick-actions">
+          {firstChorus !== undefined ? (
+            <button
+              type="button"
+              className="btn small primary"
+              onClick={() => launchSliceDrill(firstChorus.phraseIndex)}
+            >
+              ★ {t('module.blindplay.drillJumpChorus')}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="btn small"
+            onClick={launchRandomSlice}
+          >
+            🎲 {t('module.blindplay.drillRandomSlice', { n: barsPerPhrase })}
+          </button>
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => launchSliceDrill(0)}
+          >
+            ▶ {t('module.blindplay.drillFromStart')}
+          </button>
+          <button
+            type="button"
+            className="btn small"
+            aria-label={t('common.back')}
+            onClick={onClose}
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+
+      {status === 'loading' || status === 'idle' ? (
+        <div className="tiny muted pdd-loading">{t('blindplay.repertoire.loadingSong')}</div>
+      ) : status === 'error' ? (
+        <div className="pdd-loading">
+          <span className="bad-text tiny">{error ?? t('blindplay.repertoire.loadFailed')}</span>
+          <button type="button" className="btn small" onClick={retry}>
+            {t('blindplay.repertoire.retry')}
+          </button>
+        </div>
+      ) : (
+        <div className="pdd-sections">
+          {sectionGroups.map((grp, gIdx) => {
+            const sectionLabel = grp.isChorusHighlight
+              ? `★ ${t('module.blindplay.sectionChorusHighlight')}`
+              : t(`blindplay.section.${grp.section}`);
+            const barSpanText =
+              grp.startBar === grp.endBar
+                ? t('blindplay.repertoire.barSingle', { bar: grp.startBar })
+                : t('blindplay.repertoire.barRange', { start: grp.startBar, end: grp.endBar });
+            return (
+              <div
+                key={`${grp.section}-${gIdx}-${grp.startBar}`}
+                className={grp.isChorusHighlight ? 'pdd-sec-group is-chorus' : 'pdd-sec-group'}
+              >
+                <div className="pdd-sec-head">
+                  <span className="pdd-sec-tag">{sectionLabel}</span>
+                  <span className="tiny muted">{barSpanText}</span>
+                </div>
+                <div className="pdd-mini-grid">
+                  {grp.slices.map((sl) => {
+                    const mastered = rec.phraseMastery[String(sl.phraseIndex)] === 1;
+                    const chordStr = formatChordProgressionShort(sl.chords, 3);
+                    const barText =
+                      sl.startBar === sl.endBar
+                        ? t('blindplay.repertoire.barSingle', { bar: sl.startBar })
+                        : t('blindplay.repertoire.barRange', {
+                            start: sl.startBar,
+                            end: sl.endBar,
+                          });
+                    const stars = '★'.repeat(sl.difficulty);
+                    const cls = ['pdd-mini-card'];
+                    if (sl.isChorusHighlight) cls.push('is-chorus');
+                    if (mastered) cls.push('is-mastered');
+                    return (
+                      <button
+                        key={sl.phraseId}
+                        type="button"
+                        className={cls.join(' ')}
+                        onClick={() => launchSliceDrill(sl.phraseIndex)}
+                      >
+                        <div className="pmc-top">
+                          <strong className="pmc-bars">
+                            {barText}
+                            {sl.isChorusHighlight ? ' ★' : ''}
+                          </strong>
+                          <span className="pmc-diff" aria-hidden="true">
+                            {stars}
+                          </span>
+                        </div>
+                        {chordStr.length > 0 ? (
+                          <div className="pmc-chords">{chordStr}</div>
+                        ) : null}
+                        <div className="pmc-foot">
+                          <span>{t('module.blindplay.drillNotesCount', { n: sl.noteCount })}</span>
+                          {mastered ? (
+                            <span className="pmc-mastered">
+                              ✓ {t('module.blindplay.drillMasteredBadge')}
+                            </span>
+                          ) : null}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
   const t = useT();
   useProgressVersion();
@@ -110,6 +344,7 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
   const [repQuery, setRepQuery] = useState('');
   const [repArtistFilter, setRepArtistFilter] = useState<ArtistFilterId>('all');
   const [repVisibleCount, setRepVisibleCount] = useState(REPERTOIRE_PAGE_STEP);
+  const [expandedPopId, setExpandedPopId] = useState<string | null>(null);
 
   const preferredBars = getPreferredBarsPerPhrase();
   const preferredScope = getPreferredRepertoireScope();
@@ -140,6 +375,15 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
       );
     });
   }, [moduleId, pop909Catalog.songs, repArtistFilter, repQuery]);
+
+  // 空闲期后台静默预热代表曲目（#236 发如雪、#516 晴天、#640 甜蜜蜜）与前几张可见卡片
+  useEffect(() => {
+    if (moduleId !== 'blindplay' || pop909Catalog.status !== 'ready') {
+      return;
+    }
+    const visibleTop = filteredPop909Songs.slice(0, 3).map((s) => s.id);
+    prefetchPop909Batch(['236', '516', '640', ...visibleTop]);
+  }, [filteredPop909Songs, moduleId, pop909Catalog.status]);
   const formatPresetNotation = (preset: TextNotationPresetDef): string => {
     if (preset.id === 'songbie') {
       return preset.notation
@@ -401,7 +645,7 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
                 ))}
               </div>
               <div className="blind-seg" role="group" aria-label={t('blindplay.scopeLabel')}>
-                {(['follow', 'phrase'] as const).map((sc) => (
+                {(['phrase', 'follow'] as const).map((sc) => (
                   <button
                     key={sc}
                     type="button"
@@ -471,6 +715,14 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
             })}
           </div>
 
+          {expandedPopId !== null ? (
+            <Pop909BarDrillDrawer
+              songId={expandedPopId}
+              barsPerPhrase={preferredBars}
+              onClose={() => setExpandedPopId(null)}
+            />
+          ) : null}
+
           {pop909Catalog.status === 'loading' || pop909Catalog.status === 'idle' ? (
             <div className="pop909-empty muted tiny">{t('module.blindplay.pop909Loading')}</div>
           ) : pop909Catalog.status === 'error' ? (
@@ -490,44 +742,65 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
                   const rec = Progress.getBlindPieceRecord(pieceId);
                   const mastered = Object.values(rec.phraseMastery).filter((v) => v === 1).length;
                   const cleanKey = formatRepertoireKey(song.key);
+                  const isExpanded = expandedPopId === song.id;
                   return (
-                    <button
+                    <div
                       key={song.id}
-                      type="button"
-                      className="pop909-card"
-                      onClick={() => {
-                        Progress.updateBlindPiecePrefs(pieceId, {
-                          barsPerPhrase: preferredBars,
-                          scope: preferredScope,
-                        });
-                        go(`#/practice/blindplay/pop909-${song.id}`);
-                      }}
+                      className={isExpanded ? 'pop909-card is-expanded' : 'pop909-card'}
+                      onPointerEnter={() => prefetchPop909Song(song.id)}
+                      onFocus={() => prefetchPop909Song(song.id)}
                     >
-                      <div className="pop909-card-top">
-                        <span className="pop909-id">#{song.id}</span>
-                        <span className="pop909-song-name">{song.title}</span>
-                        {rec.bestAccuracyPct > 0 ? (
-                          <span className="pop909-acc-badge">{rec.bestAccuracyPct}%</span>
-                        ) : null}
+                      <button
+                        type="button"
+                        className="pop909-card-open"
+                        onClick={() => {
+                          Progress.updateBlindPiecePrefs(pieceId, {
+                            barsPerPhrase: preferredBars,
+                            scope: preferredScope,
+                          });
+                          go(`#/practice/blindplay/pop909-${song.id}`);
+                        }}
+                      >
+                        <div className="pop909-card-top">
+                          <span className="pop909-id">#{song.id}</span>
+                          <span className="pop909-song-name">{song.title}</span>
+                          {rec.bestAccuracyPct > 0 ? (
+                            <span className="pop909-acc-badge">{rec.bestAccuracyPct}%</span>
+                          ) : null}
+                        </div>
+                        <div className="pop909-card-artist">{song.artist}</div>
+                        <div className="pop909-card-meta">
+                          {cleanKey !== null ? <span className="chip">{cleanKey}</span> : null}
+                          {song.bpm !== undefined && song.bpm > 0 ? (
+                            <span className="chip">{song.bpm} BPM</span>
+                          ) : null}
+                          {song.barCount !== undefined && song.barCount > 0 ? (
+                            <span className="chip">
+                              {t('module.blindplay.pop909Bars', { n: song.barCount })}
+                            </span>
+                          ) : null}
+                          {mastered > 0 ? (
+                            <span className="chip pop909-chip-good">
+                              ✓ {t('module.blindplay.pop909MasteredCount', { done: mastered })}
+                            </span>
+                          ) : null}
+                        </div>
+                      </button>
+                      <div className="pop909-card-actions">
+                        <button
+                          type="button"
+                          className={isExpanded ? 'pop909-drill-btn active' : 'pop909-drill-btn'}
+                          onClick={() => setExpandedPopId(isExpanded ? null : song.id)}
+                        >
+                          🧩{' '}
+                          {t(
+                            isExpanded
+                              ? 'module.blindplay.pop909CollapseBars'
+                              : 'module.blindplay.pop909ExpandBars',
+                          )}
+                        </button>
                       </div>
-                      <div className="pop909-card-artist">{song.artist}</div>
-                      <div className="pop909-card-meta">
-                        {cleanKey !== null ? <span className="chip">{cleanKey}</span> : null}
-                        {song.bpm !== undefined && song.bpm > 0 ? (
-                          <span className="chip">{song.bpm} BPM</span>
-                        ) : null}
-                        {song.barCount !== undefined && song.barCount > 0 ? (
-                          <span className="chip">
-                            {t('module.blindplay.pop909Bars', { n: song.barCount })}
-                          </span>
-                        ) : null}
-                        {mastered > 0 ? (
-                          <span className="chip pop909-chip-good">
-                            ✓ {t('module.blindplay.pop909MasteredCount', { done: mastered })}
-                          </span>
-                        ) : null}
-                      </div>
-                    </button>
+                    </div>
                   );
                 })}
               </div>

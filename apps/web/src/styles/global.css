@@ -2331,20 +2331,52 @@ button.blind-midi-pill:hover {
 .pop909-card {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 0.25rem;
+  justify-content: space-between;
+  gap: 0.42rem;
   padding: 0.62rem 0.75rem;
   border-radius: 11px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   text-align: left;
-  cursor: pointer;
   transition: border-color 0.12s, transform 0.1s, background 0.12s;
 }
-.pop909-card:hover {
+.pop909-card:hover,
+.pop909-card.is-expanded {
   border-color: var(--mc, var(--accent));
   background: color-mix(in srgb, var(--mc, var(--accent)) 8%, var(--surface-2));
-  transform: translateY(-1px);
+}
+.pop909-card-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.22rem;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+.pop909-card-actions {
+  display: flex;
+  width: 100%;
+  padding-top: 0.22rem;
+  border-top: 1px dashed rgba(148, 163, 184, 0.16);
+}
+.pop909-drill-btn {
+  width: 100%;
+  padding: 0.22rem 0.48rem;
+  border-radius: 7px;
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--text-dim);
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+.pop909-drill-btn:hover,
+.pop909-drill-btn.active {
+  border-color: var(--mc, var(--accent));
+  color: var(--text);
+  background: color-mix(in srgb, var(--mc, var(--accent)) 16%, var(--surface));
 }
 .pop909-card-top {
   display: flex;
@@ -2409,4 +2441,235 @@ button.blind-midi-pill:hover {
   justify-content: center;
   gap: 0.6rem;
   padding: 1.1rem 0.5rem;
+}
+
+/* ── 内联小节分解练习抽屉（ModuleScreen） ── */
+.pop909-drill-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.8rem 0.9rem;
+  border-radius: 12px;
+  background: rgba(11, 16, 28, 0.78);
+  border: 1.5px solid color-mix(in srgb, var(--mc, var(--accent)) 55%, var(--border));
+}
+.pdd-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem 0.85rem;
+}
+.pdd-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.42rem;
+}
+.pdd-title {
+  font-size: 0.94rem;
+  color: var(--text);
+}
+.pdd-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.38rem;
+}
+.pdd-loading {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.5rem 0;
+}
+.pdd-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 0.2rem;
+}
+.pdd-sec-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.36rem;
+  padding: 0.52rem 0.62rem;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.pdd-sec-group.is-chorus {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: linear-gradient(180deg, rgba(251, 191, 36, 0.07), var(--surface));
+}
+.pdd-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.pdd-sec-tag {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.pdd-sec-group.is-chorus .pdd-sec-tag {
+  color: #fbbf24;
+}
+.pdd-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(154px, 1fr));
+  gap: 0.4rem;
+}
+.pdd-mini-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.18rem;
+  padding: 0.44rem 0.56rem;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, transform 0.1s;
+}
+.pdd-mini-card:hover {
+  border-color: var(--mc, var(--accent));
+  transform: translateY(-1px);
+}
+.pdd-mini-card.is-chorus {
+  border-color: rgba(251, 191, 36, 0.42);
+}
+.pdd-mini-card.is-mastered {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(52, 211, 153, 0.08);
+}
+.pmc-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 0.3rem;
+}
+.pmc-bars {
+  font-size: 0.78rem;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.pmc-diff {
+  font-size: 0.68rem;
+  color: #fbbf24;
+  letter-spacing: 0.5px;
+}
+.pmc-chords {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--mc, var(--accent));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  width: 100%;
+}
+.pmc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  font-size: 0.68rem;
+  color: var(--text-dim);
+}
+.pmc-mastered {
+  color: var(--good);
+  font-weight: 700;
+}
+
+/* ── 练习页顶部横向小节分解地图条（BlindPlayView） ── */
+.blind-barmap-row {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  width: 100%;
+  padding-top: 0.18rem;
+}
+.blind-barmap-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  flex-shrink: 0;
+}
+.blind-barmap-jump {
+  padding: 0.2rem 0.48rem;
+  border-radius: 7px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.blind-barmap-jump:hover {
+  border-color: var(--mc, var(--accent));
+}
+.blind-barmap-jump.chorus {
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fcd34d;
+  background: rgba(251, 191, 36, 0.1);
+}
+.blind-barmap-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.28rem;
+  overflow-x: auto;
+  flex: 1 1 auto;
+  padding: 2px 2px 4px;
+  scrollbar-width: thin;
+}
+.blind-barmap-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.24rem;
+  padding: 0.18rem 0.44rem;
+  border-radius: 7px;
+  font-size: 0.71rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+.blind-barmap-chip:hover {
+  border-color: var(--mc, var(--accent));
+  color: var(--text);
+}
+.blind-barmap-chip.is-chorus:not(.is-active) {
+  border-color: rgba(251, 191, 36, 0.42);
+  color: #fde68a;
+}
+.blind-barmap-chip.is-clean:not(.is-active) {
+  border-color: rgba(34, 197, 94, 0.55);
+  color: #86efac;
+}
+.blind-barmap-chip.is-missed:not(.is-active) {
+  border-color: rgba(245, 158, 11, 0.55);
+}
+.blind-barmap-chip.is-active {
+  background: var(--mc, var(--accent));
+  border-color: transparent;
+  color: #0b0e14;
+  font-weight: 700;
+}
+.bbc-sec {
+  font-size: 0.67rem;
+  opacity: 0.88;
+}
+.bbc-ok {
+  font-weight: 800;
 }

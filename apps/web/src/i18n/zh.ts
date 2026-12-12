@@ -225,8 +225,9 @@ export const zh: Dict = {
 
   // ── 盲听盲弹模块 ───────────────────────────────────────────────────────────
   'module.blindplay.title': '盲听盲弹',
-  'module.blindplay.blurb': '用周杰伦《青花瓷》等真实钢琴谱，双手架在琴键上从动态引导练到纯盲弹。',
-  'module.blindplay.prompt': '听完这一句，在琴上盲弹出来',
+  'module.blindplay.blurb':
+    '内置 GitHub POP909 全部 909 首原始多轨钢琴曲库，按 1/2/4 小节拆成分散微练习，10 指复音动态手型同步引导至纯盲弹。',
+  'module.blindplay.prompt': '听完这一段小节，在琴上盲弹出来',
   'module.blindplay.howTo':
     '先响一声手位基准音，再按真实节奏示范本句。L1 看着琴上双手动态示范与按压脉冲跟弹；L2 收起琴键只留动态指法；L3 纯盲只听声音（踏板双击重听，答完踩踏板下一句）。',
   'module.blindplay.tip':
@@ -1049,7 +1050,7 @@ export const zh: Dict = {
   'module.blindplay.pop909PerQuizBarsFirst': '每题 {n} 小节',
   'module.blindplay.pop909PerQuizBars': '{n} 小节',
   'module.blindplay.pop909ModeFollow': '跟弹全曲',
-  'module.blindplay.pop909ModePhrase': '分句精练',
+  'module.blindplay.pop909ModePhrase': '小节分段精练',
   'module.blindplay.pop909SearchPlaceholder':
     '搜索全部 909 首原版曲目：输入歌名、歌手或编号（如 周杰伦 / 晴天 / 516）',
   'module.blindplay.pop909ArtistFilterLabel': '按歌手快速筛选',
@@ -1110,6 +1111,10 @@ export const zh: Dict = {
   'module.blindplay.level.pop074Dongfengpo.name': '周杰伦《东风破》· POP909 #074 原版分轨',
   'module.blindplay.level.pop074Dongfengpo.hint':
     '国风五声经典 94 小节完整原谱，体验副旋律 BRIDGE 与主旋律交织。',
+  'module.blindplay.level.pop236Faruxue.name':
+    '周杰伦《发如雪》· POP909 #236（古风琶音与双手和弦分解）',
+  'module.blindplay.level.pop236Faruxue.hint':
+    'B 大调原版三轨录音室分轨，按 2 小节拆解古筝风十六分前奏、主歌与高潮副歌，支持切换「主旋律 / 双手和弦 / 原谱全音」10 指复音手型。',
   'module.blindplay.level.pop757Juhuatai.name': '周杰伦《菊花台》· POP909 #757 原版分轨',
   'module.blindplay.level.pop757Juhuatai.hint':
     'F 大调深情慢板，含降 B 黑键支点盲摸定位与宽广副歌高潮。',
@@ -1146,4 +1151,26 @@ export const zh: Dict = {
   'module.blindplay.level.pop412Chengdu.name': '赵雷《成都》· POP909 #412（原谱双手合奏）',
   'module.blindplay.level.pop412Chengdu.hint':
     '温暖民谣律动双手终极合奏，亦可前往顶部 909 首完整曲库任选心仪歌曲。',
+  'blindplay.section.intro': '前奏',
+  'blindplay.section.verse': '主歌',
+  'blindplay.section.chorus': '副歌',
+  'blindplay.section.interlude': '间奏',
+  'blindplay.section.outro': '尾奏',
+  'blindplay.textureLabel': '织体密度',
+  'blindplay.texture.melody': '主旋律',
+  'blindplay.texture.chords': '双手和弦',
+  'blindplay.texture.full': '原谱全音',
+  'blindplay.barMap.label': '小节分解练习卡',
+  'blindplay.barMap.jumpChorus': '副歌',
+  'blindplay.barMap.randomBar': '随机抽小节',
+  'module.blindplay.pop909ExpandBars': '拆解小节练习',
+  'module.blindplay.pop909CollapseBars': '收起小节卡片',
+  'module.blindplay.drillDrawerAria': '小节分解练习抽屉',
+  'module.blindplay.drillTotalSlices': '共拆解为 {slices} 组 · 每组 {bars} 小节微练习',
+  'module.blindplay.drillJumpChorus': '直达副歌小节',
+  'module.blindplay.drillRandomSlice': '随机抽练 {n} 小节',
+  'module.blindplay.drillFromStart': '从头逐小节练',
+  'module.blindplay.sectionChorusHighlight': '副歌高潮精练',
+  'module.blindplay.drillNotesCount': '{n} 音',
+  'module.blindplay.drillMasteredBadge': '已掌握',
 };

@@ -7,6 +7,7 @@ import {
   buildRepertoirePracticeSession,
   createBlindStreamState,
   decodeRawMidiPerformance,
+  solveAnatomicalChordFingering,
   summarizeBlindStream,
   type OpenRepertoireAnnotation,
   type OpenRepertoireSongMeta,
@@ -16,6 +17,21 @@ import {
 const POP909_DIR = fileURLToPath(
   new URL('../../../apps/web/public/repertoire/pop909', import.meta.url),
 );
+
+function loadPop909Annotation(id: string): OpenRepertoireAnnotation | undefined {
+  const perSongPath = join(POP909_DIR, `${id}.ann.json`);
+  if (existsSync(perSongPath)) {
+    return JSON.parse(readFileSync(perSongPath, 'utf8')) as OpenRepertoireAnnotation;
+  }
+  const legacyPath = join(POP909_DIR, 'annotations.json');
+  if (existsSync(legacyPath)) {
+    const parsed = JSON.parse(readFileSync(legacyPath, 'utf8')) as {
+      annotations?: Record<string, OpenRepertoireAnnotation>;
+    };
+    return parsed.annotations?.[id];
+  }
+  return undefined;
+}
 
 function encodeVlq(value: number): number[] {
   let v = Math.max(0, Math.trunc(value));
@@ -294,12 +310,14 @@ describe('open-repertoire: 原版多轨 MIDI 无损解码与按小节切分练�
       barsPerPhrase: 2,
       handFocus: 'both',
     });
-    const dyadSteps = bothSession.plan.steps.filter((st) => st.notes.length === 2);
-    expect(dyadSteps.length).toBeGreaterThan(0);
-    for (const st of dyadSteps) {
-      expect(st.notes[0]!.hand).toBe('L');
-      expect(st.notes[1]!.hand).toBe('R');
-      expect(st.notes[0]!.midi).toBeLessThan(st.notes[1]!.midi);
+    const twoHandSteps = bothSession.plan.steps.filter(
+      (st) => st.notes.some((n) => n.hand === 'L') && st.notes.some((n) => n.hand === 'R'),
+    );
+    expect(twoHandSteps.length).toBeGreaterThan(0);
+    for (const st of twoHandSteps) {
+      const lhMax = Math.max(...st.notes.filter((n) => n.hand === 'L').map((n) => n.midi));
+      const rhMin = Math.min(...st.notes.filter((n) => n.hand === 'R').map((n) => n.midi));
+      expect(lhMax).toBeLessThan(rhMin);
     }
 
     const lhSession = buildRepertoirePracticeSession(perf, meta, annotation, {
@@ -485,26 +503,138 @@ describe('open-repertoire: 原版多轨 MIDI 无损解码与按小节切分练�
     expect(outOfRange.plan.steps).toHaveLength(0);
   });
 
+  it('解剖学多指和弦求解器保证左右手 2..5 音和弦指号严格单调不交叉，并在 POP909 #236《发如雪》完整还原十指和弦动画与曲式分段', () => {
+    // 1) 验证单手 2..5 音解剖学和弦手型
+    const rhTriad = solveAnatomicalChordFingering('R', [60, 64, 67]); // C-E-G -> 1-3-5
+    expect(rhTriad.map((n) => n.finger)).toEqual([1, 3, 5]);
+
+    const lhOctave = solveAnatomicalChordFingering('L', [47, 59]); // B2-B3 -> 5-1
+    expect(lhOctave.map((n) => n.finger)).toEqual([5, 1]);
+
+    const rhBlackDyad = solveAnatomicalChordFingering('R', [61, 64]); // C#4-E4 拇指避黑键
+    expect(rhBlackDyad[0]!.finger).toBeGreaterThan(1);
+    expect(rhBlackDyad[0]!.finger).toBeLessThan(rhBlackDyad[1]!.finger);
+
+    const rhFour = solveAnatomicalChordFingering('R', [63, 66, 71, 73]); // 发如雪首句 Badd9 右手四音和弦
+    expect(rhFour).toHaveLength(4);
+    for (let i = 1; i < rhFour.length; i += 1) {
+      expect(rhFour[i]!.finger).toBeGreaterThan(rhFour[i - 1]!.finger);
+    }
+
+    const lhFour = solveAnatomicalChordFingering('L', [48, 52, 55, 60]);
+    expect(lhFour).toHaveLength(4);
+    for (let i = 1; i < lhFour.length; i += 1) {
+      expect(lhFour[i]!.finger).toBeLessThan(lhFour[i - 1]!.finger);
+    }
+
+    // 2) 真实 POP909 #236《发如雪》全链路校验
+    const faRuXuePath = join(POP909_DIR, '236.mid');
+    expect(existsSync(faRuXuePath)).toBe(true);
+    const perf236 = decodeRawMidiPerformance(new Uint8Array(readFileSync(faRuXuePath)));
+    const ann236 = loadPop909Annotation('236');
+    const meta236: OpenRepertoireSongMeta = {
+      id: '236',
+      title: '发如雪',
+      artist: '周杰伦',
+      key: 'B:maj',
+      bpm: 116,
+      beatsPerBar: 4,
+    };
+
+    const sMelody = buildRepertoirePracticeSession(perf236, meta236, ann236, {
+      barsPerPhrase: 2,
+      handFocus: 'rh',
+      textureMode: 'melody',
+    });
+    const sChords = buildRepertoirePracticeSession(perf236, meta236, ann236, {
+      barsPerPhrase: 2,
+      handFocus: 'both',
+      textureMode: 'chords',
+    });
+    const sFull = buildRepertoirePracticeSession(perf236, meta236, ann236, {
+      barsPerPhrase: 2,
+      handFocus: 'both',
+      textureMode: 'full',
+    });
+
+    // 织体音符丰富度严格递增：full >= chords > melody
+    const countNotes = (steps: typeof sMelody.plan.steps): number =>
+      steps.reduce((acc, st) => acc + st.notes.length, 0);
+    expect(countNotes(sChords.plan.steps)).toBeGreaterThan(countNotes(sMelody.plan.steps));
+    expect(countNotes(sFull.plan.steps)).toBeGreaterThanOrEqual(countNotes(sChords.plan.steps));
+
+    // 曲式分段元数据：识别出前奏（intro）、主歌（verse）、副歌（chorus + ★ 副歌高潮）
+    const sections = new Set(sChords.allSlicesMeta.map((m) => m.musicalSection));
+    expect(sections.has('intro')).toBe(true);
+    expect(sections.has('verse')).toBe(true);
+    expect(sections.has('chorus')).toBe(true);
+    expect(sChords.allSlicesMeta.some((m) => m.isChorusHighlight)).toBe(true);
+    for (const sl of sChords.slices) {
+      expect(sl.noteCount).toBeGreaterThan(0);
+      expect([1, 2, 3]).toContain(sl.difficulty);
+    }
+
+    // 验证双手和弦与原谱全音模式下真正出现单手多指同按（右手 >= 3 指和弦、左手 >= 2 指双音/和弦），且指号严格解剖有序
+    let maxRhSimultaneous = 0;
+    let maxLhSimultaneous = 0;
+    for (const step of sFull.plan.steps) {
+      const lh = step.notes.filter((n) => n.hand === 'L');
+      const rh = step.notes.filter((n) => n.hand === 'R');
+      if (lh.length > maxLhSimultaneous) maxLhSimultaneous = lh.length;
+      if (rh.length > maxRhSimultaneous) maxRhSimultaneous = rh.length;
+
+      for (let i = 1; i < lh.length; i += 1) {
+        expect(lh[i]!.midi).toBeGreaterThan(lh[i - 1]!.midi);
+        expect(lh[i]!.finger).toBeLessThan(lh[i - 1]!.finger);
+      }
+      for (let i = 1; i < rh.length; i += 1) {
+        expect(rh[i]!.midi).toBeGreaterThan(rh[i - 1]!.midi);
+        expect(rh[i]!.finger).toBeGreaterThan(rh[i - 1]!.finger);
+      }
+      if (lh.length > 0 && rh.length > 0) {
+        expect(lh[lh.length - 1]!.midi).toBeLessThan(rh[0]!.midi);
+      }
+    }
+    expect(maxRhSimultaneous).toBeGreaterThanOrEqual(3);
+    expect(maxLhSimultaneous).toBeGreaterThanOrEqual(2);
+
+    // 验证 10 指全音符 Demo 时间轴：覆盖前奏第 5–6 小节古筝五音和弦 [54, 59, 61, 63, 71] 与主歌伴奏全部琶音帧
+    const introSlice = sChords.slices[0]!;
+    const introFrames = sChords.sliceDemoFramesForPhrase(introSlice.phraseIndex);
+    expect(introFrames.length).toBeGreaterThanOrEqual(5);
+    expect(introFrames.some((f) => f.notes.length >= 4)).toBe(true);
+
+    const verseSlice = sChords.slices.find((s) => s.musicalSection === 'verse')!;
+    const verseStepFrames = sChords.sliceDemoFramesForSteps(
+      verseSlice.startStep,
+      verseSlice.endStep,
+    );
+    expect(verseStepFrames.length).toBeGreaterThan(0);
+    // 首帧在 songRelMs 坐标轴上与 stepTimings[verseSlice.startStep].startMs 对齐
+    expect(verseStepFrames[0]!.startMs).toBeGreaterThanOrEqual(
+      sChords.stepTimings[verseSlice.startStep]!.startMs,
+    );
+    expect(verseStepFrames.some((f) => f.heldMidis.length > f.notes.length)).toBe(true);
+  });
+
   it('在磁盘真实 GitHub POP909 原版 .mid 曲库上无损解码、切分并通过盲弹流判分闭环', () => {
     expect(existsSync(POP909_DIR)).toBe(true);
     const onDisk = new Set(
       readdirSync(POP909_DIR).filter((f) => /^\d{3}\.mid$/.test(f)),
     );
-    const flagship = ['001.mid', '074.mid', '220.mid', '516.mid', '526.mid', '640.mid', '757.mid'].filter(
-      (f) => onDisk.has(f),
-    );
+    const flagship = [
+      '001.mid',
+      '074.mid',
+      '220.mid',
+      '236.mid',
+      '516.mid',
+      '526.mid',
+      '640.mid',
+      '757.mid',
+    ].filter((f) => onDisk.has(f));
     const extra = [...onDisk].sort().slice(0, 6);
     const midiFiles = [...new Set([...flagship, ...extra])];
     expect(midiFiles.length).toBeGreaterThan(0);
-
-    const annotationsPath = join(POP909_DIR, 'annotations.json');
-    const annotationsMap: Record<string, OpenRepertoireAnnotation> = existsSync(annotationsPath)
-      ? ((
-          JSON.parse(readFileSync(annotationsPath, 'utf8')) as {
-            annotations?: Record<string, OpenRepertoireAnnotation>;
-          }
-        ).annotations ?? {})
-      : {};
 
     for (const file of midiFiles) {
       const id = file.slice(0, 3);
@@ -521,7 +651,7 @@ describe('open-repertoire: 原版多轨 MIDI 无损解码与按小节切分练�
         title: `POP909 #${id}`,
         artist: 'POP909',
       };
-      const ann = annotationsMap[id];
+      const ann = loadPop909Annotation(id);
 
       const sessionRh = buildRepertoirePracticeSession(perf, meta, ann, {
         barsPerPhrase: 2,
@@ -560,8 +690,10 @@ describe('open-repertoire: 原版多轨 MIDI 无损解码与按小节切分练�
       let stream = createBlindStreamState(singleSession.plan.steps, 'gate');
       let clockMs = 1000;
       for (const step of singleSession.plan.steps) {
-        if (step.notes.length === 2) {
-          expect(step.notes[0]!.midi).toBeLessThan(step.notes[1]!.midi);
+        const lhNotes = step.notes.filter((n) => n.hand === 'L');
+        const rhNotes = step.notes.filter((n) => n.hand === 'R');
+        if (lhNotes.length > 0 && rhNotes.length > 0) {
+          expect(lhNotes[lhNotes.length - 1]!.midi).toBeLessThan(rhNotes[0]!.midi);
         }
         for (const n of step.notes) {
           stream = advanceBlindStream(stream, n.midi, clockMs, 92);

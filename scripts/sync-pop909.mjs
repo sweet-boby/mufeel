@@ -3,15 +3,15 @@
  * （MELODY / BRIDGE / PIANO 三轨原版演奏，零人工改写）及小节强拍/和弦标注，生成前端零配置曲库静态资源：
  *
  *   - apps/web/public/repertoire/pop909/<id>.mid         原始未修改 SMF MIDI 文件（001..909）
+ *   - apps/web/public/repertoire/pop909/<id>.ann.json    单曲轻量标注微文件（downbeats 小节首拍 + chords 和弦进行，~1.5–3KB/首）
  *   - apps/web/public/repertoire/pop909/index.json       轻量检索目录（歌名、歌手、调性、BPM、小节数、时长）
- *   - apps/web/public/repertoire/pop909/annotations.json 小节首拍时间戳（beat_midi.txt）与和弦进行（chord_midi.txt）
  *
  * 支持断点续传与本地代理自动探测（HTTPS_PROXY / Clash Verge 127.0.0.1:7897 / 7890）。
  * 用法：pnpm sync:pop909
  */
 
 import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -302,18 +302,61 @@ async function main() {
   const proxy = await resolveProxy();
   console.log(`[sync-pop909] 使用网络通道: ${proxy ?? '直连 (无代理)'}`);
 
+  const existingIndexById = new Map();
+  const indexJsonPath = join(OUT_DIR, 'index.json');
+  if (existsSync(indexJsonPath)) {
+    try {
+      const prevIdx = JSON.parse(readFileSync(indexJsonPath, 'utf8'));
+      for (const item of prevIdx.songs || []) {
+        if (item && item.id) existingIndexById.set(item.id, item);
+      }
+    } catch {
+      // ignore malformed previous index.json
+    }
+  }
+
+  const readValidAnnFile = (annPath) => {
+    if (!existsSync(annPath)) return null;
+    try {
+      const parsed = JSON.parse(readFileSync(annPath, 'utf8'));
+      if (
+        parsed &&
+        Array.isArray(parsed.downbeats) &&
+        parsed.downbeats.length > 0 &&
+        Array.isArray(parsed.chords)
+      ) {
+        return parsed;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
   const xlsxCache = join(CACHE_DIR, 'index.xlsx');
   if (!existsSync(xlsxCache)) {
     if (existsSync('/tmp/pop909_index.xlsx')) {
       copyFileSync('/tmp/pop909_index.xlsx', xlsxCache);
+    } else if (existingIndexById.size === 909) {
+      // 允许在 /tmp 清理后离线复用已有 index.json 目录元数据
     } else {
       console.log('[sync-pop909] 下载 index.xlsx...');
       await runCurlParallel([{ url: `${CDN_BASE}/index.xlsx`, out: xlsxCache }], proxy);
     }
   }
 
-  const songs = parseIndexXlsx(xlsxCache);
-  console.log(`[sync-pop909] 解析目录完成，共 ${songs.length} 首曲目。开始同步原始 MIDI 与小节标注...`);
+  const songs = existsSync(xlsxCache)
+    ? parseIndexXlsx(xlsxCache)
+    : [...existingIndexById.values()]
+        .map((s) => ({
+          id: s.id,
+          title: s.title,
+          artist: s.artist,
+          numBeatsPerMeasure: s.beatsPerBar || 4,
+          numQuaversPerBeat: 2,
+        }))
+        .sort((a, b) => a.id.localeCompare(b.id));
+  console.log(`[sync-pop909] 解析目录完成，共 ${songs.length} 首曲目。开始同步原始 MIDI 与单曲小节标注...`);
 
   for (const s of songs) {
     mkdirSync(join(CACHE_DIR, s.id), { recursive: true });
@@ -326,6 +369,15 @@ async function main() {
       const baseUrl = MIRRORS[(songIdx + passIndex) % MIRRORS.length];
       songIdx += 1;
       const midOut = join(OUT_DIR, `${s.id}.mid`);
+      const annOut = join(OUT_DIR, `${s.id}.ann.json`);
+      const prevMeta = existingIndexById.get(s.id);
+      const hasReadyAnn =
+        readValidAnnFile(annOut) !== null &&
+        prevMeta !== undefined &&
+        Boolean(prevMeta.key) &&
+        Number(prevMeta.bpm) > 0 &&
+        Number(prevMeta.durationSec) > 0;
+
       const beatOut = join(CACHE_DIR, s.id, 'beat_midi.txt');
       const chordOut = join(CACHE_DIR, s.id, 'chord_midi.txt');
       const keyOut = join(CACHE_DIR, s.id, 'key_audio.txt');
@@ -333,13 +385,13 @@ async function main() {
       if (!isValidMidiFile(midOut)) {
         jobs.push({ url: `${baseUrl}/${s.id}/${s.id}.mid`, out: midOut });
       }
-      if (!isNonEmptyText(beatOut)) {
+      if (!hasReadyAnn && !isNonEmptyText(beatOut)) {
         jobs.push({ url: `${baseUrl}/${s.id}/beat_midi.txt`, out: beatOut });
       }
-      if (!isNonEmptyText(chordOut)) {
+      if (!hasReadyAnn && !isNonEmptyText(chordOut)) {
         jobs.push({ url: `${baseUrl}/${s.id}/chord_midi.txt`, out: chordOut });
       }
-      if (!isNonEmptyText(keyOut)) {
+      if (!hasReadyAnn && !isNonEmptyText(keyOut)) {
         jobs.push({ url: `${baseUrl}/${s.id}/key_audio.txt`, out: keyOut });
       }
     }
@@ -380,8 +432,8 @@ async function main() {
   }
 
   const indexEntries = [];
-  const annotations = {};
   let validMidiCount = 0;
+  let validAnnCount = 0;
 
   for (const s of songs) {
     const midOut = join(OUT_DIR, `${s.id}.mid`);
@@ -390,19 +442,32 @@ async function main() {
       continue;
     }
     validMidiCount += 1;
+    const annOut = join(OUT_DIR, `${s.id}.ann.json`);
+    const existingAnn = readValidAnnFile(annOut);
+    const prevMeta = existingIndexById.get(s.id);
+
     const beatPath = join(CACHE_DIR, s.id, 'beat_midi.txt');
     const chordPath = join(CACHE_DIR, s.id, 'chord_midi.txt');
     const keyPath = join(CACHE_DIR, s.id, 'key_audio.txt');
 
     const beatInfo = isNonEmptyText(beatPath)
       ? parseBeatMidi(readFileSync(beatPath, 'utf8'))
-      : { downbeats: [], bpm: 92, beatsPerBar: s.numBeatsPerMeasure || 4, durationSec: 0 };
+      : existingAnn && prevMeta
+        ? {
+            downbeats: existingAnn.downbeats,
+            bpm: prevMeta.bpm || 92,
+            beatsPerBar: prevMeta.beatsPerBar || s.numBeatsPerMeasure || 4,
+            durationSec: prevMeta.durationSec || 0,
+          }
+        : { downbeats: [], bpm: 92, beatsPerBar: s.numBeatsPerMeasure || 4, durationSec: 0 };
     const chords = isNonEmptyText(chordPath)
       ? parseChordMidi(readFileSync(chordPath, 'utf8'))
-      : [];
+      : existingAnn
+        ? existingAnn.chords
+        : [];
     const key = isNonEmptyText(keyPath)
       ? parseKeyAudio(readFileSync(keyPath, 'utf8'))
-      : '';
+      : prevMeta?.key || '';
 
     indexEntries.push({
       id: s.id,
@@ -415,14 +480,24 @@ async function main() {
       durationSec: beatInfo.durationSec,
     });
 
-    annotations[s.id] = {
-      downbeats: beatInfo.downbeats,
-      chords,
-    };
+    writeFileSync(
+      annOut,
+      JSON.stringify({
+        downbeats: beatInfo.downbeats,
+        chords,
+      }),
+    );
+    validAnnCount += 1;
+  }
+
+  // 移除历史遗留的 3MB 单体 annotations.json，避免前端或构建产物冗余体积
+  const legacyMonolithPath = join(OUT_DIR, 'annotations.json');
+  if (existsSync(legacyMonolithPath)) {
+    rmSync(legacyMonolithPath, { force: true });
   }
 
   writeFileSync(
-    join(OUT_DIR, 'index.json'),
+    indexJsonPath,
     JSON.stringify({
       version: 1,
       source: 'music-x-lab/POP909-Dataset',
@@ -430,17 +505,9 @@ async function main() {
       songs: indexEntries,
     }),
   );
-  writeFileSync(
-    join(OUT_DIR, 'annotations.json'),
-    JSON.stringify({
-      version: 1,
-      source: 'music-x-lab/POP909-Dataset',
-      annotations,
-    }),
-  );
 
   console.log(
-    `[sync-pop909] 同步完成！共就绪 ${validMidiCount}/${songs.length} 首原始 MIDI，已写入 index.json 与 annotations.json。`,
+    `[sync-pop909] 同步完成！共就绪 ${validMidiCount}/${songs.length} 首原始 MIDI 与 ${validAnnCount} 份 <id>.ann.json 微标注文件，已更新 index.json。`,
   );
 }
 

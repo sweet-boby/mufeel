@@ -240,8 +240,9 @@ export const en: Dict = {
 
   // ── blindplay module ───────────────────────────────────────────────────────
   'module.blindplay.title': 'Blind Play',
-  'module.blindplay.blurb': 'Practice real songs like Jay Chou’s Blue and White Porcelain with animated hands directly over the keys.',
-  'module.blindplay.prompt': 'Listen to the phrase, then play it back blind',
+  'module.blindplay.blurb':
+    'All 909 raw multi-track studio MIDIs from GitHub POP909, sliced into bite-sized 1/2/4-bar drills with 10-finger polyphonic hand animation.',
+  'module.blindplay.prompt': 'Listen to the bar slice, then play it back blind',
   'module.blindplay.howTo':
     'An anchor tone sounds first, followed by the real-rhythm phrase. L1 shows animated hands gliding over unlabeled keys; L2 hides the keys leaving only finger animations; L3 hides all visuals (double-tap pedal to replay).',
   'module.blindplay.tip':
@@ -1067,7 +1068,7 @@ export const en: Dict = {
   'module.blindplay.pop909PerQuizBarsFirst': '{n} bar/phrase',
   'module.blindplay.pop909PerQuizBars': '{n} bars',
   'module.blindplay.pop909ModeFollow': 'Follow Song',
-  'module.blindplay.pop909ModePhrase': 'Phrase Drill',
+  'module.blindplay.pop909ModePhrase': 'Bar Drills',
   'module.blindplay.pop909SearchPlaceholder':
     'Search all 909 songs by title, artist, or 3-digit ID (e.g. 516 / Jay Chou)',
   'module.blindplay.pop909ArtistFilterLabel': 'Quick artist filter',
@@ -1137,6 +1138,10 @@ export const en: Dict = {
     'Jay Chou — East Wind Breaks (Dongfengpo) · POP909 #074 Raw Multi-Track',
   'module.blindplay.level.pop074Dongfengpo.hint':
     '94-bar China-wind pentatonic classic featuring authentic BRIDGE counter-melodies.',
+  'module.blindplay.level.pop236Faruxue.name':
+    'Jay Chou — Hair Like Snow (Faruxue) · POP909 #236 (2-Bar Chord & Arpeggio Drills)',
+  'module.blindplay.level.pop236Faruxue.hint':
+    'Original B-major 3-track studio MIDI sliced into 2-bar intro, verse, and chorus drills with 10-finger polyphonic chord & arpeggio animation.',
   'module.blindplay.level.pop757Juhuatai.name':
     'Jay Chou — Chrysanthemum Terrace · POP909 #757 Raw Multi-Track',
   'module.blindplay.level.pop757Juhuatai.hint':
@@ -1185,4 +1190,26 @@ export const en: Dict = {
     'Zhao Lei — Chengdu · POP909 #412 (Two-Hand Ensemble)',
   'module.blindplay.level.pop412Chengdu.hint':
     'Warm folk-ballad two-hand finale — or pick any of the 909 songs in the browser above.',
+  'blindplay.section.intro': 'Intro',
+  'blindplay.section.verse': 'Verse',
+  'blindplay.section.chorus': 'Chorus',
+  'blindplay.section.interlude': 'Bridge',
+  'blindplay.section.outro': 'Outro',
+  'blindplay.textureLabel': 'Texture',
+  'blindplay.texture.melody': 'Melody',
+  'blindplay.texture.chords': 'Chords',
+  'blindplay.texture.full': 'Full Score',
+  'blindplay.barMap.label': 'Bar-drill map',
+  'blindplay.barMap.jumpChorus': 'Chorus',
+  'blindplay.barMap.randomBar': 'Random bar',
+  'module.blindplay.pop909ExpandBars': 'Bar-by-bar drills',
+  'module.blindplay.pop909CollapseBars': 'Hide bar drills',
+  'module.blindplay.drillDrawerAria': 'Bar-drill breakdown drawer',
+  'module.blindplay.drillTotalSlices': '{slices} drills · {bars} bars each',
+  'module.blindplay.drillJumpChorus': 'Jump to Chorus',
+  'module.blindplay.drillRandomSlice': 'Random {n}-bar drill',
+  'module.blindplay.drillFromStart': 'Drill from Bar 1',
+  'module.blindplay.sectionChorusHighlight': 'Chorus Highlight',
+  'module.blindplay.drillNotesCount': '{n} notes',
+  'module.blindplay.drillMasteredBadge': 'Clean',
 };

@@ -31,6 +31,7 @@ import {
   type BlindTimingTag,
   type BlindVoicingBalance,
   type RepertoireBarsPerPhrase,
+  type RepertoireTextureMode,
 } from '@yuegan/core';
 import { moduleById } from '../../course/curriculum';
 import { useT } from '../../i18n';
@@ -59,6 +60,15 @@ const HAND_FOCUS_OPTIONS: readonly { id: BlindHandFocus; labelKey: string }[] = 
 ];
 
 const BARS_PER_PHRASE_OPTIONS: readonly RepertoireBarsPerPhrase[] = [1, 2, 4, 8];
+
+const TEXTURE_MODE_OPTIONS: readonly {
+  readonly id: RepertoireTextureMode;
+  readonly labelKey: string;
+}[] = [
+  { id: 'melody', labelKey: 'blindplay.texture.melody' },
+  { id: 'chords', labelKey: 'blindplay.texture.chords' },
+  { id: 'full', labelKey: 'blindplay.texture.full' },
+];
 
 const TEMPO_OPTIONS: readonly Progress.BlindTempoScale[] = [0.6, 0.75, 0.9, 1, 1.15];
 
@@ -196,6 +206,7 @@ export function BlindPlayAnswer({
   const flashSeqRef = useRef(0);
   const pedalHeldRef = useRef(false);
   const pressedKeysRef = useRef(new Map<string, number>());
+  const activeBarChipRef = useRef<HTMLButtonElement | null>(null);
 
   const isMidiConnected = midiSnapshot.status === 'connected';
   const isFullStream = question.scope === 'follow' || question.scope === 'full';
@@ -759,6 +770,47 @@ export function BlindPlayAnswer({
   const displayPhraseIdx = isFullStream
     ? (currentSegment?.phraseIndex ?? activeSegmentIndex) + 1
     : question.phraseIndex + 1;
+  const activeBarPhraseIndex = isFullStream
+    ? (currentSegment?.phraseIndex ?? activeSegmentIndex)
+    : question.phraseIndex;
+  const hasBarSlices = useMemo(
+    () => question.segments.some((s) => s.startBar !== undefined),
+    [question.segments],
+  );
+  const chorusIndices = useMemo(
+    () =>
+      question.segments
+        .filter((s) => s.isChorusHighlight === true || s.musicalSection === 'chorus')
+        .map((s) => s.phraseIndex),
+    [question.segments],
+  );
+
+  useEffect(() => {
+    if (!hasBarSlices) return;
+    activeBarChipRef.current?.scrollIntoView({
+      block: 'nearest',
+      inline: 'center',
+      behavior: 'smooth',
+    });
+  }, [activeBarPhraseIndex, hasBarSlices, question.barsPerPhrase]);
+
+  const jumpToChorusSlice = useCallback(() => {
+    if (chorusIndices.length === 0) return;
+    const nextChorus =
+      chorusIndices.find((idx) => idx > activeBarPhraseIndex) ?? chorusIndices[0]!;
+    session.jumpBlindToPhrase(nextChorus);
+  }, [activeBarPhraseIndex, chorusIndices, session]);
+
+  const jumpToRandomSlice = useCallback(() => {
+    if (question.totalPhrases <= 1) return;
+    const allOther = Array.from({ length: question.totalPhrases }, (_, i) => i).filter(
+      (i) => i !== activeBarPhraseIndex,
+    );
+    const unmastered = allOther.filter((i) => pieceRecord.phraseMastery[String(i)] !== 1);
+    const pool = unmastered.length > 0 ? unmastered : allOther;
+    const picked = pool[Math.floor(Math.random() * pool.length)] ?? 0;
+    session.jumpBlindToPhrase(picked);
+  }, [activeBarPhraseIndex, pieceRecord.phraseMastery, question.totalPhrases, session]);
   const displayCue = isFullStream
     ? (currentSegment?.cue ?? question.phraseCue)
     : question.phraseCue;
@@ -872,6 +924,23 @@ export function BlindPlayAnswer({
                     onClick={() => session.setBlindBarsPerPhrase(bars)}
                   >
                     {t('blindplay.barsPerPhraseShort', { n: bars })}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {question.textureMode !== undefined ? (
+              <div className="blind-seg" role="group" aria-label={t('blindplay.textureLabel')}>
+                {TEXTURE_MODE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={
+                      question.textureMode === opt.id ? 'blind-seg-btn active' : 'blind-seg-btn'
+                    }
+                    onClick={() => session.setBlindTextureMode(opt.id)}
+                  >
+                    {t(opt.labelKey)}
                   </button>
                 ))}
               </div>
@@ -1020,7 +1089,67 @@ export function BlindPlayAnswer({
           </div>
         ) : null}
 
-        {question.scope === 'phrase' && question.totalPhrases <= 12 ? (
+        {hasBarSlices && question.totalPhrases > 1 ? (
+          <div className="blind-barmap-row" role="region" aria-label={t('blindplay.barMap.label')}>
+            <div className="blind-barmap-actions">
+              {chorusIndices.length > 0 ? (
+                <button
+                  type="button"
+                  className="blind-barmap-jump chorus"
+                  onClick={jumpToChorusSlice}
+                >
+                  ★ {t('blindplay.barMap.jumpChorus')}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="blind-barmap-jump"
+                onClick={jumpToRandomSlice}
+              >
+                🎲 {t('blindplay.barMap.randomBar')}
+              </button>
+            </div>
+            <div className="blind-barmap-strip" role="group" aria-label={t('blindplay.phrasePicker')}>
+              {question.segments.map((seg) => {
+                const idx = seg.phraseIndex;
+                const isActive = idx === activeBarPhraseIndex;
+                const mastery = pieceRecord.phraseMastery[String(idx)];
+                const isChorus =
+                  seg.isChorusHighlight === true || seg.musicalSection === 'chorus';
+                const barText =
+                  seg.startBar !== undefined && seg.endBar !== undefined
+                    ? seg.startBar === seg.endBar
+                      ? String(seg.startBar)
+                      : `${seg.startBar}–${seg.endBar}`
+                    : String(idx + 1);
+                const secLabel = isChorus
+                  ? `★${t('blindplay.section.chorus')}`
+                  : seg.musicalSection !== undefined
+                    ? t(`blindplay.section.${seg.musicalSection}`)
+                    : '';
+                const cls = ['blind-barmap-chip'];
+                if (isActive) cls.push('is-active');
+                if (isChorus) cls.push('is-chorus');
+                if (mastery === 1) cls.push('is-clean');
+                else if (mastery === 0) cls.push('is-missed');
+                return (
+                  <button
+                    key={`${idx}-${seg.phraseId}`}
+                    ref={isActive ? activeBarChipRef : null}
+                    type="button"
+                    className={cls.join(' ')}
+                    title={seg.cue}
+                    onClick={() => session.jumpBlindToPhrase(idx)}
+                  >
+                    <span className="bbc-bars">{barText}</span>
+                    {secLabel.length > 0 ? <span className="bbc-sec">{secLabel}</span> : null}
+                    {mastery === 1 ? <span className="bbc-ok">✓</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : question.scope === 'phrase' && question.totalPhrases <= 12 ? (
           <div className="blind-phrase-pills" role="group" aria-label={t('blindplay.phrasePicker')}>
             {Array.from({ length: question.totalPhrases }, (_, idx) => {
               const mastery = pieceRecord.phraseMastery[String(idx)];
@@ -1180,6 +1309,8 @@ export function BlindPlayAnswer({
           stageZoom={settings.stageZoom}
           blindNextPreview={settings.blindNextPreview}
           revealTarget={revealAnchorTarget}
+          demoFrames={question.getDemoFrames?.()}
+          getDemoTimeMs={question.getDemoElapsedMs}
           onPressKey={handleCanvasPress}
         />
       ) : null}

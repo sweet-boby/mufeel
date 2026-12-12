@@ -9,12 +9,14 @@ import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
 import { I18nProvider } from './i18n';
 import { pianoEngine } from './infrastructure/audio/piano-engine';
+import { prefetchPianoSampleBytes } from './infrastructure/audio/piano-samples';
 import * as Progress from './infrastructure/progress';
 import './styles/global.css';
 import './styles/pitch-course.css';
 
 Progress.load();
 pianoEngine.setVolume(Progress.getState().settings.volume);
+prefetchPianoSampleBytes();
 
 // 全站第一次点击或按键时静默解锁并预加载钢琴采样，从主页/模块页进任何关卡都免再点「开始」。
 const warmAudioOnce = (): void => {

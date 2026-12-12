@@ -19,6 +19,9 @@ import type {
   PlaybackTiming,
   RankSequence,
   RepertoireBarsPerPhrase,
+  RepertoireDemoFrame,
+  RepertoireMusicalSection,
+  RepertoireTextureMode,
   RhythmPattern,
   RhythmSummary,
   Semitones,
@@ -145,6 +148,13 @@ export interface BlindSongSegmentView {
   readonly cue: string;
   readonly startStep: number;
   readonly endStep: number;
+  readonly startBar?: number;
+  readonly endBar?: number;
+  readonly musicalSection?: RepertoireMusicalSection;
+  readonly noteCount?: number;
+  readonly difficulty?: 1 | 2 | 3;
+  readonly isChorusHighlight?: boolean;
+  readonly shortChords?: string;
 }
 
 export interface BlindPlayWindow {
@@ -181,11 +191,17 @@ export interface BlindPlayQuestion extends QuestionCommon {
   readonly isSubsetDrill: boolean;
   /** 开源曲库（POP909）当前动态小节切分粒度（1 / 2 / 4 / 8 小节）；传统固定分句曲目为 undefined。 */
   readonly barsPerPhrase?: RepertoireBarsPerPhrase;
+  /** 开源曲库（POP909）织体密度模式：主旋律 ('melody') / 双手和弦 ('chords') / 原谱全音 ('full')。 */
+  readonly textureMode?: RepertoireTextureMode;
   /** 开源曲库（POP909）曲目编号（如 '516'），非曲库曲目为 undefined。 */
   readonly pop909Id?: string;
   /** 八分音符拍长（秒），已按 `tempoScale` 缩放，供柔和木鱼节拍器按四分拍 `beatSec * 2` 打拍。 */
   readonly beatSec: number;
   getPlayWindow(): BlindPlayWindow | null;
+  /** 当前示范播放片段的 10 指全复音高帧率时间轴（供 <canvas> 60fps 直接渲染原谱多指和弦与琶音）。 */
+  getDemoFrames?(): readonly RepertoireDemoFrame[];
+  /** 基于硬件音频时钟读取当前示范帧毫秒位置（零 React 状态重渲染）。 */
+  getDemoElapsedMs?(): number | null;
   playAtStep(stepIndex: number): Promise<void>;
   /** 零前奏等待，立即直接从当前乐句开头示范播放一遍（用于高频重听当前句）。 */
   playCurrentSegmentOnly(stepIndex: number): Promise<void>;

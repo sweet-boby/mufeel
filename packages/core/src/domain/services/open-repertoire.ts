@@ -1,12 +1,14 @@
 /**
- * 开源原版钢琴曲库（如 GitHub POP909 全量原始多轨 MIDI）无损解码与按小节切分练习引擎（纯领域逻辑，零浏览器 API）。
+ * 开源原版钢琴曲库（如 GitHub POP909 全量原始多轨 MIDI）无损解码与按小节分解练习引擎（纯领域逻辑，零浏览器 API）。
  *
  * 核心职责：
  *   1. 全轨精确速度图（0xff 0x51 Tempo Map）与拍号（0xff 0x58）积分换算 `tick -> exact seconds`，
- *      严格对齐外部 `beat_midi.txt` / `chord_midi.txt` 时间戳，并在无外部标注时自动推导小节强拍；
+ *      严格对齐外部 `<id>.ann.json` 时间戳，并在无外部标注时自动推导小节强拍；
  *   2. 按轨/通道追踪 CC64 延音踏板（`val >= 64` 踩下、`< 64` 抬起），还原真实钢琴踏板共鸣（上限 +3.5s 或同音重触发截断）；
- *   3. 按 1 / 2 / 4 / 8 小节粒度动态切分练习句，保留 88 键原八度真实音高（`21..108`，绝不八度挤压），
- *      全局求解 v2 人体工学 1..5 指法，并保证原版多轨音频切片与 `<canvas>` 手型动画毫秒级零漂移同步。
+ *   3. 解剖学双手多音和弦指法求解器（单手最多 5 指同按，右手低→高指号严格递增、左手低→高指号严格递减，并与单音二阶 Viterbi DP 无缝衔接）；
+ *   4. 支持 `melody`（主旋律）/ `chords`（双手和弦）/ `full`（原谱全音）三种织体密度、`1 | 2 | 4 | 8` 小节切片、
+ *      曲式段落识别（`intro` / `verse` / `chorus` / `interlude` / `outro` + `★ 副歌高潮` 标记），
+ *      以及 100% 全音符 10 指原轨演奏动画帧（`RepertoireDemoFrame`）与毫秒级音频零漂移同步。
  */
 
 import {
@@ -16,6 +18,8 @@ import {
   type AccompanyNoteEvent,
   type BlindHandFocus,
   type BlindStep,
+  type Finger,
+  type FingerGesture,
   type FingerNoteTarget,
   type FullSongPlan,
   type FullSongSegment,
@@ -24,6 +28,8 @@ import {
 } from './fingering';
 
 export type RepertoireBarsPerPhrase = 1 | 2 | 4 | 8;
+export type RepertoireTextureMode = 'melody' | 'chords' | 'full';
+export type RepertoireMusicalSection = 'intro' | 'verse' | 'chorus' | 'interlude' | 'outro';
 
 export interface OpenRepertoireSongMeta {
   readonly id: string;
@@ -72,6 +78,10 @@ export interface RepertoireBarPhraseSlice {
   readonly endSec: number;
   readonly chords: readonly string[];
   readonly sectionRole: 'melody' | 'intro-bridge' | 'accompaniment';
+  readonly musicalSection: RepertoireMusicalSection;
+  readonly noteCount: number;
+  readonly difficulty: 1 | 2 | 3;
+  readonly isChorusHighlight: boolean;
   readonly startStep: number;
   readonly endStep: number;
 }
@@ -93,9 +103,25 @@ export interface RepertoireAudioSliceEvent {
   readonly role: 'melody' | 'bridge' | 'piano' | 'other';
 }
 
+export interface RepertoireDemoFrame {
+  /**
+   * 帧起点毫秒时间：
+   * - `sliceDemoFramesForSteps(fromStep, toStepExclusive)` 中与 `stepTimings.startMs` 同处 `songRelMs` 坐标轴
+   *   （起点为 `stepTimings[fromStep].startMs`），可直接与 `BlindPlayView` 的 `songRelMs` 对齐；
+   * - `sliceDemoFramesForPhrase(phraseIndex)` 中相对该分句起点（`0ms` 起算）。
+   */
+  readonly startMs: number;
+  readonly durMs: number;
+  /** 当前原始击键簇同时落下的全部左/右手多指目标（按低音→高音排列，每手最多 5 指）。 */
+  readonly notes: readonly FingerNoteTarget[];
+  /** 当前帧仍在持续发声/踏板延音中的全部 MIDI 键号（用于键盘余音高亮）。 */
+  readonly heldMidis: readonly number[];
+}
+
 export interface RepertoireBuildOptions {
   readonly barsPerPhrase?: RepertoireBarsPerPhrase;
   readonly handFocus?: BlindHandFocus;
+  readonly textureMode?: RepertoireTextureMode;
   readonly transposeSemitones?: number;
   readonly tempoScale?: number;
   readonly includeIntroBars?: boolean;
@@ -108,6 +134,7 @@ export interface RepertoirePracticeSession {
   readonly beatSec: number;
   readonly keyRoot: number;
   readonly pieceHands: 'rh' | 'lh' | 'both';
+  readonly textureMode: RepertoireTextureMode;
   readonly totalPhrases: number;
   readonly slices: readonly RepertoireBarPhraseSlice[];
   readonly allSlicesMeta: readonly Omit<RepertoireBarPhraseSlice, 'startStep' | 'endStep'>[];
@@ -115,13 +142,17 @@ export interface RepertoirePracticeSession {
   readonly stepTimings: readonly RepertoireStepTiming[];
   sliceRawAudioForSteps(fromStep: number, toStepExclusive: number): readonly RepertoireAudioSliceEvent[];
   sliceRawAudioForPhrase(phraseIndex: number): readonly RepertoireAudioSliceEvent[];
+  sliceDemoFramesForSteps(fromStep: number, toStepExclusive: number): readonly RepertoireDemoFrame[];
+  sliceDemoFramesForPhrase(phraseIndex: number): readonly RepertoireDemoFrame[];
 }
 
 const MIN_PIANO_MIDI = 21;
 const MAX_PIANO_MIDI = 108;
+const MAX_HAND_SPAN_SEMITONES = 12;
 const MAX_PEDAL_EXT_SEC = 3.5;
 const DOWNBEAT_ANTICIPATION_SEC = 0.025;
 const SIMULTANEOUS_ONSET_SEC = 0.035;
+const DEMO_CLUSTER_ONSET_SEC = 0.030;
 
 function clampPianoMidi(midi: number): number {
   return Math.max(MIN_PIANO_MIDI, Math.min(MAX_PIANO_MIDI, Math.round(midi)));
@@ -131,6 +162,13 @@ function medianOf(values: readonly number[], fallback: number): number {
   if (values.length === 0) return fallback;
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.floor(sorted.length / 2)] ?? fallback;
+}
+
+function percentileOf(values: readonly number[], q: number, fallback: number): number {
+  if (values.length === 0) return fallback;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.max(0, Math.min(sorted.length - 1, Math.floor(sorted.length * q)));
+  return sorted[idx] ?? fallback;
 }
 
 class SmfByteReader {
@@ -703,7 +741,6 @@ export function decodeRawMidiPerformance(bytes: Uint8Array): RawMidiPerformance 
 
       const key = `${ch}:${ev.midi}`;
       if (ev.kind === 'on') {
-        // 同音重触发：截断该音高正在延音踏板中悬停的上一颗余音，防止同键叠音浑浊
         const sustained = sustainedByChannel.get(ch);
         if (sustained !== undefined && sustained.length > 0) {
           for (let i = sustained.length - 1; i >= 0; i -= 1) {
@@ -827,6 +864,510 @@ export function decodeRawMidiPerformance(bytes: Uint8Array): RawMidiPerformance 
   };
 }
 
+// ── 解剖学多音和弦指法求解器 & 动态左右手声部分离 ──
+
+interface ChordPairSpanRule {
+  readonly minComf: number;
+  readonly ideal: number;
+  readonly maxComf: number;
+  readonly maxSpan: number;
+  readonly stiff: number;
+}
+
+const CHORD_PAIR_SPAN: Readonly<Record<string, ChordPairSpanRule>> = {
+  '1-2': { minComf: 1, ideal: 2.5, maxComf: 5, maxSpan: 8, stiff: 0.7 },
+  '1-3': { minComf: 2, ideal: 4, maxComf: 7, maxSpan: 10, stiff: 0.8 },
+  '1-4': { minComf: 3, ideal: 5.5, maxComf: 9, maxSpan: 11, stiff: 0.9 },
+  '1-5': { minComf: 5, ideal: 8, maxComf: 12, maxSpan: 12, stiff: 0.85 },
+  '2-3': { minComf: 1, ideal: 2, maxComf: 3, maxSpan: 5, stiff: 1.0 },
+  '2-4': { minComf: 2, ideal: 3.5, maxComf: 5, maxSpan: 7, stiff: 1.1 },
+  '2-5': { minComf: 4, ideal: 5.5, maxComf: 7, maxSpan: 9, stiff: 1.05 },
+  '3-4': { minComf: 1, ideal: 1.5, maxComf: 2, maxSpan: 4, stiff: 2.2 },
+  '3-5': { minComf: 2, ideal: 3.5, maxComf: 5, maxSpan: 7, stiff: 1.4 },
+  '4-5': { minComf: 1, ideal: 2, maxComf: 3, maxSpan: 5, stiff: 1.9 },
+};
+
+function chordPairRule(a: Finger, b: Finger): ChordPairSpanRule {
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  return CHORD_PAIR_SPAN[`${lo}-${hi}`]!;
+}
+
+const RH_COMBOS_BY_SIZE: Readonly<Record<number, readonly (readonly Finger[])[]>> = {
+  2: [
+    [1, 2],
+    [1, 3],
+    [1, 4],
+    [1, 5],
+    [2, 3],
+    [2, 4],
+    [2, 5],
+    [3, 4],
+    [3, 5],
+    [4, 5],
+  ],
+  3: [
+    [1, 2, 3],
+    [1, 2, 4],
+    [1, 2, 5],
+    [1, 3, 4],
+    [1, 3, 5],
+    [1, 4, 5],
+    [2, 3, 4],
+    [2, 3, 5],
+    [2, 4, 5],
+    [3, 4, 5],
+  ],
+  4: [
+    [1, 2, 3, 4],
+    [1, 2, 3, 5],
+    [1, 2, 4, 5],
+    [1, 3, 4, 5],
+    [2, 3, 4, 5],
+  ],
+  5: [[1, 2, 3, 4, 5]],
+};
+
+const LH_COMBOS_BY_SIZE: Readonly<Record<number, readonly (readonly Finger[])[]>> = {
+  2: [
+    [5, 4],
+    [5, 3],
+    [5, 2],
+    [5, 1],
+    [4, 3],
+    [4, 2],
+    [4, 1],
+    [3, 2],
+    [3, 1],
+    [2, 1],
+  ],
+  3: [
+    [5, 4, 3],
+    [5, 4, 2],
+    [5, 4, 1],
+    [5, 3, 2],
+    [5, 3, 1],
+    [5, 2, 1],
+    [4, 3, 2],
+    [4, 3, 1],
+    [4, 2, 1],
+    [3, 2, 1],
+  ],
+  4: [
+    [5, 4, 3, 2],
+    [5, 4, 3, 1],
+    [5, 4, 2, 1],
+    [5, 3, 2, 1],
+    [4, 3, 2, 1],
+  ],
+  5: [[5, 4, 3, 2, 1]],
+};
+
+/**
+ * 将单手同时落下的和弦音修剪到人类手掌可按的 12 半音八度跨度与最多 5 指内：
+ * - 右手严格保留最高旋律音（top voice）及向下 <= 12 半音的核心和弦内音；
+ * - 左手严格保留最低根音（bass root）及向上 <= 12 半音的五度/八度/三度支撑音。
+ */
+function trimHandChordPitches(hand: Hand, rawMidis: readonly number[]): number[] {
+  if (rawMidis.length === 0) return [];
+  const unique = [...new Set(rawMidis)].sort((a, b) => a - b);
+  if (unique.length === 1) return unique;
+
+  let withinSpan: number[];
+  if (hand === 'R') {
+    const top = unique[unique.length - 1]!;
+    withinSpan = unique.filter((m) => top - m <= MAX_HAND_SPAN_SEMITONES);
+  } else {
+    const bottom = unique[0]!;
+    withinSpan = unique.filter((m) => m - bottom <= MAX_HAND_SPAN_SEMITONES);
+  }
+
+  if (withinSpan.length <= 5) {
+    return withinSpan;
+  }
+
+  // 若一个八度内密集超过 5 音，保留两端外声部与均匀分布的 3 颗骨干内声部
+  const first = withinSpan[0]!;
+  const last = withinSpan[withinSpan.length - 1]!;
+  const picked = [first];
+  for (let slot = 1; slot <= 3; slot += 1) {
+    const idx = Math.round((slot * (withinSpan.length - 1)) / 4);
+    const candidate = withinSpan[idx]!;
+    if (!picked.includes(candidate) && candidate !== last) {
+      picked.push(candidate);
+    }
+  }
+  picked.push(last);
+  return picked.sort((a, b) => a - b).slice(0, 5);
+}
+
+/**
+ * 为单手 2..5 音和弦求解符合解剖学手型的严格有序 1..5 指法：
+ * - 右手低→高指号严格递增（`f_0 < f_1 < ...`）；
+ * - 左手低→高指号严格递减（`f_0 > f_1 > ...`）；
+ * - 综合指间跨度矩阵、标准钢琴把位偏好（三和弦 1-3-5 / 1-2-5、七和弦 1-2-3-5 / 1-2-4-5、八度/五度 1-5）、
+ *   短指（1/5 指）避黑键及与前一拍外声部的平滑连接。
+ */
+export function solveAnatomicalChordFingering(
+  hand: Hand,
+  ascendingPitches: readonly number[],
+  prevLead?: { readonly midi: number; readonly finger: Finger },
+): FingerNoteTarget[] {
+  const pitches = trimHandChordPitches(hand, ascendingPitches);
+  const m = pitches.length;
+  if (m === 0) return [];
+  if (m === 1) {
+    return assignSingleHandFingering(hand, pitches, pitches[0]!, false);
+  }
+
+  const combos = (hand === 'R' ? RH_COMBOS_BY_SIZE[m] : LH_COMBOS_BY_SIZE[m]) ?? [];
+  const allBlack = pitches.every(isBlackMidi);
+  const totalSpan = pitches[m - 1]! - pitches[0]!;
+
+  let bestCombo = combos[0]!;
+  let bestCost = Infinity;
+  let bestHasStretch = false;
+
+  for (const combo of combos) {
+    let cost = 0;
+    let stretched = false;
+
+    // 1) 相邻指对与外框指对跨度评估
+    for (let i = 0; i < m - 1; i += 1) {
+      const dp = pitches[i + 1]! - pitches[i]!;
+      const rule = chordPairRule(combo[i]!, combo[i + 1]!);
+      if (dp > rule.maxSpan) {
+        cost += 35 + (dp - rule.maxSpan) * 28;
+        stretched = true;
+      } else if (dp > rule.maxComf) {
+        const over = dp - rule.maxComf;
+        cost += 2.4 + over * over * 2.1 * rule.stiff;
+        stretched = true;
+      } else if (dp < rule.minComf) {
+        const under = rule.minComf - dp;
+        cost += 1.4 + under * under * 1.3 * rule.stiff;
+      } else {
+        const dev = dp - rule.ideal;
+        cost += dev * dev * 0.38 * rule.stiff;
+      }
+    }
+
+    if (m >= 3) {
+      const outerRule = chordPairRule(combo[0]!, combo[m - 1]!);
+      if (totalSpan > outerRule.maxSpan) {
+        cost += 40 + (totalSpan - outerRule.maxSpan) * 30;
+        stretched = true;
+      } else if (totalSpan > outerRule.maxComf) {
+        const over = totalSpan - outerRule.maxComf;
+        cost += 1.8 + over * over * 1.4 * outerRule.stiff;
+        stretched = true;
+      }
+    }
+
+    // 2) 短指（拇指 1 / 小指 5）落黑键惩罚（全黑键和弦除外）
+    if (!allBlack) {
+      for (let i = 0; i < m; i += 1) {
+        const f = combo[i]!;
+        const p = pitches[i]!;
+        if (isBlackMidi(p)) {
+          if (f === 1) cost += 4.2;
+          else if (f === 5) cost += 2.1;
+        }
+      }
+    }
+
+    // 3) 经典钢琴和弦手型惯例奖励
+    const tag = combo.join('-');
+    if (m === 2) {
+      if (totalSpan >= 7) {
+        if (tag === '1-5' || tag === '5-1') cost -= 2.4;
+        else if (totalSpan <= 9 && (tag === '1-4' || tag === '5-2')) cost -= 1.2;
+      } else if (totalSpan >= 4) {
+        if (
+          tag === '1-3' ||
+          tag === '2-4' ||
+          tag === '1-4' ||
+          tag === '5-3' ||
+          tag === '5-2' ||
+          tag === '4-2' ||
+          tag === '3-1'
+        ) {
+          cost -= 1.5;
+        }
+      } else if (Math.abs(combo[1]! - combo[0]!) === 1) {
+        cost -= 1.5;
+      }
+    } else if (m === 3) {
+      const d1 = pitches[1]! - pitches[0]!;
+      const d2 = pitches[2]! - pitches[1]!;
+      if (hand === 'R') {
+        if (d1 <= 4 && d2 >= 5 && (tag === '1-2-5' || tag === '1-2-4')) cost -= 2.4;
+        else if (d1 >= 5 && d2 <= 4 && (tag === '1-3-5' || tag === '1-4-5')) cost -= 2.3;
+        else if (tag === '1-3-5' || tag === '1-2-4') cost -= 2.1;
+      } else {
+        if (d1 >= 5 && d2 <= 4 && (tag === '5-2-1' || tag === '5-3-1')) cost -= 2.4;
+        else if (d1 <= 4 && d2 >= 5 && tag === '5-3-1') cost -= 2.3;
+        else if (tag === '5-3-1' || tag === '4-2-1') cost -= 2.1;
+      }
+    } else if (m === 4) {
+      if (
+        tag === '1-2-3-5' ||
+        tag === '1-2-4-5' ||
+        tag === '5-3-2-1' ||
+        tag === '5-4-2-1'
+      ) {
+        cost -= 2.2;
+      }
+    }
+
+    // 4) 与上一拍外声部手指的声部连接顺畅度
+    if (prevLead !== undefined) {
+      const leadIdx = hand === 'R' ? m - 1 : 0;
+      const leadMidi = pitches[leadIdx]!;
+      const leadFinger = combo[leadIdx]!;
+      const dm = leadMidi - prevLead.midi;
+      const df = hand === 'R' ? leadFinger - prevLead.finger : prevLead.finger - leadFinger;
+      if (dm === 0) {
+        cost += df === 0 ? -0.8 : 1.0;
+      } else if ((dm > 0 && df < 0) || (dm < 0 && df > 0)) {
+        cost += 1.4;
+      }
+    }
+
+    if (cost < bestCost) {
+      bestCost = cost;
+      bestCombo = combo;
+      bestHasStretch = stretched;
+    }
+  }
+
+  return pitches.map((midi, idx) => {
+    const gesture: FingerGesture = isBlackMidi(midi)
+      ? 'black'
+      : bestHasStretch && (idx === 0 || idx === m - 1) && totalSpan >= 9
+        ? 'stretch'
+        : 'home';
+    return {
+      midi,
+      hand,
+      finger: bestCombo[idx]!,
+      gesture,
+    };
+  });
+}
+
+/**
+ * 统一求解整条单手复调序列（融合单音二阶 Viterbi DP 与多音解剖学和弦手型，在和弦外声部锚定指法衔接）。
+ */
+function solvePolyphonicHandSequence(
+  hand: Hand,
+  pitchesByStep: readonly (readonly number[])[],
+  rootMidi: number,
+  phraseBreakStepIndices: ReadonlySet<number>,
+  durBeatsByStep: readonly number[],
+): (readonly FingerNoteTarget[])[] {
+  const activeStepIndices: number[] = [];
+  const leadMidis: number[] = [];
+  const leadDurs: number[] = [];
+  const chordExtras: number[] = [];
+  const activeBreaks = new Set<number>();
+
+  for (let s = 0; s < pitchesByStep.length; s += 1) {
+    const trimmed = trimHandChordPitches(hand, pitchesByStep[s]!);
+    if (trimmed.length === 0) continue;
+    if (phraseBreakStepIndices.has(s) && activeStepIndices.length > 0) {
+      activeBreaks.add(activeStepIndices.length);
+    }
+    activeStepIndices.push(s);
+    const leadMidi = hand === 'R' ? trimmed[trimmed.length - 1]! : trimmed[0]!;
+    leadMidis.push(leadMidi);
+    leadDurs.push(durBeatsByStep[s] ?? 1);
+    chordExtras.push(Math.max(0, trimmed.length - 1));
+  }
+
+  if (activeStepIndices.length === 0) {
+    return pitchesByStep.map(() => []);
+  }
+
+  // 第一遍：先对所有多音和弦步求解剖学最优指型，并把外声部手指固定为锚点喂给 Viterbi DP
+  const chordSolutions = new Map<number, FingerNoteTarget[]>();
+  const pinnedFingers: (Finger | undefined)[] = new Array<Finger | undefined>(
+    activeStepIndices.length,
+  ).fill(undefined);
+
+  let prevChordLead: { midi: number; finger: Finger } | undefined;
+  for (let aIdx = 0; aIdx < activeStepIndices.length; aIdx += 1) {
+    if (activeBreaks.has(aIdx)) {
+      prevChordLead = undefined;
+    }
+    const stepIdx = activeStepIndices[aIdx]!;
+    const trimmed = trimHandChordPitches(hand, pitchesByStep[stepIdx]!);
+    if (trimmed.length >= 2) {
+      const solved = solveAnatomicalChordFingering(hand, trimmed, prevChordLead);
+      chordSolutions.set(aIdx, solved);
+      const leadTarget = hand === 'R' ? solved[solved.length - 1]! : solved[0]!;
+      pinnedFingers[aIdx] = leadTarget.finger;
+      prevChordLead = { midi: leadTarget.midi, finger: leadTarget.finger };
+    }
+  }
+
+  const singleSolved = assignSingleHandFingering(hand, leadMidis, rootMidi, false, {
+    pinnedFingers,
+    phraseBreakIndices: activeBreaks,
+    durBeats: leadDurs,
+    chordExtraCounts: chordExtras,
+  });
+
+  // 第二遍：结合相邻单音的真实 DP 指号微调和弦手型，确保单音→和弦→单音过渡完全顺手
+  const out: (readonly FingerNoteTarget[])[] = pitchesByStep.map(() => []);
+  for (let aIdx = 0; aIdx < activeStepIndices.length; aIdx += 1) {
+    const stepIdx = activeStepIndices[aIdx]!;
+    const trimmed = trimHandChordPitches(hand, pitchesByStep[stepIdx]!);
+    if (trimmed.length === 1) {
+      out[stepIdx] = [singleSolved[aIdx]!];
+    } else {
+      const prevTarget =
+        aIdx > 0 && !activeBreaks.has(aIdx) ? singleSolved[aIdx - 1] : undefined;
+      const refined =
+        prevTarget !== undefined
+          ? solveAnatomicalChordFingering(hand, trimmed, {
+              midi: prevTarget.midi,
+              finger: prevTarget.finger,
+            })
+          : (chordSolutions.get(aIdx) ?? solveAnatomicalChordFingering(hand, trimmed));
+      out[stepIdx] = refined;
+    }
+  }
+  return out;
+}
+
+interface TaggedPitchItem {
+  readonly midi: number;
+  readonly role: TrackRole;
+  readonly vel: number;
+}
+
+interface HandSplitContext {
+  prevLhMax?: number;
+  prevRhMin?: number;
+}
+
+/**
+ * 将同一时刻落下的多轨音簇动态分离到左手与右手，绝不交叉双手，且每手优雅落在各自人体工学八度把位内。
+ */
+function splitClusterIntoHands(
+  items: readonly TaggedPitchItem[],
+  ctx?: HandSplitContext,
+): { readonly lh: readonly number[]; readonly rh: readonly number[] } {
+  if (items.length === 0) return { lh: [], rh: [] };
+
+  const byMidi = new Map<number, TaggedPitchItem>();
+  for (const it of items) {
+    const prev = byMidi.get(it.midi);
+    if (
+      prev === undefined ||
+      (it.role === 'melody' && prev.role !== 'melody') ||
+      (it.role === prev.role && it.vel > prev.vel)
+    ) {
+      byMidi.set(it.midi, it);
+    }
+  }
+  const sorted = [...byMidi.values()].sort((a, b) => a.midi - b.midi);
+  const k = sorted.length;
+
+  if (k === 1) {
+    const only = sorted[0]!;
+    if (only.role === 'melody') {
+      if (ctx !== undefined) ctx.prevRhMin = only.midi;
+      return { lh: [], rh: [only.midi] };
+    }
+    const splitPivot =
+      ctx?.prevLhMax !== undefined && ctx?.prevRhMin !== undefined
+        ? Math.min(62, Math.max(55, Math.round((ctx.prevLhMax + ctx.prevRhMin) / 2)))
+        : 59;
+    if (only.midi < splitPivot) {
+      if (ctx !== undefined) ctx.prevLhMax = only.midi;
+      return { lh: [only.midi], rh: [] };
+    }
+    if (ctx !== undefined) ctx.prevRhMin = only.midi;
+    return { lh: [], rh: [only.midi] };
+  }
+
+  let bestSplit = 0;
+  let bestScore = Infinity;
+
+  for (let s = 0; s <= k; s += 1) {
+    let score = 0;
+
+    if (s > 0) {
+      const lhLo = sorted[0]!.midi;
+      const lhHi = sorted[s - 1]!.midi;
+      const lhSpan = lhHi - lhLo;
+      if (lhSpan > MAX_HAND_SPAN_SEMITONES) {
+        score += (lhSpan - MAX_HAND_SPAN_SEMITONES) * 14;
+      }
+      if (lhHi > 64) {
+        score += (lhHi - 64) * 3.0;
+      }
+      for (let i = 0; i < s; i += 1) {
+        if (sorted[i]!.role === 'melody' && sorted[i]!.midi >= 54) {
+          score += 45;
+        }
+      }
+    }
+
+    if (s < k) {
+      const rhLo = sorted[s]!.midi;
+      const rhHi = sorted[k - 1]!.midi;
+      const rhSpan = rhHi - rhLo;
+      if (rhSpan > MAX_HAND_SPAN_SEMITONES) {
+        score += (rhSpan - MAX_HAND_SPAN_SEMITONES) * 14;
+      }
+      if (rhLo < 53) {
+        score += (53 - rhLo) * 3.2;
+      }
+      if (rhLo < 48) {
+        score += (48 - rhLo) * 8;
+      }
+    }
+
+    if (s > 0 && s < k) {
+      const gap = sorted[s]!.midi - sorted[s - 1]!.midi;
+      score -= Math.min(14, gap) * 0.85;
+      // 鼓励低音区 (< 60) 归左手、中高音区 (>= 60) 归右手
+      if (sorted[s - 1]!.midi < 60 && sorted[s]!.midi >= 58) {
+        score -= 3.2;
+      }
+    } else if (s === 0 && sorted[0]!.midi < 55) {
+      score += (55 - sorted[0]!.midi) * 2.4;
+    } else if (s === k && sorted[k - 1]!.midi >= 62) {
+      score += (sorted[k - 1]!.midi - 61) * 2.8;
+    }
+
+    if (score < bestScore) {
+      bestScore = score;
+      bestSplit = s;
+    }
+  }
+
+  const lh = trimHandChordPitches(
+    'L',
+    sorted.slice(0, bestSplit).map((x) => x.midi),
+  );
+  const rh = trimHandChordPitches(
+    'R',
+    sorted.slice(bestSplit).map((x) => x.midi),
+  );
+
+  if (ctx !== undefined) {
+    if (lh.length > 0) ctx.prevLhMax = lh[lh.length - 1]!;
+    if (rh.length > 0) ctx.prevRhMin = rh[0]!;
+  }
+  return { lh, rh };
+}
+
+// ── 调性、小节网格与和弦提取 ──
+
 const KEY_PITCH_CLASS: Readonly<Record<string, number>> = {
   C: 0,
   'B#': 0,
@@ -877,6 +1418,16 @@ function normalizePieceId(rawId: string): string {
 function normalizeBarsPerPhrase(raw: RepertoireBarsPerPhrase | undefined): RepertoireBarsPerPhrase {
   if (raw === 1 || raw === 2 || raw === 4 || raw === 8) return raw;
   return 2;
+}
+
+function resolveTextureMode(
+  requested: RepertoireTextureMode | undefined,
+  handFocus: BlindHandFocus,
+): RepertoireTextureMode {
+  if (requested === 'melody' || requested === 'chords' || requested === 'full') {
+    return requested;
+  }
+  return handFocus === 'rh' ? 'melody' : 'chords';
 }
 
 interface RawBarGroupWindow {
@@ -1027,6 +1578,8 @@ interface OnsetCluster {
   readonly startSec: number;
   readonly topNote: RawMidiNoteEvent;
   readonly bottomNote: RawMidiNoteEvent;
+  readonly maxDurSec: number;
+  readonly hasMelodyRole: boolean;
   readonly notes: readonly RawMidiNoteEvent[];
 }
 
@@ -1043,6 +1596,8 @@ function clusterSimultaneousNotes(
     if (bucket.length === 0) return;
     let top = bucket[0]!;
     let bottom = bucket[0]!;
+    let maxDur = 0;
+    let hasMel = false;
     for (const n of bucket) {
       if (n.midi > top.midi || (n.midi === top.midi && n.durSec > top.durSec)) {
         top = n;
@@ -1050,11 +1605,15 @@ function clusterSimultaneousNotes(
       if (n.midi < bottom.midi || (n.midi === bottom.midi && n.durSec > bottom.durSec)) {
         bottom = n;
       }
+      if (n.durSec > maxDur) maxDur = n.durSec;
+      if (n.role === 'melody') hasMel = true;
     }
     clusters.push({
       startSec: bucket[0]!.startSec,
       topNote: top,
       bottomNote: bottom,
+      maxDurSec: Math.max(0.08, maxDur),
+      hasMelodyRole: hasMel,
       notes: bucket,
     });
     bucket = [];
@@ -1073,31 +1632,31 @@ function clusterSimultaneousNotes(
   return clusters;
 }
 
-function downsampleTrebleClusters(
+function paceTrebleClusters(
   clusters: readonly OnsetCluster[],
   winStartSec: number,
   winEndSec: number,
   maxSteps: number,
+  minGapSec = 0.055,
 ): OnsetCluster[] {
-  if (clusters.length <= maxSteps) {
-    const filtered: OnsetCluster[] = [];
-    for (const cl of clusters) {
-      const prev = filtered[filtered.length - 1];
-      if (prev !== undefined && cl.startSec - prev.startSec < 0.085) {
-        if (cl.topNote.midi > prev.topNote.midi) {
-          filtered[filtered.length - 1] = cl;
-        }
-      } else {
-        filtered.push(cl);
+  if (clusters.length === 0) return [];
+  const deduped: OnsetCluster[] = [];
+  for (const cl of clusters) {
+    const prev = deduped[deduped.length - 1];
+    if (prev !== undefined && cl.startSec - prev.startSec < minGapSec) {
+      if (cl.hasMelodyRole || cl.topNote.midi > prev.topNote.midi) {
+        deduped[deduped.length - 1] = cl;
       }
+    } else {
+      deduped.push(cl);
     }
-    return filtered;
   }
+  if (deduped.length <= maxSteps) return deduped;
 
   const span = Math.max(0.2, winEndSec - winStartSec);
   const slotDur = span / maxSteps;
   const bySlot = new Map<number, OnsetCluster>();
-  for (const cl of clusters) {
+  for (const cl of deduped) {
     const slot = Math.max(
       0,
       Math.min(maxSteps - 1, Math.floor((cl.startSec - winStartSec) / slotDur)),
@@ -1105,8 +1664,8 @@ function downsampleTrebleClusters(
     const existing = bySlot.get(slot);
     if (
       existing === undefined ||
-      cl.topNote.midi > existing.topNote.midi ||
-      (cl.topNote.midi === existing.topNote.midi && cl.topNote.velocity > existing.topNote.velocity)
+      (cl.hasMelodyRole && !existing.hasMelodyRole) ||
+      cl.topNote.midi > existing.topNote.midi
     ) {
       bySlot.set(slot, cl);
     }
@@ -1121,18 +1680,18 @@ function selectBeatAnchoredBassClusters(
   winStartSec: number,
   winEndSec: number,
   barCount: number,
-  maxPerBar = 5,
+  maxPerBar = 6,
 ): OnsetCluster[] {
   if (clusters.length === 0) return [];
   const maxSteps = Math.max(1, barCount * maxPerBar);
   const span = Math.max(0.4, winEndSec - winStartSec);
-  const minGapSec = Math.max(0.2, (span / barCount) / (maxPerBar + 0.6));
+  const minGapSec = Math.max(0.18, (span / barCount) / (maxPerBar + 0.6));
 
   const paced: OnsetCluster[] = [];
   for (const cl of clusters) {
     const prev = paced[paced.length - 1];
     if (prev !== undefined && cl.startSec - prev.startSec < minGapSec) {
-      if (cl.bottomNote.midi < prev.bottomNote.midi) {
+      if (cl.bottomNote.midi < prev.bottomNote.midi || cl.notes.length > prev.notes.length) {
         paced[paced.length - 1] = cl;
       }
     } else {
@@ -1161,13 +1720,64 @@ function selectBeatAnchoredBassClusters(
     .map((entry) => entry[1]);
 }
 
+function pacePolyphonicClusters(
+  clusters: readonly OnsetCluster[],
+  winStartSec: number,
+  winEndSec: number,
+  maxSteps: number,
+  minGapSec: number,
+): OnsetCluster[] {
+  if (clusters.length === 0) return [];
+  const merged: OnsetCluster[] = [];
+  for (const cl of clusters) {
+    const prev = merged[merged.length - 1];
+    if (prev !== undefined && cl.startSec - prev.startSec < minGapSec) {
+      const combinedNotes = [...prev.notes, ...cl.notes];
+      const top =
+        cl.topNote.midi > prev.topNote.midi ? cl.topNote : prev.topNote;
+      const bottom =
+        cl.bottomNote.midi < prev.bottomNote.midi ? cl.bottomNote : prev.bottomNote;
+      merged[merged.length - 1] = {
+        startSec: prev.startSec,
+        topNote: top,
+        bottomNote: bottom,
+        maxDurSec: Math.max(prev.maxDurSec, cl.maxDurSec),
+        hasMelodyRole: prev.hasMelodyRole || cl.hasMelodyRole,
+        notes: combinedNotes,
+      };
+    } else {
+      merged.push(cl);
+    }
+  }
+  if (merged.length <= maxSteps) return merged;
+
+  const span = Math.max(0.2, winEndSec - winStartSec);
+  const slotDur = span / maxSteps;
+  const bySlot = new Map<number, OnsetCluster>();
+  for (const cl of merged) {
+    const slot = Math.max(
+      0,
+      Math.min(maxSteps - 1, Math.floor((cl.startSec - winStartSec) / slotDur)),
+    );
+    const prev = bySlot.get(slot);
+    if (
+      prev === undefined ||
+      (cl.hasMelodyRole && !prev.hasMelodyRole) ||
+      (cl.hasMelodyRole === prev.hasMelodyRole && cl.notes.length > prev.notes.length)
+    ) {
+      bySlot.set(slot, cl);
+    }
+  }
+  return [...bySlot.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map((entry) => entry[1]);
+}
+
 interface ExtractedRawStep {
   readonly rawStartSec: number;
   readonly rawDurSec: number;
-  readonly lhMidi?: number;
-  readonly rhMidi?: number;
-  readonly lhSource?: RawMidiNoteEvent;
-  readonly rhSource?: RawMidiNoteEvent;
+  readonly lhMidis: readonly number[];
+  readonly rhMidis: readonly number[];
 }
 
 interface BuiltSliceInternal {
@@ -1179,14 +1789,103 @@ interface BuiltSliceInternal {
   readonly endSec: number;
   readonly chords: readonly string[];
   readonly sectionRole: RepertoireBarPhraseSlice['sectionRole'];
+  musicalSection: RepertoireMusicalSection;
+  readonly noteCount: number;
+  readonly difficulty: 1 | 2 | 3;
+  isChorusHighlight: boolean;
   readonly rawNotes: readonly RawMidiNoteEvent[];
   readonly rawSteps: readonly ExtractedRawStep[];
+}
+
+function extractPolyphonicTextureSteps(
+  win: RawBarGroupWindow,
+  groupNotes: readonly RawMidiNoteEvent[],
+  handFocus: BlindHandFocus,
+  textureMode: 'chords' | 'full',
+  transposeSemitones: number,
+  sectionRole: RepertoireBarPhraseSlice['sectionRole'],
+): {
+  readonly sectionRole: RepertoireBarPhraseSlice['sectionRole'];
+  readonly steps: readonly ExtractedRawStep[];
+} | null {
+  const rawClusters = clusterSimultaneousNotes(
+    groupNotes,
+    textureMode === 'full' ? DEMO_CLUSTER_ONSET_SEC : SIMULTANEOUS_ONSET_SEC,
+  );
+  const paced =
+    textureMode === 'full'
+      ? pacePolyphonicClusters(rawClusters, win.startSec, win.endSec, win.barCount * 24, 0.042)
+      : pacePolyphonicClusters(rawClusters, win.startSec, win.endSec, win.barCount * 14, 0.082);
+
+  const splitCtx: HandSplitContext = {};
+  const steps: ExtractedRawStep[] = [];
+
+  for (const cl of paced) {
+    const tagged: TaggedPitchItem[] = cl.notes.map((n) => ({
+      midi: clampPianoMidi(n.midi + transposeSemitones),
+      role: n.role,
+      vel: n.velocity,
+    }));
+    const { lh, rh } = splitClusterIntoHands(tagged, splitCtx);
+
+    if (handFocus === 'both') {
+      if (lh.length > 0 || rh.length > 0) {
+        steps.push({
+          rawStartSec: cl.startSec,
+          rawDurSec: cl.maxDurSec,
+          lhMidis: lh,
+          rhMidis: rh,
+        });
+      }
+    } else if (handFocus === 'rh') {
+      // 右手多音和弦或原谱全音模式：提取属于右手声部的完整和弦/琶音（若纯低音引子无右手音，在 full 下兜底提取高八度或跳过）
+      if (rh.length > 0) {
+        steps.push({
+          rawStartSec: cl.startSec,
+          rawDurSec: cl.maxDurSec,
+          lhMidis: [],
+          rhMidis: rh,
+        });
+      }
+    } else {
+      // handFocus === 'lh'：保留左手完整八度/五度双音与琶音织体
+      if (lh.length > 0) {
+        steps.push({
+          rawStartSec: cl.startSec,
+          rawDurSec: cl.maxDurSec,
+          lhMidis: lh,
+          rhMidis: [],
+        });
+      }
+    }
+  }
+
+  // 若单手聚焦（如 rh）碰到某段前奏音域略低被全分到另一手，回退把该段主干音交给当前手
+  if (steps.length === 0 && paced.length > 0) {
+    for (const cl of paced) {
+      const pitches = cl.notes.map((n) => clampPianoMidi(n.midi + transposeSemitones));
+      if (handFocus === 'rh') {
+        const rh = trimHandChordPitches('R', pitches);
+        if (rh.length > 0) {
+          steps.push({ rawStartSec: cl.startSec, rawDurSec: cl.maxDurSec, lhMidis: [], rhMidis: rh });
+        }
+      } else if (handFocus === 'lh') {
+        const lh = trimHandChordPitches('L', pitches);
+        if (lh.length > 0) {
+          steps.push({ rawStartSec: cl.startSec, rawDurSec: cl.maxDurSec, lhMidis: lh, rhMidis: [] });
+        }
+      }
+    }
+  }
+
+  return steps.length > 0 ? { sectionRole, steps } : null;
 }
 
 function extractStepsForBarWindow(
   win: RawBarGroupWindow,
   groupNotes: readonly RawMidiNoteEvent[],
   handFocus: BlindHandFocus,
+  textureMode: RepertoireTextureMode,
   transposeSemitones: number,
   includeIntroBars: boolean,
 ): {
@@ -1208,23 +1907,38 @@ function extractStepsForBarWindow(
     sectionRole = bridgeNotes.length > 0 ? 'intro-bridge' : 'accompaniment';
   }
 
+  if (textureMode === 'chords' || textureMode === 'full') {
+    return extractPolyphonicTextureSteps(
+      win,
+      groupNotes,
+      handFocus,
+      textureMode,
+      transposeSemitones,
+      sectionRole,
+    );
+  }
+
+  // textureMode === 'melody'：完整保留 16 分音符律动的单音主线（修复前奏 16 分古筝/钢琴引子被稀疏截断问题）
   let rhClusters: OnsetCluster[] = [];
   if (sectionRole === 'melody') {
     rhClusters = clusterSimultaneousNotes(melodyNotes);
   } else if (sectionRole === 'intro-bridge') {
-    rhClusters = downsampleTrebleClusters(
+    rhClusters = paceTrebleClusters(
       clusterSimultaneousNotes(bridgeNotes),
       win.startSec,
       win.endSec,
-      win.barCount * 8,
+      win.barCount * 16,
+      0.055,
     );
   } else {
-    const treblePool = [...pianoNotes, ...otherNotes].filter((n) => n.midi >= 58);
-    rhClusters = downsampleTrebleClusters(
-      clusterSimultaneousNotes(treblePool),
+    const accompSource = [...pianoNotes, ...otherNotes];
+    const treblePool = accompSource.filter((n) => n.midi >= 56);
+    rhClusters = paceTrebleClusters(
+      clusterSimultaneousNotes(treblePool.length > 0 ? treblePool : accompSource),
       win.startSec,
       win.endSec,
-      win.barCount * 8,
+      win.barCount * 16,
+      0.055,
     );
   }
 
@@ -1232,7 +1946,6 @@ function extractStepsForBarWindow(
     rawStartSec: cl.startSec,
     rawDurSec: cl.topNote.durSec,
     midi: clampPianoMidi(cl.topNote.midi + transposeSemitones),
-    source: cl.topNote,
   }));
 
   if (handFocus === 'rh') {
@@ -1242,8 +1955,8 @@ function extractStepsForBarWindow(
       steps: rhEvents.map((ev) => ({
         rawStartSec: ev.rawStartSec,
         rawDurSec: ev.rawDurSec,
-        rhMidi: ev.midi,
-        rhSource: ev.source,
+        lhMidis: [],
+        rhMidis: [ev.midi],
       })),
     };
   }
@@ -1268,7 +1981,7 @@ function extractStepsForBarWindow(
       win.startSec,
       win.endSec,
       win.barCount,
-      5,
+      6,
     );
     if (bassClusters.length === 0) return null;
     return {
@@ -1276,13 +1989,13 @@ function extractStepsForBarWindow(
       steps: bassClusters.map((cl) => ({
         rawStartSec: cl.startSec,
         rawDurSec: cl.bottomNote.durSec,
-        lhMidi: clampPianoMidi(cl.bottomNote.midi + transposeSemitones),
-        lhSource: cl.bottomNote,
+        lhMidis: [clampPianoMidi(cl.bottomNote.midi + transposeSemitones)],
+        rhMidis: [],
       })),
     };
   }
 
-  // handFocus === 'both'：融合右手旋律与左手结构低音，严格保证双手齐奏步 lhMidi < rhMidi
+  // handFocus === 'both' + textureMode === 'melody'：右手单音主旋律 + 左手结构根音
   const bassCandidatePool =
     lowBassPool.length > 0 ? lowBassPool : accompPool.filter((n) => n.midi < 64);
   const bassClusters = selectBeatAnchoredBassClusters(
@@ -1294,20 +2007,19 @@ function extractStepsForBarWindow(
   );
 
   if (rhEvents.length === 0) {
-    const bassOnly = bassClusters.filter((cl) => cl.bottomNote.midi < 60);
-    if (bassOnly.length === 0) return null;
+    if (bassClusters.length === 0) return null;
     return {
       sectionRole,
-      steps: bassOnly.map((cl) => ({
+      steps: bassClusters.map((cl) => ({
         rawStartSec: cl.startSec,
         rawDurSec: cl.bottomNote.durSec,
-        lhMidi: clampPianoMidi(cl.bottomNote.midi + transposeSemitones),
-        lhSource: cl.bottomNote,
+        lhMidis: [clampPianoMidi(cl.bottomNote.midi + transposeSemitones)],
+        rhMidis: [],
       })),
     };
   }
 
-  const pairedBassByRhIdx = new Map<number, { midi: number; durSec: number; source: RawMidiNoteEvent }>();
+  const pairedBassByRhIdx = new Map<number, { midi: number; durSec: number }>();
   const usedBassIndices = new Set<number>();
 
   for (let bIdx = 0; bIdx < bassClusters.length; bIdx += 1) {
@@ -1329,7 +2041,6 @@ function extractStepsForBarWindow(
         pairedBassByRhIdx.set(bestRhIdx, {
           midi: lhMidi,
           durSec: bCl.bottomNote.durSec,
-          source: bCl.bottomNote,
         });
       }
       usedBassIndices.add(bIdx);
@@ -1344,17 +2055,15 @@ function extractStepsForBarWindow(
       combined.push({
         rawStartSec: rhEv.rawStartSec,
         rawDurSec: Math.max(rhEv.rawDurSec, paired.durSec),
-        lhMidi: paired.midi,
-        rhMidi: rhEv.midi,
-        lhSource: paired.source,
-        rhSource: rhEv.source,
+        lhMidis: [paired.midi],
+        rhMidis: [rhEv.midi],
       });
     } else {
       combined.push({
         rawStartSec: rhEv.rawStartSec,
         rawDurSec: rhEv.rawDurSec,
-        rhMidi: rhEv.midi,
-        rhSource: rhEv.source,
+        lhMidis: [],
+        rhMidis: [rhEv.midi],
       });
     }
   }
@@ -1367,11 +2076,7 @@ function extractStepsForBarWindow(
     let tooCloseOrCrossed = false;
     for (const rhEv of rhEvents) {
       const dt = Math.abs(bCl.startSec - rhEv.rawStartSec);
-      if (dt < 0.14) {
-        tooCloseOrCrossed = true;
-        break;
-      }
-      if (dt < 0.6 && lhMidi >= rhEv.midi) {
+      if (dt < 0.14 || (dt < 0.6 && lhMidi >= rhEv.midi)) {
         tooCloseOrCrossed = true;
         break;
       }
@@ -1380,14 +2085,207 @@ function extractStepsForBarWindow(
       combined.push({
         rawStartSec: bCl.startSec,
         rawDurSec: bCl.bottomNote.durSec,
-        lhMidi,
-        lhSource: bCl.bottomNote,
+        lhMidis: [lhMidi],
+        rhMidis: [],
       });
     }
   }
 
   combined.sort((a, b) => a.rawStartSec - b.rawStartSec);
   return { sectionRole, steps: combined };
+}
+
+function scoreSliceDifficulty(
+  rawSteps: readonly ExtractedRawStep[],
+  durSec: number,
+): { readonly noteCount: number; readonly difficulty: 1 | 2 | 3 } {
+  let noteCount = 0;
+  let maxPoly = 0;
+  let blackCount = 0;
+  let maxLeap = 0;
+  let prevTop: number | null = null;
+
+  for (const st of rawSteps) {
+    const poly = st.lhMidis.length + st.rhMidis.length;
+    noteCount += poly;
+    if (poly > maxPoly) maxPoly = poly;
+    for (const m of st.lhMidis) {
+      if (isBlackMidi(m)) blackCount += 1;
+    }
+    for (const m of st.rhMidis) {
+      if (isBlackMidi(m)) blackCount += 1;
+    }
+    const lead =
+      st.rhMidis.length > 0
+        ? st.rhMidis[st.rhMidis.length - 1]!
+        : st.lhMidis[0];
+    if (lead !== undefined) {
+      if (prevTop !== null) {
+        const leap = Math.abs(lead - prevTop);
+        if (leap > maxLeap) maxLeap = leap;
+      }
+      prevTop = lead;
+    }
+  }
+
+  const notesPerSec = noteCount / Math.max(0.8, durSec);
+  const blackRatio = noteCount > 0 ? blackCount / noteCount : 0;
+
+  let difficulty: 1 | 2 | 3;
+  if (
+    maxPoly >= 3 ||
+    notesPerSec >= 3.6 ||
+    (maxPoly >= 2 && notesPerSec >= 2.4) ||
+    (maxLeap >= 10 && notesPerSec >= 2.2)
+  ) {
+    difficulty = 3;
+  } else if (maxPoly <= 1 && notesPerSec <= 2.0 && maxLeap <= 7 && blackRatio <= 0.35) {
+    difficulty = 1;
+  } else {
+    difficulty = 2;
+  }
+
+  return { noteCount, difficulty };
+}
+
+/**
+ * 为全曲小节切片自动标注曲式段落（`intro` / `verse` / `chorus` / `interlude` / `outro`）与 `★ 副歌高潮` 精选标记：
+ * - 基于人声轨道（`sectionRole === 'melody'`）在全曲起止位置精确切分前奏、间奏与尾奏；
+ * - 对主旋律切片联合评估「高音区 75 分位抬升 + 原谱全轨织体能量密度 + 和弦循环复现度」识别副歌高潮段。
+ */
+function annotateMusicalSections(slices: BuiltSliceInternal[]): void {
+  const n = slices.length;
+  if (n === 0) return;
+
+  let firstMel = -1;
+  let lastMel = -1;
+  for (let i = 0; i < n; i += 1) {
+    if (slices[i]!.sectionRole === 'melody') {
+      if (firstMel < 0) firstMel = i;
+      lastMel = i;
+    }
+  }
+
+  const vocalIndices: number[] = [];
+  if (firstMel >= 0) {
+    for (let i = 0; i < n; i += 1) {
+      const sl = slices[i]!;
+      if (sl.sectionRole === 'melody') {
+        sl.musicalSection = 'verse';
+        vocalIndices.push(i);
+      } else if (i < firstMel) {
+        sl.musicalSection = 'intro';
+      } else if (i > lastMel) {
+        sl.musicalSection = 'outro';
+      } else {
+        sl.musicalSection = 'interlude';
+      }
+    }
+  } else {
+    // 纯器乐曲（无独立 MELODY 轨）：首尾少量引子/尾奏，主体做主歌/副歌能量分段
+    for (let i = 0; i < n; i += 1) {
+      if (n >= 6 && i === 0) {
+        slices[i]!.musicalSection = 'intro';
+      } else if (n >= 6 && i === n - 1) {
+        slices[i]!.musicalSection = 'outro';
+      } else {
+        slices[i]!.musicalSection = 'verse';
+        vocalIndices.push(i);
+      }
+    }
+  }
+
+  if (vocalIndices.length === 0) return;
+  if (vocalIndices.length <= 2) {
+    const lastIdx = vocalIndices[vocalIndices.length - 1]!;
+    slices[lastIdx]!.musicalSection = 'chorus';
+    slices[lastIdx]!.isChorusHighlight = true;
+    return;
+  }
+
+  const chordSigCounts = new Map<string, number>();
+  const pitch75ByVocal: number[] = [];
+  const energyByVocal: number[] = [];
+  const chordSigByVocal: string[] = [];
+
+  for (const idx of vocalIndices) {
+    const sl = slices[idx]!;
+    const melPitches = sl.rawNotes
+      .filter((ev) => ev.role === 'melody')
+      .map((ev) => ev.midi);
+    const fallbackPitches =
+      melPitches.length > 0 ? melPitches : sl.rawNotes.map((ev) => ev.midi);
+    pitch75ByVocal.push(percentileOf(fallbackPitches, 0.75, 66));
+
+    const span = Math.max(0.8, sl.endSec - sl.startSec);
+    let velEnergy = 0;
+    for (const ev of sl.rawNotes) {
+      velEnergy += 0.5 + ev.velocity;
+    }
+    energyByVocal.push(velEnergy / span);
+
+    const sig = sl.chords.slice(0, 2).join('|');
+    chordSigByVocal.push(sig);
+    if (sig.length > 0) {
+      chordSigCounts.set(sig, (chordSigCounts.get(sig) ?? 0) + 1);
+    }
+  }
+
+  const minP = Math.min(...pitch75ByVocal);
+  const maxP = Math.max(...pitch75ByVocal);
+  const spanP = Math.max(1, maxP - minP);
+
+  const minE = Math.min(...energyByVocal);
+  const maxE = Math.max(...energyByVocal);
+  const spanE = Math.max(0.1, maxE - minE);
+
+  const rawScores = vocalIndices.map((sliceIdx, k) => {
+    const normP = (pitch75ByVocal[k]! - minP) / spanP;
+    const normE = (energyByVocal[k]! - minE) / spanE;
+    const sig = chordSigByVocal[k]!;
+    const rep = sig.length > 0 ? Math.min(1, ((chordSigCounts.get(sig) ?? 1) - 1) / 2) : 0.3;
+    const pos = n > 1 ? sliceIdx / (n - 1) : 0.5;
+    const posBonus = pos >= 0.2 && pos <= 0.92 ? 0.08 : 0;
+    return 0.54 * normP + 0.28 * normE + 0.1 * rep + posBonus;
+  });
+
+  // 在相邻主旋律句间做三点平滑，使完整 4–8 小节副歌段连续稳定不跳变
+  const smoothed = rawScores.map((sc, k) => {
+    const prevAdj =
+      k > 0 && vocalIndices[k]! - vocalIndices[k - 1]! === 1 ? rawScores[k - 1]! : sc;
+    const nextAdj =
+      k + 1 < vocalIndices.length && vocalIndices[k + 1]! - vocalIndices[k]! === 1
+        ? rawScores[k + 1]!
+        : sc;
+    return 0.22 * prevAdj + 0.56 * sc + 0.22 * nextAdj;
+  });
+
+  const sortedScores = [...smoothed].sort((a, b) => a - b);
+  const cutoffIdx = Math.max(1, Math.floor(sortedScores.length * 0.62));
+  const threshold = sortedScores[Math.min(sortedScores.length - 1, cutoffIdx)]!;
+  const peakCutoff = sortedScores[Math.min(sortedScores.length - 1, Math.floor(sortedScores.length * 0.78))]!;
+
+  let highlightCount = 0;
+  let bestVocalOrd = 0;
+  for (let k = 0; k < vocalIndices.length; k += 1) {
+    if (smoothed[k]! > smoothed[bestVocalOrd]!) {
+      bestVocalOrd = k;
+    }
+    const sl = slices[vocalIndices[k]!]!;
+    if (smoothed[k]! >= threshold) {
+      sl.musicalSection = 'chorus';
+      if (smoothed[k]! >= peakCutoff) {
+        sl.isChorusHighlight = true;
+        highlightCount += 1;
+      }
+    }
+  }
+
+  if (highlightCount === 0) {
+    const bestSlice = slices[vocalIndices[bestVocalOrd]!]!;
+    bestSlice.musicalSection = 'chorus';
+    bestSlice.isChorusHighlight = true;
+  }
 }
 
 function detectPieceHands(notes: readonly RawMidiNoteEvent[]): 'rh' | 'lh' | 'both' {
@@ -1413,21 +2311,22 @@ function buildStepAccompaniment(
 ): readonly AccompanyNoteEvent[] | undefined {
   if (handFocus === 'both') return undefined;
   const accompanyHand: Hand = handFocus === 'rh' ? 'L' : 'R';
+  const playedSet = new Set<number>(handFocus === 'rh' ? step.rhMidis : step.lhMidis);
   const events: AccompanyNoteEvent[] = [];
 
   for (const n of sliceNotes) {
     if (n.startSec < winStartSec || n.startSec >= winEndSec) continue;
+    const transposed = clampPianoMidi(n.midi + transposeSemitones);
+
+    if (
+      playedSet.has(transposed) &&
+      Math.abs(n.startSec - step.rawStartSec) <= SIMULTANEOUS_ONSET_SEC
+    ) {
+      continue;
+    }
+
     if (handFocus === 'rh') {
       if (n.role === 'melody') continue;
-      if (n === step.rhSource) continue;
-      const transposed = clampPianoMidi(n.midi + transposeSemitones);
-      if (
-        step.rhMidi !== undefined &&
-        transposed === step.rhMidi &&
-        Math.abs(n.startSec - step.rawStartSec) <= SIMULTANEOUS_ONSET_SEC
-      ) {
-        continue;
-      }
       events.push({
         target: {
           midi: transposed,
@@ -1439,17 +2338,7 @@ function buildStepAccompaniment(
         durBeats: Math.max(0.25, n.durSec / rawEighthSec),
       });
     } else {
-      // handFocus === 'lh'：把主旋律与高音副旋律挂载为实时伴奏
-      if (n.role !== 'melody' && n.role !== 'bridge') continue;
-      if (n === step.lhSource) continue;
-      const transposed = clampPianoMidi(n.midi + transposeSemitones);
-      if (
-        step.lhMidi !== undefined &&
-        transposed === step.lhMidi &&
-        Math.abs(n.startSec - step.rawStartSec) <= SIMULTANEOUS_ONSET_SEC
-      ) {
-        continue;
-      }
+      if (n.role !== 'melody' && n.role !== 'bridge' && n.midi < 60) continue;
       events.push({
         target: {
           midi: transposed,
@@ -1467,9 +2356,109 @@ function buildStepAccompaniment(
 }
 
 /**
- * 将无损解码的原始多轨 MIDI 与小节/和弦标注组装为盲听盲弹练习会话：
- * 支持 1/2/4/8 小节动态切片、右手原版主旋律 + 原轨钢琴伴奏 / 双手合奏 / 左手低音聚焦、
- * 12 调原八度真实移调、变速，以及与 `<canvas>` 双手动画 1ms 内严格对齐的原轨音频切片。
+ * 从任意原版音频切片事件流构建 100% 全音符 10 指演奏动画帧时间轴（`RepertoireDemoFrame[]`），
+ * 覆盖 `MELODY` + `BRIDGE` + `PIANO` 全部和弦、分解琶音与踏板延音键位。
+ */
+function buildPolyphonicDemoFramesFromAudio(
+  audioEvents: readonly RepertoireAudioSliceEvent[],
+  baseStartMs: number,
+  keyRoot: number,
+  beatSec: number,
+): readonly RepertoireDemoFrame[] {
+  if (audioEvents.length === 0) return [];
+  const sorted = [...audioEvents].sort((a, b) => a.atSec - b.atSec || a.midi - b.midi);
+
+  interface DemoCluster {
+    readonly atSec: number;
+    readonly maxEndSec: number;
+    readonly items: TaggedPitchItem[];
+  }
+  const clusters: DemoCluster[] = [];
+  let bucket: RepertoireAudioSliceEvent[] = [sorted[0]!];
+
+  const flush = (): void => {
+    if (bucket.length === 0) return;
+    const atSec = bucket[0]!.atSec;
+    let maxEnd = atSec + 0.1;
+    const items: TaggedPitchItem[] = [];
+    for (const ev of bucket) {
+      if (ev.atSec + ev.durSec > maxEnd) maxEnd = ev.atSec + ev.durSec;
+      items.push({ midi: ev.midi, role: ev.role, vel: ev.vel });
+    }
+    clusters.push({ atSec, maxEndSec: maxEnd, items });
+    bucket = [];
+  };
+
+  for (let i = 1; i < sorted.length; i += 1) {
+    const curr = sorted[i]!;
+    if (curr.atSec - bucket[0]!.atSec <= DEMO_CLUSTER_ONSET_SEC) {
+      bucket.push(curr);
+    } else {
+      flush();
+      bucket = [curr];
+    }
+  }
+  flush();
+
+  const splitCtx: HandSplitContext = {};
+  const lhByFrame: (readonly number[])[] = [];
+  const rhByFrame: (readonly number[])[] = [];
+  const durBeatsByFrame: number[] = [];
+
+  for (let i = 0; i < clusters.length; i += 1) {
+    const cl = clusters[i]!;
+    const nextAt = i + 1 < clusters.length ? clusters[i + 1]!.atSec : cl.maxEndSec;
+    const dtSec = Math.max(0.05, nextAt - cl.atSec);
+    durBeatsByFrame.push(Math.max(0.25, Math.min(8, dtSec / Math.max(0.08, beatSec))));
+    const { lh, rh } = splitClusterIntoHands(cl.items, splitCtx);
+    lhByFrame.push(lh);
+    rhByFrame.push(rh);
+  }
+
+  const lhFlat = lhByFrame.flat();
+  const rhFlat = rhByFrame.flat();
+  const lhRoot =
+    lhFlat.length > 0 ? Math.min(...lhFlat.slice(0, 16)) : clampPianoMidi(keyRoot - 12);
+  const rhRoot = rhFlat.length > 0 ? Math.min(...rhFlat.slice(0, 16)) : keyRoot;
+
+  const emptyBreaks = new Set<number>();
+  const lhSolved = solvePolyphonicHandSequence('L', lhByFrame, lhRoot, emptyBreaks, durBeatsByFrame);
+  const rhSolved = solvePolyphonicHandSequence('R', rhByFrame, rhRoot, emptyBreaks, durBeatsByFrame);
+
+  const frames: RepertoireDemoFrame[] = [];
+  for (let i = 0; i < clusters.length; i += 1) {
+    const cl = clusters[i]!;
+    const nextAt = i + 1 < clusters.length ? clusters[i + 1]!.atSec : cl.maxEndSec;
+    const startMs = baseStartMs + Math.max(0, Math.round(cl.atSec * 1000));
+    const durMs = Math.max(35, Math.round((nextAt - cl.atSec) * 1000));
+    const notes: FingerNoteTarget[] = [...lhSolved[i]!, ...rhSolved[i]!];
+
+    const heldSet = new Set<number>();
+    for (const n of notes) {
+      heldSet.add(n.midi);
+    }
+    for (const ev of sorted) {
+      if (ev.atSec > cl.atSec + DEMO_CLUSTER_ONSET_SEC) break;
+      if (ev.atSec + ev.durSec > cl.atSec + 0.04) {
+        heldSet.add(ev.midi);
+      }
+    }
+
+    frames.push({
+      startMs,
+      durMs,
+      notes,
+      heldMidis: [...heldSet].sort((a, b) => a - b),
+    });
+  }
+
+  return frames;
+}
+
+/**
+ * 将无损解码的原始多轨 MIDI 与小节/和弦标注组装为盲听盲弹分解练习会话：
+ * 支持 `1/2/4/8` 小节动态切片、`melody | chords | full` 三档织体密度、
+ * 解剖学多指和弦手型求解、曲式段落与 `★ 副歌高潮` 标注，以及 10 指全音符原轨演奏动画时间轴。
  */
 export function buildRepertoirePracticeSession(
   perf: RawMidiPerformance,
@@ -1479,6 +2468,7 @@ export function buildRepertoirePracticeSession(
 ): RepertoirePracticeSession {
   const barsPerPhrase = normalizeBarsPerPhrase(options?.barsPerPhrase);
   const handFocus: BlindHandFocus = options?.handFocus ?? 'rh';
+  const textureMode = resolveTextureMode(options?.textureMode, handFocus);
   const transposeSemitones = Math.trunc(options?.transposeSemitones ?? 0);
   const tempoScale =
     options?.tempoScale !== undefined &&
@@ -1500,7 +2490,7 @@ export function buildRepertoirePracticeSession(
   const rawEighthSec = 30 / estimatedBpm;
   const beatSec = rawEighthSec / tempoScale;
 
-  // 按带 -25ms 抢拍容差的不交叠小节边界把全曲音符分桶，确保小节线前的真人分解和弦归入目标小节
+  // 按带 -25ms 抢拍容差的不交叠小节边界把全曲音符分桶
   const notesByWindow: RawMidiNoteEvent[][] = windows.map(() => []);
   let winCursor = 0;
   for (const note of perf.notes) {
@@ -1523,6 +2513,7 @@ export function buildRepertoirePracticeSession(
       win,
       groupNotes,
       handFocus,
+      textureMode,
       transposeSemitones,
       includeIntroBars,
     );
@@ -1530,6 +2521,10 @@ export function buildRepertoirePracticeSession(
     const phraseIndex = allBuiltSlices.length;
     const phraseId = `${pieceId}_b${barsPerPhrase}_p${phraseIndex + 1}`;
     const chords = collectChordsForWindow(annotation?.chords, win.startSec, win.endSec);
+    const { noteCount, difficulty } = scoreSliceDifficulty(
+      extracted.steps,
+      win.endSec - win.startSec,
+    );
     allBuiltSlices.push({
       phraseIndex,
       phraseId,
@@ -1539,10 +2534,16 @@ export function buildRepertoirePracticeSession(
       endSec: win.endSec,
       chords,
       sectionRole: extracted.sectionRole,
+      musicalSection: 'verse',
+      noteCount,
+      difficulty,
+      isChorusHighlight: false,
       rawNotes: groupNotes,
       rawSteps: extracted.steps,
     });
   }
+
+  annotateMusicalSections(allBuiltSlices);
 
   const totalPhrases = allBuiltSlices.length;
   const allSlicesMeta: Omit<RepertoireBarPhraseSlice, 'startStep' | 'endStep'>[] =
@@ -1555,6 +2556,10 @@ export function buildRepertoirePracticeSession(
       endSec: s.endSec,
       chords: s.chords,
       sectionRole: s.sectionRole,
+      musicalSection: s.musicalSection,
+      noteCount: s.noteCount,
+      difficulty: s.difficulty,
+      isChorusHighlight: s.isChorusHighlight,
     }));
 
   let selectedBuilt: BuiltSliceInternal[];
@@ -1571,7 +2576,6 @@ export function buildRepertoirePracticeSession(
     selectedBuilt = [...allBuiltSlices];
   }
 
-  // 构建选中分句的连续/拼接虚拟原始秒级轴：连续分句保持绝对原始秒差，非连续错句特训无缝拼接不留空白
   const sliceVirtualOffsetSec: number[] = [];
   for (let m = 0; m < selectedBuilt.length; m += 1) {
     if (m === 0) {
@@ -1590,34 +2594,26 @@ export function buildRepertoirePracticeSession(
     }
   }
 
-  const lhMidis: number[] = [];
-  const lhDurBeats: number[] = [];
-  const lhBreaks = new Set<number>();
-
-  const rhMidis: number[] = [];
-  const rhDurBeats: number[] = [];
-  const rhBreaks = new Set<number>();
-
   interface FlatStepRef {
     readonly sliceOrd: number;
     readonly phraseIndex: number;
     readonly rawStep: ExtractedRawStep;
     readonly durBeats: number;
     readonly virtualStartSec: number;
-    readonly lhIdx?: number;
-    readonly rhIdx?: number;
     readonly accompany?: readonly AccompanyNoteEvent[];
   }
 
   const flatRefs: FlatStepRef[] = [];
+  const sliceBreakSteps = new Set<number>();
   const slices: RepertoireBarPhraseSlice[] = [];
   const segments: FullSongSegment[] = [];
 
   for (let m = 0; m < selectedBuilt.length; m += 1) {
     const sl = selectedBuilt[m]!;
     const startStep = flatRefs.length;
-    const lhSliceStart = lhMidis.length;
-    const rhSliceStart = rhMidis.length;
+    if (m > 0) {
+      sliceBreakSteps.add(startStep);
+    }
     const vOffset = sliceVirtualOffsetSec[m]!;
 
     for (let sIdx = 0; sIdx < sl.rawSteps.length; sIdx += 1) {
@@ -1630,22 +2626,12 @@ export function buildRepertoirePracticeSession(
         Math.min(16, Math.round((ioiSec / rawEighthSec) * 4) / 4),
       );
 
-      let lhIdx: number | undefined;
-      let rhIdx: number | undefined;
-      if (rawStep.lhMidi !== undefined) {
-        lhIdx = lhMidis.length;
-        lhMidis.push(rawStep.lhMidi);
-        lhDurBeats.push(durBeats);
-      }
-      if (rawStep.rhMidi !== undefined) {
-        rhIdx = rhMidis.length;
-        rhMidis.push(rawStep.rhMidi);
-        rhDurBeats.push(durBeats);
-      }
-
       const accWinStart =
         sIdx === 0
-          ? Math.min(sl.startSec - DOWNBEAT_ANTICIPATION_SEC, rawStep.rawStartSec - DOWNBEAT_ANTICIPATION_SEC)
+          ? Math.min(
+              sl.startSec - DOWNBEAT_ANTICIPATION_SEC,
+              rawStep.rawStartSec - DOWNBEAT_ANTICIPATION_SEC,
+            )
           : rawStep.rawStartSec;
       const accWinEnd =
         sIdx + 1 < sl.rawSteps.length ? sl.rawSteps[sIdx + 1]!.rawStartSec : sl.endSec;
@@ -1665,19 +2651,8 @@ export function buildRepertoirePracticeSession(
         rawStep,
         durBeats,
         virtualStartSec: Math.max(0, vOffset + (rawStep.rawStartSec - sl.startSec)),
-        ...(lhIdx === undefined ? {} : { lhIdx }),
-        ...(rhIdx === undefined ? {} : { rhIdx }),
         ...(accompany === undefined ? {} : { accompany }),
       });
-    }
-
-    if (m > 0) {
-      if (lhMidis.length > lhSliceStart && lhSliceStart > 0) {
-        lhBreaks.add(lhSliceStart);
-      }
-      if (rhMidis.length > rhSliceStart && rhSliceStart > 0) {
-        rhBreaks.add(rhSliceStart);
-      }
     }
 
     const endStep = flatRefs.length;
@@ -1690,6 +2665,10 @@ export function buildRepertoirePracticeSession(
       endSec: sl.endSec,
       chords: sl.chords,
       sectionRole: sl.sectionRole,
+      musicalSection: sl.musicalSection,
+      noteCount: sl.noteCount,
+      difficulty: sl.difficulty,
+      isChorusHighlight: sl.isChorusHighlight,
       startStep,
       endStep,
     });
@@ -1701,35 +2680,36 @@ export function buildRepertoirePracticeSession(
     });
   }
 
-  const lhOpeningPool = lhMidis.slice(0, Math.min(lhMidis.length, 12));
-  const rhOpeningPool = rhMidis.slice(0, Math.min(rhMidis.length, 12));
+  const lhPitchesByStep = flatRefs.map((r) => r.rawStep.lhMidis);
+  const rhPitchesByStep = flatRefs.map((r) => r.rawStep.rhMidis);
+  const durBeatsByStep = flatRefs.map((r) => r.durBeats);
+
+  const allLhFlat = lhPitchesByStep.flat();
+  const allRhFlat = rhPitchesByStep.flat();
   const lhRoot =
-    lhOpeningPool.length > 0 ? Math.min(...lhOpeningPool) : clampPianoMidi(keyRoot - 12);
-  const rhRoot = rhOpeningPool.length > 0 ? Math.min(...rhOpeningPool) : keyRoot;
+    allLhFlat.length > 0 ? Math.min(...allLhFlat.slice(0, 16)) : clampPianoMidi(keyRoot - 12);
+  const rhRoot = allRhFlat.length > 0 ? Math.min(...allRhFlat.slice(0, 16)) : keyRoot;
 
-  const lhTargets = assignSingleHandFingering('L', lhMidis, lhRoot, false, {
-    phraseBreakIndices: lhBreaks,
-    durBeats: lhDurBeats,
-  });
-  const rhTargets = assignSingleHandFingering('R', rhMidis, rhRoot, false, {
-    phraseBreakIndices: rhBreaks,
-    durBeats: rhDurBeats,
-  });
+  const lhSolvedByStep = solvePolyphonicHandSequence(
+    'L',
+    lhPitchesByStep,
+    lhRoot,
+    sliceBreakSteps,
+    durBeatsByStep,
+  );
+  const rhSolvedByStep = solvePolyphonicHandSequence(
+    'R',
+    rhPitchesByStep,
+    rhRoot,
+    sliceBreakSteps,
+    durBeatsByStep,
+  );
 
-  const steps: BlindStep[] = flatRefs.map((ref) => {
-    const notes: FingerNoteTarget[] = [];
-    if (ref.lhIdx !== undefined) {
-      notes.push(lhTargets[ref.lhIdx]!);
-    }
-    if (ref.rhIdx !== undefined) {
-      notes.push(rhTargets[ref.rhIdx]!);
-    }
-    return {
-      notes,
-      durBeats: ref.durBeats,
-      ...(ref.accompany === undefined ? {} : { accompany: ref.accompany }),
-    };
-  });
+  const steps: BlindStep[] = flatRefs.map((ref, idx) => ({
+    notes: [...lhSolvedByStep[idx]!, ...rhSolvedByStep[idx]!],
+    durBeats: ref.durBeats,
+    ...(ref.accompany === undefined ? {} : { accompany: ref.accompany }),
+  }));
 
   const stepTimings: RepertoireStepTiming[] = flatRefs.map((ref, stepIndex) => ({
     stepIndex,
@@ -1741,14 +2721,14 @@ export function buildRepertoirePracticeSession(
   }));
 
   const anchors: HandAnchor[] = [];
-  if (lhMidis.length > 0) {
-    const minLh = Math.min(...lhMidis);
-    const maxLh = Math.max(...lhMidis);
+  if (allLhFlat.length > 0) {
+    const minLh = Math.min(...allLhFlat);
+    const maxLh = Math.max(...allLhFlat);
     anchors.push(buildHandAnchor('L', minLh, Math.max(7, maxLh - minLh)));
   }
-  if (rhMidis.length > 0) {
-    const minRh = Math.min(...rhMidis);
-    const maxRh = Math.max(...rhMidis);
+  if (allRhFlat.length > 0) {
+    const minRh = Math.min(...allRhFlat);
+    const maxRh = Math.max(...allRhFlat);
     anchors.push(buildHandAnchor('R', minRh, Math.max(7, maxRh - minRh)));
   }
   if (anchors.length === 0) {
@@ -1839,7 +2819,6 @@ export function buildRepertoirePracticeSession(
     const mStart = firstRef.sliceOrd;
     const mEnd = lastRef.sliceOrd;
 
-    // 锚定 BlindPlayView 的 `songRelMs = elapsed - phraseStartOffsetMs + stepTimings[fromStep].startMs` 零漂移不变量
     const baseVirtualSec = (stepTimings[lo]!.startMs / 1000) * tempoScale;
 
     interface ContiguousBlock {
@@ -1895,12 +2874,45 @@ export function buildRepertoirePracticeSession(
     return combinedEvents;
   };
 
+  const demoStepsCache = new Map<string, readonly RepertoireDemoFrame[]>();
+  const sliceDemoFramesForSteps = (
+    fromStep: number,
+    toStepExclusive: number,
+  ): readonly RepertoireDemoFrame[] => {
+    if (flatRefs.length === 0) return [];
+    const lo = Math.max(0, Math.trunc(fromStep));
+    const hi = Math.min(flatRefs.length, Math.trunc(toStepExclusive));
+    if (lo >= hi) return [];
+    const cacheKey = `${lo}:${hi}`;
+    const hit = demoStepsCache.get(cacheKey);
+    if (hit !== undefined) return hit;
+
+    const rawAudio = sliceRawAudioForSteps(lo, hi);
+    const baseStartMs = stepTimings[lo]?.startMs ?? 0;
+    const frames = buildPolyphonicDemoFramesFromAudio(rawAudio, baseStartMs, keyRoot, beatSec);
+    demoStepsCache.set(cacheKey, frames);
+    return frames;
+  };
+
+  const demoPhraseCache = new Map<number, readonly RepertoireDemoFrame[]>();
+  const sliceDemoFramesForPhrase = (
+    phraseIndex: number,
+  ): readonly RepertoireDemoFrame[] => {
+    const hit = demoPhraseCache.get(phraseIndex);
+    if (hit !== undefined) return hit;
+    const rawAudio = sliceRawAudioForPhrase(phraseIndex);
+    const frames = buildPolyphonicDemoFramesFromAudio(rawAudio, 0, keyRoot, beatSec);
+    demoPhraseCache.set(phraseIndex, frames);
+    return frames;
+  };
+
   return {
     pieceId,
     estimatedBpm,
     beatSec,
     keyRoot,
     pieceHands,
+    textureMode,
     totalPhrases,
     slices,
     allSlicesMeta,
@@ -1908,5 +2920,7 @@ export function buildRepertoirePracticeSession(
     stepTimings,
     sliceRawAudioForSteps,
     sliceRawAudioForPhrase,
+    sliceDemoFramesForSteps,
+    sliceDemoFramesForPhrase,
   };
 }

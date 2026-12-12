@@ -17,6 +17,7 @@ import {
   setBlindLevelBarsPerPhrase,
   setBlindLevelHandFocus,
   setBlindLevelScope,
+  setBlindLevelTextureMode,
 } from './blindplay';
 import type { PlaybackEvent } from './playback';
 import type { GenerateContext } from './types';
@@ -161,12 +162,16 @@ describe('盲弹课程与开源曲库适配层', () => {
       if (lv.id.startsWith('pop')) {
         expect(lv.pop909Id).toMatch(/^\d{3}$/);
         expect(lv.pieceId).toBe(`pop909-${lv.pop909Id}`);
+        expect(lv.defaultScope).toBe('phrase');
       }
     }
+    expect(
+      mod!.levels.some((lv) => lv.kind === 'blindplay' && lv.pop909Id === '236'),
+    ).toBe(true);
     expect(MODULES.some((m) => m.id === 'blindplay')).toBe(true);
   });
 
-  it('按小节动态切分 1/2/4 小节、化简和弦提示并无损回放原始多轨音频', async () => {
+  it('默认进入分散小节精练（phrase）、支持织体切换与 10 指复音示范帧同步', async () => {
     const mod = moduleById('blindplay')!;
     const perf = decodeRawMidiPerformance(buildSyntheticPop909Midi());
     const annotation: OpenRepertoireAnnotation = {
@@ -179,11 +184,11 @@ describe('盲弹课程与开源曲库适配层', () => {
       ],
     };
     const loaded = {
-      id: '516',
-      pieceId: 'pop909-test-516',
+      id: '236',
+      pieceId: 'pop909-test-236',
       meta: {
-        id: '516',
-        title: '晴天',
+        id: '236',
+        title: '发如雪',
         artist: '周杰伦',
         key: 'C:maj',
         bpm: 120,
@@ -196,28 +201,47 @@ describe('盲弹课程与开源曲库适配层', () => {
     };
 
     const capturedZh: PlaybackEvent[][] = [];
+    // 默认不传 defaultScope 时应直接进入分散小节精练（scope: 'phrase'，2 小节微练习）
+    const qDefault = generateOpenRepertoireBlindPlay(
+      mod,
+      loaded,
+      { levelId: 'test-236' },
+      makeFakeContext('zh', capturedZh),
+    );
+    expect(qDefault.scope).toBe('phrase');
+    expect(qDefault.barsPerPhrase).toBe(2);
+    expect(qDefault.textureMode).toBe('melody');
+    expect(qDefault.segments.every((s) => s.musicalSection !== undefined)).toBe(true);
+    expect(qDefault.segments.every((s) => (s.noteCount ?? 0) > 0)).toBe(true);
+    expect((qDefault.getDemoFrames?.() ?? []).length).toBeGreaterThan(0);
+
+    // 跟弹模式：验证小节+段落+化简和弦提示与原始多轨音频回放
+    setBlindLevelScope('test-236', 'follow');
     const q2 = generateOpenRepertoireBlindPlay(
       mod,
       loaded,
-      { levelId: 'test-516', defaultBarsPerPhrase: 2, defaultScope: 'follow' },
+      { levelId: 'test-236', defaultBarsPerPhrase: 2 },
       makeFakeContext('zh', capturedZh),
     );
 
-    expect(q2.pop909Id).toBe('516');
+    expect(q2.pop909Id).toBe('236');
     expect(q2.barsPerPhrase).toBe(2);
     expect(q2.handFocus).toBe('rh');
     expect(q2.pieceHands).toBe('both');
     expect(q2.hands).toBe('rh');
     expect(q2.totalPhrases).toBe(2);
-    expect(q2.segments[0]?.cue).toBe('第 1–2 小节 · C → G/3');
-    expect(q2.segments[1]?.cue).toBe('第 3–4 小节 · Am → Fmaj7');
+    expect(q2.segments[0]?.cue).toContain('第 1–2 小节');
+    expect(q2.segments[0]?.cue).toContain('C → G/3');
+    expect(q2.segments[1]?.cue).toContain('第 3–4 小节');
+    expect(q2.segments[1]?.cue).toContain('Am → Fmaj7');
 
-    // 播放首句与全曲连播：必须输出包含 PIANO 低音伴奏与 MELODY 在内的完整原始多轨事件
+    // 播放首句与全曲连播：必须输出包含 PIANO 低音伴奏与 MELODY 在内的完整原始多轨事件 + 示范帧
     await q2.playCurrentSegmentOnly(0);
     expect(capturedZh.length).toBe(1);
     const seg0Midis = capturedZh[0]!.map((e) => e.midi);
     expect(seg0Midis).toContain(48); // PIANO 低音
     expect(seg0Midis).toContain(64); // MELODY 右手
+    expect((q2.getDemoFrames?.() ?? []).length).toBeGreaterThan(0);
 
     await q2.playFullDemo(0);
     expect(capturedZh.length).toBe(2);
@@ -227,32 +251,34 @@ describe('盲弹课程与开源曲库适配层', () => {
     expect(fullMidis).toContain(69);
     expect(fullMidis).toContain(60);
 
-    // 切换为 1 小节粒度 + 英文界面：第一小节纯伴奏前奏应标记 Intro/Bridge 或 Piano Segment
-    setBlindLevelBarsPerPhrase('test-516', 1);
+    // 切换为 1 小节粒度 + 英文界面：第一小节纯伴奏前奏应标记 Bar 1 · Intro
+    setBlindLevelBarsPerPhrase('test-236', 1);
     const capturedEn: PlaybackEvent[][] = [];
     const q1En = generateOpenRepertoireBlindPlay(
       mod,
       loaded,
-      { levelId: 'test-516', defaultScope: 'follow' },
+      { levelId: 'test-236', defaultScope: 'follow' },
       makeFakeContext('en', capturedEn),
     );
     expect(q1En.barsPerPhrase).toBe(1);
     expect(q1En.totalPhrases).toBe(4);
-    expect(q1En.segments[0]?.cue).toContain('Bar 1');
-    expect(q1En.segments[0]?.cue).toContain('Piano Segment');
-    expect(q1En.segments[1]?.cue).toBe('Bar 2 · G/3');
+    expect(q1En.segments[0]?.cue).toContain('Bar 1 · Intro');
+    expect(q1En.segments[1]?.cue).toContain('Bar 2');
+    expect(q1En.segments[1]?.cue).toContain('G/3');
 
-    // 切换为双手（both）与分句精练（phrase）
-    setBlindLevelHandFocus('test-516', 'both');
-    setBlindLevelScope('test-516', 'phrase');
+    // 切换为双手和弦 / 原谱全音（full）与分句精练（phrase）
+    setBlindLevelHandFocus('test-236', 'both');
+    setBlindLevelTextureMode('test-236', 'full');
+    setBlindLevelScope('test-236', 'phrase');
     const qBothPhrase = generateOpenRepertoireBlindPlay(
       mod,
       loaded,
-      { levelId: 'test-516' },
+      { levelId: 'test-236' },
       makeFakeContext('zh', capturedZh),
     );
     expect(qBothPhrase.scope).toBe('phrase');
     expect(qBothPhrase.handFocus).toBe('both');
+    expect(qBothPhrase.textureMode).toBe('full');
     expect(qBothPhrase.hands).toBe('both');
     expect(qBothPhrase.plan.steps.some((s) => s.notes.some((n) => n.hand === 'L'))).toBe(true);
     expect(qBothPhrase.plan.steps.some((s) => s.notes.some((n) => n.hand === 'R'))).toBe(true);

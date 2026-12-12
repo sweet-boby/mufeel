@@ -31,6 +31,7 @@ import {
   type Judgment,
   type RankSequence,
   type RepertoireBarsPerPhrase,
+  type RepertoireTextureMode,
   type RhythmSummary,
 } from '@yuegan/core';
 import { MODULES, levelRule, moduleById } from '../course/curriculum';
@@ -49,6 +50,7 @@ import {
   setBlindLevelScope,
   setBlindLevelSubset,
   setBlindLevelTempo,
+  setBlindLevelTextureMode,
   setBlindLevelTranspose,
   setBlindPieceCursor,
 } from '../questions/blindplay';
@@ -390,6 +392,7 @@ export interface Session {
   setBlindHandFocus: (handFocus: BlindHandFocus) => void;
   setBlindTempo: (tempoScale: Progress.BlindTempoScale, autoRamp?: boolean) => void;
   setBlindBarsPerPhrase: (bars: RepertoireBarsPerPhrase) => void;
+  setBlindTextureMode: (textureMode: RepertoireTextureMode) => void;
   jumpBlindToPhrase: (phraseIndex: number) => void;
   setBlindTranspose: (semitones: number) => void;
   setBlindPhraseRange: (start: number, end: number) => void;
@@ -1183,7 +1186,17 @@ export function useSession(cfg: SessionConfig): Session {
         return;
       }
       setBlindLevelHandFocus(current.levelId, handFocus);
-      Progress.updateBlindPiecePrefs(current.pieceId, { handFocus });
+      const patch: Parameters<typeof Progress.updateBlindPiecePrefs>[1] = { handFocus };
+      if (current.textureMode !== undefined) {
+        if (handFocus === 'both' && current.textureMode === 'melody') {
+          setBlindLevelTextureMode(current.levelId, 'chords');
+          (patch as { textureMode?: RepertoireTextureMode }).textureMode = 'chords';
+        } else if (handFocus === 'rh' && current.textureMode === 'chords') {
+          setBlindLevelTextureMode(current.levelId, 'melody');
+          (patch as { textureMode?: RepertoireTextureMode }).textureMode = 'melody';
+        }
+      }
+      Progress.updateBlindPiecePrefs(current.pieceId, patch);
       if (current.scope === 'phrase') {
         setBlindPieceCursor(current.pieceId, current.phraseIndex);
       }
@@ -1238,6 +1251,32 @@ export function useSession(cfg: SessionConfig): Session {
       nextQuestion();
     },
     [nextQuestion, state.blindStream?.cursor, state.q],
+  );
+
+  const setBlindTextureMode = useCallback(
+    (textureMode: RepertoireTextureMode) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'blindplay') {
+        return;
+      }
+      const nextHand: BlindHandFocus =
+        textureMode === 'chords' || textureMode === 'full'
+          ? 'both'
+          : current.handFocus === 'both'
+            ? 'rh'
+            : current.handFocus;
+      setBlindLevelTextureMode(current.levelId, textureMode);
+      setBlindLevelHandFocus(current.levelId, nextHand);
+      Progress.updateBlindPiecePrefs(current.pieceId, {
+        textureMode,
+        handFocus: nextHand,
+      });
+      if (current.scope === 'phrase') {
+        setBlindPieceCursor(current.pieceId, current.phraseIndex);
+      }
+      nextQuestion();
+    },
+    [nextQuestion, state.q],
   );
 
   const jumpBlindToPhrase = useCallback(
@@ -1618,6 +1657,7 @@ export function useSession(cfg: SessionConfig): Session {
     setBlindHandFocus,
     setBlindTempo,
     setBlindBarsPerPhrase,
+    setBlindTextureMode,
     jumpBlindToPhrase,
     setBlindTranspose,
     setBlindPhraseRange,

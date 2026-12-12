@@ -95,13 +95,68 @@ function calibrateDecodedSample(buffer: AudioBuffer, samplePitchFromC4: number):
   return { buffer, trimOffsetSec, normGain };
 }
 
-async function decode(context: AudioContext, url: string): Promise<AudioBuffer> {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`采样加载失败（HTTP ${response.status}）：${url}`);
+const rawSampleBytesCache = new Map<string, Promise<ArrayBuffer>>();
+let idlePrefetchStarted = false;
+
+function fetchRawSampleBytes(url: string): Promise<ArrayBuffer> {
+  const hit = rawSampleBytesCache.get(url);
+  if (hit !== undefined) {
+    return hit;
   }
-  const bytes = await response.arrayBuffer();
-  return context.decodeAudioData(bytes);
+  const pending = fetch(url)
+    .then(async (response) => {
+      if (!response.ok) {
+        throw new Error(`采样加载失败（HTTP ${response.status}）：${url}`);
+      }
+      return response.arrayBuffer();
+    })
+    .catch((err: unknown) => {
+      rawSampleBytesCache.delete(url);
+      throw err;
+    });
+  rawSampleBytesCache.set(url, pending);
+  return pending;
+}
+
+/**
+ * 在页面空闲期（甚至在 AudioContext 解锁之前）分批后台静默预拉取 28 个钢琴采样 MP3 原始字节到内存：
+ * 用户点进任意关卡或点击「开始」时，直接从内存 `decodeAudioData` 解码（<80ms），零网络下载等待。
+ */
+export function prefetchPianoSampleBytes(baseUrl: string = import.meta.env.BASE_URL): void {
+  if (idlePrefetchStarted || typeof window === 'undefined' || typeof fetch === 'undefined') {
+    return;
+  }
+  idlePrefetchStarted = true;
+  const scheduleIdle = (fn: () => void): void => {
+    const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+      .requestIdleCallback;
+    if (typeof ric === 'function') {
+      ric(fn, { timeout: 1200 });
+    } else {
+      window.setTimeout(fn, 180);
+    }
+  };
+
+  scheduleIdle(() => {
+    const queue = [...SALAMANDER_SAMPLE_NOTE_NAMES];
+    const CONCURRENCY = 5;
+    const pump = async (): Promise<void> => {
+      while (queue.length > 0) {
+        const next = queue.shift();
+        if (next === undefined) break;
+        await fetchRawSampleBytes(sampleUrl(next, baseUrl)).catch(() => undefined);
+      }
+    };
+    for (let i = 0; i < CONCURRENCY; i += 1) {
+      void pump();
+    }
+  });
+}
+
+async function decode(context: AudioContext, url: string): Promise<AudioBuffer> {
+  const bytes = await fetchRawSampleBytes(url);
+  // decodeAudioData 会 detach 传入的 ArrayBuffer，复制一份以保持内存缓存可复用
+  return context.decodeAudioData(bytes.slice(0));
 }
 
 export async function loadPianoSamples(

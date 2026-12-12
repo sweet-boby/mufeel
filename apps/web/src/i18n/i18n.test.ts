@@ -281,6 +281,16 @@ describe('课程表与乐理数据的 key', () => {
         missing.push(`module.blindplay.pop909Artist.${artist}`);
       }
     }
+    for (const sec of ['intro', 'verse', 'chorus', 'interlude', 'outro']) {
+      if (zh[`blindplay.section.${sec}`] === undefined) {
+        missing.push(`blindplay.section.${sec}`);
+      }
+    }
+    for (const tex of ['melody', 'chords', 'full']) {
+      if (zh[`blindplay.texture.${tex}`] === undefined) {
+        missing.push(`blindplay.texture.${tex}`);
+      }
+    }
 
     expect([...new Set(missing)]).toEqual([]);
   });

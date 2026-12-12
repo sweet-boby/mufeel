@@ -15,6 +15,7 @@ import type {
   BlindGuidanceTier,
   BlindHandFocus,
   RepertoireBarsPerPhrase,
+  RepertoireTextureMode,
 } from '@yuegan/core';
 import type { Lang } from '../i18n/types';
 import { DEFAULT_LANG, isLang } from '../i18n/languages';
@@ -79,8 +80,10 @@ export interface Settings {
   blindQwertyPianoWhenMidi: boolean;
   /** 开源曲库默认每句切分小节数（1 / 2 / 4 / 8 小节，默认 2 小节）。 */
   blindBarsPerPhrase: RepertoireBarsPerPhrase;
-  /** 开源曲库默认进入练习模式（跟弹全曲 vs 分句精练，默认跟弹全曲）。 */
+  /** 开源曲库默认进入练习模式（分散小节精练 vs 跟弹全曲，默认分散小节精练 'phrase'）。 */
   blindRepertoireScope: 'phrase' | 'follow';
+  /** 迁移标记：确保旧版默认 'follow' 自动平滑升级为分散小节精练 'phrase'。 */
+  repertoireScopeV2?: boolean;
 }
 
 export type BlindTempoScale = 0.6 | 0.75 | 0.9 | 1 | 1.15;
@@ -93,6 +96,7 @@ export interface BlindPieceRecord {
   scope?: 'phrase' | 'follow' | 'full';
   handFocus?: BlindHandFocus;
   barsPerPhrase?: RepertoireBarsPerPhrase;
+  textureMode?: RepertoireTextureMode;
   bestTier: BlindGuidanceTier | null;
   bestAccuracyPct: number;
   bestSpeedNpm: number | null;
@@ -145,7 +149,8 @@ export const DEFAULT_SETTINGS: Settings = {
   blindMidiResetPhrase: 22,
   blindQwertyPianoWhenMidi: false,
   blindBarsPerPhrase: 2,
-  blindRepertoireScope: 'follow',
+  blindRepertoireScope: 'phrase',
+  repertoireScopeV2: true,
 };
 
 function blank(): ProgressState {
@@ -271,9 +276,11 @@ function normalizeSettings(raw: unknown): Settings {
         ? input.blindBarsPerPhrase
         : DEFAULT_SETTINGS.blindBarsPerPhrase,
     blindRepertoireScope:
-      input.blindRepertoireScope === 'phrase' || input.blindRepertoireScope === 'follow'
+      input.repertoireScopeV2 === true &&
+      (input.blindRepertoireScope === 'phrase' || input.blindRepertoireScope === 'follow')
         ? input.blindRepertoireScope
         : DEFAULT_SETTINGS.blindRepertoireScope,
+    repertoireScopeV2: true,
   };
 }
 
@@ -322,6 +329,10 @@ function normalizeBlindRecords(raw: unknown): Record<string, BlindPieceRecord> {
       r.barsPerPhrase === 1 || r.barsPerPhrase === 2 || r.barsPerPhrase === 4 || r.barsPerPhrase === 8
         ? r.barsPerPhrase
         : undefined;
+    const validTexture: RepertoireTextureMode | undefined =
+      r.textureMode === 'melody' || r.textureMode === 'chords' || r.textureMode === 'full'
+        ? r.textureMode
+        : undefined;
     const mastery: Record<string, 0 | 1> = {};
     if (typeof r.phraseMastery === 'object' && r.phraseMastery !== null) {
       for (const [idx, m] of Object.entries(r.phraseMastery)) {
@@ -343,6 +354,7 @@ function normalizeBlindRecords(raw: unknown): Record<string, BlindPieceRecord> {
       ...(validScope === undefined ? {} : { scope: validScope }),
       ...(validHand === undefined ? {} : { handFocus: validHand }),
       ...(validBars === undefined ? {} : { barsPerPhrase: validBars }),
+      ...(validTexture === undefined ? {} : { textureMode: validTexture }),
       bestTier: validTier,
       bestAccuracyPct:
         typeof r.bestAccuracyPct === 'number'
@@ -675,6 +687,7 @@ export function updateBlindPiecePrefs(
       | 'scope'
       | 'handFocus'
       | 'barsPerPhrase'
+      | 'textureMode'
     >
   >,
 ): void {

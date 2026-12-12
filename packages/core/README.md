@@ -111,7 +111,7 @@ plan.pitches                   // 四个音，全部落在 do–sol 之内；pla
 `packages/core/src/domain/services/open-repertoire.ts` 提供零依赖的通用开源钢琴曲库基础设施（直接驱动 GitHub POP909 等原版多轨 SMF `.mid` 演奏）：
 
 - `decodeRawMidiPerformance(bytes)`：收集全轨 `0xff 0x51` 变速事件精确换算 `tick -> seconds`，解析 `0xff 0x58` 拍号推导强拍 `inferredDownbeatsSec`，按轨/通道还原 CC64 延音踏板共鸣（上限 +3.5s 或同音重触发截断），识别 `melody` / `bridge` / `piano` / `other` 轨道角色并过滤第 10 通道打击乐。
-- `buildRepertoirePracticeSession(perf, meta, annotation?, options?)`：按 `1 | 2 | 4 | 8` 小节粒度动态切分练习句，保留 88 键原八度绝对音高（`21..108`，不做八度挤压），支持 `rh`（右手主旋律 + 原轨钢琴伴奏挂载 `step.accompany`）/ `both`（双手旋律+结构低音）/ `lh`（左手低音聚焦）、移调与变速；`sliceRawAudioForSteps` / `sliceRawAudioForPhrase` 输出 100% 原版多轨音频事件，并与 `stepTimings.startMs` 手型动画轴严格保持 1ms 内同步。
+- `buildRepertoirePracticeSession(perf, meta, annotation?, options?)`：按 `1 | 2 | 4 | 8` 小节粒度动态切分分散练习卡，自动标注曲式段落（`intro` / `verse` / `chorus` / `interlude` / `outro` + `isChorusHighlight`、`noteCount`、`difficulty`），支持 `melody`（主旋律）/ `chords`（双手多指和弦）/ `full`（原谱全音）三种织体与解剖学多指和弦手型求解（单手最多 5 指同按，右手低→高指号严格递增、左手严格递减），保留 88 键原八度绝对音高（`21..108`）；`sliceRawAudioForSteps` / `sliceRawAudioForPhrase` 与 `sliceDemoFramesForSteps` / `sliceDemoFramesForPhrase` 输出 100% 原版多轨音频事件与 10 指全音符动画时间轴，严格保持 1ms 内零漂移同步。
 
 -----
 
@@ -192,6 +192,6 @@ Salamander 采样集是稀疏的：每 3 个半音只有一个采样（C / D# / 
 <summary>Working context for maintainers — click to expand</summary>
 
 - 改出题规则只改 `domain/services/exercise-generator.ts`，改判分口径只改 `domain/services/judge.ts`；不要在 `application/` 或界面里复制第二份规则。验证用 `pnpm test`（vitest run）与 `pnpm typecheck`（tsc -p tsconfig.json）。
-- [`tests/`](tests/) 下 11 个文件、130 个测试（含 `tests/blind-play.test.ts`、`tests/open-repertoire.test.ts`、`tests/song-pack.test.ts` 与 `tests/musicianship-studio.test.ts` 对原版多轨 MIDI 无损解码/CC64 延音踏板/按小节动态切分、人体工学指法引擎 v2、声明式 `SongPackSpec` 演奏编译器、中英纯文本简谱/ABC 记谱编译器、POP909 分轨识别、和声 X 光、全站 MIDI 乐理匹配、节奏生成/评估、配伴奏生成/匹配与 YIN-lite 人声音高估算的行为与性质验证）；关键的性质测试对每种音数与跨度组合各跑 200 轮、每轮 10 题，穷举校验音数、互不相同、跨度、音域与「答案必为排列」，平台实现用桩替换（`FakeAudioPlayer` 与确定性 LCG 是模板）。
+- [`tests/`](tests/) 下 11 个文件、131 个测试（含 `tests/blind-play.test.ts`、`tests/open-repertoire.test.ts`、`tests/song-pack.test.ts` 与 `tests/musicianship-studio.test.ts` 对原版多轨 MIDI 无损解码/CC64 延音踏板/解剖学十指和弦手型/按小节动态切分与曲式分段、人体工学指法引擎 v2、声明式 `SongPackSpec` 演奏编译器、中英纯文本简谱/ABC 记谱编译器、POP909 分轨识别、和声 X 光、全站 MIDI 乐理匹配、节奏生成/评估、配伴奏生成/匹配与 YIN-lite 人声音高估算的行为与性质验证）；关键的性质测试对每种音数与跨度组合各跑 200 轮、每轮 10 题，穷举校验音数、互不相同、跨度、音域与「答案必为排列」，平台实现用桩替换（`FakeAudioPlayer` 与确定性 LCG 是模板）。
 
 </details>

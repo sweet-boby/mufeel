@@ -42,26 +42,35 @@ export interface FlashKeyFeedback {
 export type HandVisualStyle = 'holo' | 'wire' | 'skin';
 export type StageZoomMode = 'fit' | 'focus';
 
-interface HandFingeringDiagramProps {
+export interface PolyphonicDemoFrame {
+  readonly startMs: number;
+  readonly durMs: number;
+  readonly notes: readonly FingerNoteTarget[];
+  readonly heldMidis?: readonly number[] | undefined;
+}
+
+export interface HandFingeringDiagramProps {
   anchors: readonly HandAnchor[];
   keyRange: readonly [number, number];
   handsMode: 'rh' | 'lh' | 'both';
   activeStep: BlindStep | null;
-  phraseSteps?: readonly BlindStep[];
-  activeStepIndex?: number | null;
-  isDemoPlaying?: boolean;
-  matchedMidis?: readonly number[];
-  flashKey?: FlashKeyFeedback | null;
+  phraseSteps?: readonly BlindStep[] | undefined;
+  activeStepIndex?: number | null | undefined;
+  isDemoPlaying?: boolean | undefined;
+  demoFrames?: readonly PolyphonicDemoFrame[] | undefined;
+  getDemoTimeMs?: (() => number | null) | undefined;
+  matchedMidis?: readonly number[] | undefined;
+  flashKey?: FlashKeyFeedback | null | undefined;
   tier: BlindGuidanceTier;
-  reviewMode?: boolean;
-  onPressKey?: (midi: number) => void;
-  handStyle?: HandVisualStyle;
-  handOpacity?: number;
-  handScale?: number;
-  fingerSpread?: number;
-  stageZoom?: StageZoomMode;
-  blindNextPreview?: boolean;
-  revealTarget?: boolean;
+  reviewMode?: boolean | undefined;
+  onPressKey?: ((midi: number) => void) | undefined;
+  handStyle?: HandVisualStyle | undefined;
+  handOpacity?: number | undefined;
+  handScale?: number | undefined;
+  fingerSpread?: number | undefined;
+  stageZoom?: StageZoomMode | undefined;
+  blindNextPreview?: boolean | undefined;
+  revealTarget?: boolean | undefined;
 }
 
 const WHITE_W = 48;
@@ -167,6 +176,7 @@ function buildKeyboardLayout(
   range: readonly [number, number],
   handsMode: 'rh' | 'lh' | 'both',
   phraseSteps?: readonly BlindStep[],
+  demoFrames?: readonly PolyphonicDemoFrame[],
 ): KeyboardLayout {
   let minMidi = range[0];
   let maxMidi = range[1];
@@ -182,6 +192,20 @@ function buildKeyboardLayout(
     if (Number.isFinite(pMin) && Number.isFinite(pMax)) {
       minMidi = pMin;
       maxMidi = pMax;
+    }
+  }
+  if (demoFrames !== undefined && demoFrames.length > 0) {
+    for (const frame of demoFrames) {
+      for (const n of frame.notes) {
+        if (n.midi < minMidi) minMidi = n.midi;
+        if (n.midi > maxMidi) maxMidi = n.midi;
+      }
+      if (frame.heldMidis !== undefined) {
+        for (const m of frame.heldMidis) {
+          if (m < minMidi) minMidi = m;
+          if (m > maxMidi) maxMidi = m;
+        }
+      }
     }
   }
 
@@ -290,23 +314,115 @@ interface HandPose {
   readonly tips: Record<Finger, FingerTipPose>;
 }
 
-function findNeighborTarget(
+const ORDERED_FINGERS_R: readonly Finger[] = [1, 2, 3, 4, 5];
+const ORDERED_FINGERS_L: readonly Finger[] = [5, 4, 3, 2, 1];
+
+function chooseFallbackChordFingers(
+  hand: Hand,
+  notesAsc: readonly FingerNoteTarget[],
+): readonly Finger[] {
+  const count = notesAsc.length;
+  if (count <= 1) {
+    return [notesAsc[0]?.finger ?? 3];
+  }
+  const lowMidi = notesAsc[0]!.midi;
+  const highMidi = notesAsc[count - 1]!.midi;
+  const span = highMidi - lowMidi;
+  if (count === 2) {
+    if (span <= 3) return hand === 'R' ? [1, 2] : [2, 1];
+    if (span <= 6) return hand === 'R' ? [1, 3] : [3, 1];
+    if (span <= 8) return hand === 'R' ? [1, 4] : [4, 1];
+    return hand === 'R' ? [1, 5] : [5, 1];
+  }
+  if (count === 3) {
+    const midMidi = notesAsc[1]!.midi;
+    const lowerRatio = span > 0 ? (midMidi - lowMidi) / span : 0.5;
+    if (span >= 8) {
+      if (lowerRatio <= 0.38) return hand === 'R' ? [1, 2, 5] : [5, 3, 1];
+      if (lowerRatio >= 0.62) return hand === 'R' ? [1, 3, 5] : [5, 2, 1];
+    }
+    return hand === 'R' ? [1, 3, 5] : [5, 3, 1];
+  }
+  if (count === 4) {
+    return hand === 'R' ? [1, 2, 3, 5] : [5, 3, 2, 1];
+  }
+  return hand === 'R' ? [1, 2, 3, 4, 5] : [5, 4, 3, 2, 1];
+}
+
+/**
+ * 规整单手和弦目标：保留原解剖指法（1..5 单调不交叉）；若外部簇出现同指冲突或超过 5 音，
+ * 自动收敛为至多 5 根不交叉解剖手指，确保全部和弦手指真实落键、绝不扭曲交叉。
+ */
+function resolveHandTargets(
+  hand: Hand,
+  rawTargets: readonly FingerNoteTarget[],
+): readonly FingerNoteTarget[] {
+  if (rawTargets.length <= 1) return rawTargets;
+
+  const byMidi = new Map<number, FingerNoteTarget>();
+  for (const t of rawTargets) {
+    if (!byMidi.has(t.midi)) {
+      byMidi.set(t.midi, t);
+    }
+  }
+  let sorted = Array.from(byMidi.values()).sort((a, b) => a.midi - b.midi);
+  if (sorted.length <= 1) return sorted;
+
+  let strictlyMonotonic = sorted.length <= 5;
+  if (strictlyMonotonic) {
+    for (let i = 1; i < sorted.length; i += 1) {
+      const prevF = sorted[i - 1]!.finger;
+      const currF = sorted[i]!.finger;
+      const ok = hand === 'R' ? prevF < currF : prevF > currF;
+      if (!ok) {
+        strictlyMonotonic = false;
+        break;
+      }
+    }
+  }
+  if (strictlyMonotonic) {
+    return sorted;
+  }
+
+  if (sorted.length > 5) {
+    const picked: FingerNoteTarget[] = [
+      sorted[0]!,
+      sorted[Math.round((sorted.length - 1) * 0.25)]!,
+      sorted[Math.round((sorted.length - 1) * 0.5)]!,
+      sorted[Math.round((sorted.length - 1) * 0.75)]!,
+      sorted[sorted.length - 1]!,
+    ];
+    const dedup = new Map<number, FingerNoteTarget>();
+    for (const p of picked) dedup.set(p.midi, p);
+    sorted = Array.from(dedup.values()).sort((a, b) => a.midi - b.midi);
+  }
+
+  const assignedFingers = chooseFallbackChordFingers(hand, sorted);
+  return sorted.map((t, idx) => ({
+    midi: t.midi,
+    hand,
+    finger: assignedFingers[idx] ?? t.finger,
+    gesture: isBlackMidi(t.midi) && t.gesture === 'home' ? 'black' : t.gesture,
+  }));
+}
+
+function findNeighborTargets(
   hand: Hand,
   phraseSteps: readonly BlindStep[] | undefined,
   activeStepIndex: number | null | undefined,
-): FingerNoteTarget | undefined {
+): readonly FingerNoteTarget[] {
   if (phraseSteps === undefined || activeStepIndex === null || activeStepIndex === undefined) {
-    return undefined;
+    return [];
   }
   for (let i = activeStepIndex + 1; i < phraseSteps.length; i += 1) {
-    const found = phraseSteps[i]?.notes.find((n) => n.hand === hand);
-    if (found !== undefined) return found;
+    const found = phraseSteps[i]?.notes.filter((n) => n.hand === hand);
+    if (found !== undefined && found.length > 0) return found;
   }
   for (let i = activeStepIndex - 1; i >= 0; i -= 1) {
-    const found = phraseSteps[i]?.notes.find((n) => n.hand === hand);
-    if (found !== undefined) return found;
+    const found = phraseSteps[i]?.notes.filter((n) => n.hand === hand);
+    if (found !== undefined && found.length > 0) return found;
   }
-  return undefined;
+  return [];
 }
 
 function defaultRestCenterWhite(
@@ -330,8 +446,9 @@ function defaultRestCenterWhite(
     if (loSlot !== undefined && hiSlot !== undefined) {
       return (loSlot.whitePos + hiSlot.whitePos) / 2;
     }
-    if (loSlot !== undefined) {
-      return loSlot.whitePos + (hand === 'R' ? 2 : -2);
+    const rootSlot = loSlot ?? layout.byMidi.get(anchor.rootMidi);
+    if (rootSlot !== undefined) {
+      return rootSlot.whitePos + (hand === 'R' ? 2 : -2);
     }
   }
   if (handsMode === 'both') {
@@ -343,8 +460,8 @@ function defaultRestCenterWhite(
 function computeHandPose(
   hand: Hand,
   visible: boolean,
-  target: FingerNoteTarget | undefined,
-  neighbor: FingerNoteTarget | undefined,
+  rawTargets: readonly FingerNoteTarget[],
+  rawNextTargets: readonly FingerNoteTarget[],
   anchors: readonly HandAnchor[],
   layout: KeyboardLayout,
   handsMode: 'rh' | 'lh' | 'both',
@@ -356,33 +473,75 @@ function computeHandPose(
   fingerSpread: number,
   mirrorOnly = false,
 ): HandPose {
+  const targets = resolveHandTargets(hand, rawTargets);
+  const nextTargets = resolveHandTargets(hand, rawNextTargets);
+  const orderedFingers = hand === 'R' ? ORDERED_FINGERS_R : ORDERED_FINGERS_L;
   const slotOffsets = hand === 'R' ? SLOT_WHITE_OFFSET_R : SLOT_WHITE_OFFSET_L;
   const restCenterWhite = defaultRestCenterWhite(hand, anchors, layout, handsMode, showKeys);
   let centerWhite = restCenterWhite;
   let palmY = 278;
 
-  const targetSlot = target !== undefined ? layout.byMidi.get(target.midi) : undefined;
-  const neighborSlot = neighbor !== undefined ? layout.byMidi.get(neighbor.midi) : undefined;
+  const validTargets: { readonly target: FingerNoteTarget; readonly slot: KeySlot }[] = [];
+  for (const t of targets) {
+    const slot = layout.byMidi.get(t.midi);
+    if (slot !== undefined) {
+      validTargets.push({ target: t, slot });
+    }
+  }
 
-  if (showKeys && target !== undefined && targetSlot !== undefined) {
-    const lean = slotOffsets[target.finger] * 0.06;
-    const rawCenter =
-      targetSlot.whitePos - slotOffsets[target.finger] * handScale * fingerSpread + lean;
-    // 把位「以静制动」：目标音仍在当前五指舒适圈内且非穿指/大跨时，手掌稳住减少左右晃动
-    const inHomePocket =
-      target.gesture !== 'cross' &&
-      target.gesture !== 'stretch' &&
-      Math.abs(rawCenter - restCenterWhite) <= 1.15;
-    centerWhite = inHomePocket ? restCenterWhite * 0.62 + rawCenter * 0.38 : rawCenter;
+  const validNextTargets: { readonly target: FingerNoteTarget; readonly slot: KeySlot }[] = [];
+  for (const nt of nextTargets) {
+    const slot = layout.byMidi.get(nt.midi);
+    if (slot !== undefined) {
+      validNextTargets.push({ target: nt, slot });
+    }
+  }
 
-    const contactY = targetSlot.isBlack
-      ? KEY_TOP + 86
-      : WHITE_CONTACT_Y[target.finger];
-    // 黑键手腕自然推进（In-and-Out），避免硬拉单根手指
-    const blackWristIn = targetSlot.isBlack ? -14 * handScale : 0;
-    palmY = contactY - REST_DY_FROM_PALM[target.finger] * handScale + blackWristIn;
-  } else if (!showKeys && target !== undefined) {
-    palmY = target.gesture === 'black' ? 246 : 278;
+  if (showKeys && validTargets.length >= 1) {
+    let sumCenter = 0;
+    let sumPalmY = 0;
+    let blackCount = 0;
+    for (const { target: t, slot } of validTargets) {
+      const lean = slotOffsets[t.finger] * 0.06;
+      sumCenter += slot.whitePos - slotOffsets[t.finger] * handScale * fingerSpread + lean;
+      const contactY = slot.isBlack ? KEY_TOP + 86 : WHITE_CONTACT_Y[t.finger];
+      sumPalmY += contactY - REST_DY_FROM_PALM[t.finger] * handScale;
+      if (slot.isBlack) blackCount += 1;
+    }
+    const rawCenter = sumCenter / validTargets.length;
+    if (validTargets.length === 1) {
+      const single = validTargets[0]!.target;
+      // 把位「以静制动」：单音仍在当前五指舒适圈内且非穿指/大跨时，手掌稳住减少左右晃动
+      const inHomePocket =
+        single.gesture !== 'cross' &&
+        single.gesture !== 'stretch' &&
+        Math.abs(rawCenter - restCenterWhite) <= 1.15;
+      centerWhite = inHomePocket ? restCenterWhite * 0.62 + rawCenter * 0.38 : rawCenter;
+    } else {
+      // 多音和弦：手掌平滑居中于和弦跨度几何重心
+      centerWhite = rawCenter;
+    }
+
+    const blackRatio = blackCount / validTargets.length;
+    const blackWristIn =
+      blackCount > 0
+        ? -(validTargets.length === 1 ? 14 : 6 + 8 * blackRatio) * handScale
+        : 0;
+    palmY = sumPalmY / validTargets.length + blackWristIn;
+  } else if (showKeys && validNextTargets.length >= 1) {
+    // 当前拍此手轮休时，手掌自然悬停预备在下一入场音区上方，避免跨八度来回乱跳
+    let sumNextCenter = 0;
+    for (const { target: nt, slot } of validNextTargets) {
+      sumNextCenter += slot.whitePos - slotOffsets[nt.finger] * handScale * fingerSpread;
+    }
+    const nextCenter = sumNextCenter / validNextTargets.length;
+    centerWhite = restCenterWhite * 0.25 + nextCenter * 0.75;
+  } else if (!showKeys && targets.length >= 1) {
+    let blackGestures = 0;
+    for (const t of targets) {
+      if (t.gesture === 'black') blackGestures += 1;
+    }
+    palmY = 278 - 32 * (blackGestures / targets.length);
   }
 
   const marginX = WHITE_W * 2.0 * handScale;
@@ -392,79 +551,169 @@ function computeHandPose(
   );
   palmY = Math.max(202, Math.min(STAGE_H - 96 * handScale, palmY));
 
-  const tips = {} as Record<Finger, FingerTipPose>;
-  for (const f of FINGERS) {
-    const isTarget = target !== undefined && target.finger === f;
-    const isMatched = !mirrorOnly && isTarget && matchedMidis.includes(target.midi);
-    const isPressed =
-      isTarget &&
-      ((!mirrorOnly && (isDemoPlaying || isMatched)) ||
-        (flashKey !== null &&
-          flashKey !== undefined &&
-          (mirrorOnly ? flashKey.midi === target.midi : flashKey.ok && flashKey.midi === target.midi)));
-    const isWaiting = !mirrorOnly && isTarget && !isPressed && !isDemoPlaying;
+  const hitByFinger = new Map<Finger, { target: FingerNoteTarget; slot: KeySlot | undefined }>();
+  for (const t of targets) {
+    if (!hitByFinger.has(t.finger)) {
+      hitByFinger.set(t.finger, { target: t, slot: layout.byMidi.get(t.midi) });
+    }
+  }
+  const nextByFinger = new Map<Finger, { target: FingerNoteTarget; slot: KeySlot | undefined }>();
+  for (const nt of nextTargets) {
+    if (!nextByFinger.has(nt.finger)) {
+      nextByFinger.set(nt.finger, { target: nt, slot: layout.byMidi.get(nt.midi) });
+    }
+  }
 
-    let tipX = palmX + slotOffsets[f] * WHITE_W * handScale * fingerSpread;
-    let tipY = palmY + REST_DY_FROM_PALM[f] * handScale;
+  const rawTipX = {} as Record<Finger, number>;
+  const rawTipY = {} as Record<Finger, number>;
 
-    if (showKeys && isTarget && target !== undefined && targetSlot !== undefined) {
-      tipX = targetSlot.centerX;
-      tipY = targetSlot.isBlack ? KEY_TOP + 86 : WHITE_CONTACT_Y[f];
-    } else if (showKeys && !isTarget) {
+  for (const f of orderedFingers) {
+    const hit = hitByFinger.get(f);
+    let tx = palmX + slotOffsets[f] * WHITE_W * handScale * fingerSpread;
+    let ty = palmY + REST_DY_FROM_PALM[f] * handScale;
+
+    if (hit !== undefined) {
+      if (showKeys && hit.slot !== undefined) {
+        tx = hit.slot.centerX;
+        ty = hit.slot.isBlack ? KEY_TOP + 86 : WHITE_CONTACT_Y[f];
+      } else if (!showKeys && hit.target.gesture === 'black') {
+        ty -= 14 * handScale;
+      }
+    }
+    rawTipX[f] = tx;
+    rawTipY[f] = ty;
+  }
+
+  if (showKeys && validTargets.length >= 2) {
+    // 多指和弦下：非触键空闲指在相邻按下手指之间严格单调插值，绝不出现手指视觉交叉
+    const activeOrderIndices: number[] = [];
+    for (let idx = 0; idx < orderedFingers.length; idx += 1) {
+      const f = orderedFingers[idx]!;
+      const hit = hitByFinger.get(f);
+      if (hit !== undefined && hit.slot !== undefined) {
+        activeOrderIndices.push(idx);
+      }
+    }
+    const firstAct = activeOrderIndices[0]!;
+    const lastAct = activeOrderIndices[activeOrderIndices.length - 1]!;
+
+    for (let idx = 0; idx < orderedFingers.length; idx += 1) {
+      const f = orderedFingers[idx]!;
+      const hit = hitByFinger.get(f);
+      if (hit !== undefined && hit.slot !== undefined) continue;
+
+      let leftAct = -1;
+      let rightAct = -1;
+      for (const aIdx of activeOrderIndices) {
+        if (aIdx < idx) leftAct = aIdx;
+        else if (aIdx > idx && rightAct === -1) rightAct = aIdx;
+      }
+
+      if (leftAct !== -1 && rightAct !== -1) {
+        const fLeft = orderedFingers[leftAct]!;
+        const fRight = orderedFingers[rightAct]!;
+        const frac = (idx - leftAct) / (rightAct - leftAct);
+        rawTipX[f] = rawTipX[fLeft] + (rawTipX[fRight] - rawTipX[fLeft]) * frac;
+        rawTipY[f] = Math.min(rawTipY[f], WHITE_CONTACT_Y[f] - 10 * handScale);
+      } else if (rightAct !== -1) {
+        const fFirst = orderedFingers[firstAct]!;
+        const minGap = (firstAct - idx) * WHITE_W * 0.44 * handScale;
+        rawTipX[f] = Math.min(rawTipX[f], rawTipX[fFirst] - minGap);
+        rawTipY[f] = Math.min(rawTipY[f], WHITE_CONTACT_Y[f] - 8 * handScale);
+      } else if (leftAct !== -1) {
+        const fLast = orderedFingers[lastAct]!;
+        const minGap = (idx - lastAct) * WHITE_W * 0.44 * handScale;
+        rawTipX[f] = Math.max(rawTipX[f], rawTipX[fLast] + minGap);
+        rawTipY[f] = Math.min(rawTipY[f], WHITE_CONTACT_Y[f] - 8 * handScale);
+      }
+    }
+  } else if (showKeys) {
+    const primaryTarget = validTargets[0]?.target;
+    const primarySlot = validTargets[0]?.slot;
+    for (const f of orderedFingers) {
+      if (hitByFinger.has(f)) continue;
+      const nextHit = nextByFinger.get(f);
+      const refWhitePos = primarySlot !== undefined ? primarySlot.whitePos : centerWhite;
       if (
-        neighbor !== undefined &&
-        neighbor.finger === f &&
-        neighborSlot !== undefined &&
-        targetSlot !== undefined &&
-        Math.abs(neighborSlot.whitePos - targetSlot.whitePos) <= 5.5
+        nextHit !== undefined &&
+        nextHit.slot !== undefined &&
+        Math.abs(nextHit.slot.whitePos - refWhitePos) <= 5.5
       ) {
         // 下一指提前微抬预备并滑向下一键（Anticipation）
-        tipX = tipX + (neighborSlot.centerX - tipX) * 0.45;
-        tipY -= (neighborSlot.isBlack ? 18 : 6) * handScale;
-      } else if (target !== undefined) {
-        if (target.gesture === 'stretch') {
-          const sign = f > target.finger ? (hand === 'R' ? 1 : -1) : hand === 'R' ? -1 : 1;
-          tipX += sign * WHITE_W * 0.16 * handScale;
-        } else if (target.gesture === 'cross') {
+        rawTipX[f] = rawTipX[f] + (nextHit.slot.centerX - rawTipX[f]) * 0.45;
+        rawTipY[f] -= (nextHit.slot.isBlack ? 18 : 6) * handScale;
+      } else if (primaryTarget !== undefined) {
+        if (primaryTarget.gesture === 'stretch') {
+          const sign =
+            f > primaryTarget.finger ? (hand === 'R' ? 1 : -1) : hand === 'R' ? -1 : 1;
+          rawTipX[f] += sign * WHITE_W * 0.16 * handScale;
+        } else if (primaryTarget.gesture === 'cross') {
           if (f === 1) {
             // 穿指时大拇指往掌心底侧钻入
-            tipX += (hand === 'R' ? WHITE_W * 0.44 : -WHITE_W * 0.44) * handScale;
-            tipY += 12 * handScale;
-          } else if (target.finger === 1 && (f === 2 || f === 3)) {
+            rawTipX[f] += (hand === 'R' ? WHITE_W * 0.44 : -WHITE_W * 0.44) * handScale;
+            rawTipY[f] += 12 * handScale;
+          } else if (primaryTarget.finger === 1 && (f === 2 || f === 3)) {
             // 1 指钻掌底时，2/3 指轻微拱起让出下方空间
-            tipY -= 7 * handScale;
+            rawTipY[f] -= 7 * handScale;
           }
         }
       }
     }
+  }
 
-    tipY = Math.max(40, tipY);
-    if (isPressed) {
+  const tips = {} as Record<Finger, FingerTipPose>;
+  for (const f of FINGERS) {
+    const hit = hitByFinger.get(f);
+    const hitTarget = hit?.target;
+    const isTarget = hitTarget !== undefined;
+    const isMatched = !mirrorOnly && hitTarget !== undefined && matchedMidis.includes(hitTarget.midi);
+    const isPressed =
+      hitTarget !== undefined &&
+      ((!mirrorOnly && (isDemoPlaying || isMatched)) ||
+        (flashKey !== null &&
+          flashKey !== undefined &&
+          (mirrorOnly
+            ? flashKey.midi === hitTarget.midi
+            : flashKey.ok && flashKey.midi === hitTarget.midi)));
+    const isWaiting = !mirrorOnly && isTarget && !isPressed && !isDemoPlaying;
+
+    let tipY = Math.max(40, rawTipY[f]);
+    if (isPressed && hitTarget !== undefined) {
       const vel =
-        flashKey !== null && flashKey !== undefined && flashKey.midi === target?.midi
+        flashKey !== null && flashKey !== undefined && flashKey.midi === hitTarget.midi
           ? (flashKey.velocity ?? 80)
           : 80;
       tipY += 3 + Math.round((vel / 127) * 5);
     }
 
     tips[f] = {
-      x: tipX,
+      x: rawTipX[f],
       y: tipY,
       active: !mirrorOnly && isTarget,
       pressed: isPressed,
       matched: isMatched,
       waiting: isWaiting,
-      gesture: isTarget && target !== undefined ? target.gesture : 'home',
+      gesture: hitTarget !== undefined ? hitTarget.gesture : 'home',
     };
   }
 
   // 手腕自然随黑键/穿指轻微旋转引导，符合真实钢琴手腕带指发力
-  const wristCrossSwing =
-    target?.gesture === 'cross' ? (hand === 'R' ? 14 : -14) * handScale : 0;
-  const wristBlackLead =
-    showKeys && targetSlot !== undefined && targetSlot.isBlack
-      ? (targetSlot.centerX - palmX) * 0.14
-      : 0;
+  const hasCross = targets.some((t) => t.gesture === 'cross');
+  const wristCrossSwing = hasCross ? (hand === 'R' ? 14 : -14) * handScale : 0;
+  let wristBlackLead = 0;
+  if (showKeys && validTargets.length >= 1) {
+    let blackLeadSum = 0;
+    let blackLeadCount = 0;
+    for (const { slot } of validTargets) {
+      if (slot.isBlack) {
+        blackLeadSum += (slot.centerX - palmX) * 0.14;
+        blackLeadCount += 1;
+      }
+    }
+    if (blackLeadCount > 0) {
+      wristBlackLead = blackLeadSum / blackLeadCount;
+    }
+  }
 
   return {
     visible,
@@ -912,7 +1161,6 @@ function drawRealisticHand(
   showDetails: boolean,
   isDemoPlaying: boolean,
   handBadge: string,
-  gestureMap: ReadonlyMap<Finger, FingerGesture>,
   handStyle: HandVisualStyle,
   handOpacity: number,
   handScale: number,
@@ -1318,8 +1566,8 @@ function drawRealisticHand(
       ctx.arc(g.tipX, g.tipY, ringRadius, 0, Math.PI * 2);
       ctx.stroke();
 
-      const gesture = gestureMap.get(g.finger);
-      if (showDetails && gesture !== undefined && gesture !== 'home') {
+      const gesture = tp.gesture;
+      if (showDetails && gesture !== 'home') {
         ctx.fillStyle = accentHex;
         ctx.font = '800 14px Outfit, system-ui, sans-serif';
         ctx.textAlign = 'center';
@@ -1351,7 +1599,17 @@ function drawNextPreviewOverlay(
     const ny = nextSlot.isBlack ? KEY_TOP + 88 : WHITE_CONTACT_Y[nextNote.finger];
     const color = nextNote.hand === 'L' ? '#38bdf8' : '#2dd4bf';
 
-    const prevNote = currentStep?.notes.find((n) => n.hand === nextNote.hand);
+    const sameHandPrev = currentStep?.notes.filter((n) => n.hand === nextNote.hand) ?? [];
+    const prevNote =
+      sameHandPrev.find((n) => n.finger === nextNote.finger) ??
+      sameHandPrev.reduce<FingerNoteTarget | undefined>(
+        (best, cur) =>
+          best === undefined ||
+          Math.abs(cur.midi - nextNote.midi) < Math.abs(best.midi - nextNote.midi)
+            ? cur
+            : best,
+        undefined,
+      );
     if (prevNote !== undefined) {
       const prevSlot = layout.byMidi.get(prevNote.midi);
       if (prevSlot !== undefined && prevSlot.midi !== nextSlot.midi) {
@@ -1400,6 +1658,204 @@ function drawNextPreviewOverlay(
   }
 }
 
+interface PreparedDemoEntry {
+  readonly startMs: number;
+  readonly durMs: number;
+  readonly rawNotes: readonly FingerNoteTarget[];
+  readonly lhTargets: readonly FingerNoteTarget[];
+  readonly rhTargets: readonly FingerNoteTarget[];
+  readonly nextLhTargets: readonly FingerNoteTarget[];
+  readonly nextRhTargets: readonly FingerNoteTarget[];
+  readonly activeMidis: readonly number[];
+}
+
+interface PreparedDemoTimeline {
+  readonly entries: readonly PreparedDemoEntry[];
+  readonly hasLeft: boolean;
+  readonly hasRight: boolean;
+}
+
+function isCompatibleHeldChordFinger(
+  hand: Hand,
+  held: FingerNoteTarget,
+  struckList: readonly FingerNoteTarget[],
+): boolean {
+  for (const s of struckList) {
+    if (held.finger === s.finger || held.midi === s.midi) return false;
+    if (Math.abs(held.midi - s.midi) > 14) return false;
+    if (hand === 'R') {
+      if ((held.midi < s.midi && held.finger >= s.finger) || (held.midi > s.midi && held.finger <= s.finger)) {
+        return false;
+      }
+    } else {
+      if ((held.midi < s.midi && held.finger <= s.finger) || (held.midi > s.midi && held.finger >= s.finger)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function prepareDemoTimeline(
+  demoFrames: readonly PolyphonicDemoFrame[] | undefined,
+): PreparedDemoTimeline | null {
+  if (demoFrames === undefined || demoFrames.length === 0) return null;
+
+  const heldL = new Map<Finger, FingerNoteTarget>();
+  const heldR = new Map<Finger, FingerNoteTarget>();
+  let hasLeft = false;
+  let hasRight = false;
+
+  const draft: {
+    startMs: number;
+    durMs: number;
+    rawNotes: readonly FingerNoteTarget[];
+    lhTargets: readonly FingerNoteTarget[];
+    rhTargets: readonly FingerNoteTarget[];
+    activeMidis: readonly number[];
+  }[] = [];
+
+  for (const frame of demoFrames) {
+    const heldSet =
+      frame.heldMidis !== undefined && frame.heldMidis.length > 0
+        ? new Set(frame.heldMidis)
+        : null;
+
+    if (heldSet === null) {
+      heldL.clear();
+      heldR.clear();
+    } else {
+      for (const [f, prev] of heldL) {
+        if (!heldSet.has(prev.midi)) heldL.delete(f);
+      }
+      for (const [f, prev] of heldR) {
+        if (!heldSet.has(prev.midi)) heldR.delete(f);
+      }
+    }
+
+    const struckL = resolveHandTargets(
+      'L',
+      frame.notes.filter((n) => n.hand === 'L'),
+    );
+    const struckR = resolveHandTargets(
+      'R',
+      frame.notes.filter((n) => n.hand === 'R'),
+    );
+
+    if (struckL.length > 0) {
+      hasLeft = true;
+      for (const [f, prev] of heldL) {
+        if (!isCompatibleHeldChordFinger('L', prev, struckL)) {
+          heldL.delete(f);
+        }
+      }
+      for (const s of struckL) {
+        heldL.set(s.finger, s);
+      }
+    }
+
+    if (struckR.length > 0) {
+      hasRight = true;
+      for (const [f, prev] of heldR) {
+        if (!isCompatibleHeldChordFinger('R', prev, struckR)) {
+          heldR.delete(f);
+        }
+      }
+      for (const s of struckR) {
+        heldR.set(s.finger, s);
+      }
+    }
+
+    const lhTargets = resolveHandTargets('L', Array.from(heldL.values()));
+    const rhTargets = resolveHandTargets('R', Array.from(heldR.values()));
+    if (lhTargets.length > 0) hasLeft = true;
+    if (rhTargets.length > 0) hasRight = true;
+
+    const midiSet = new Set<number>();
+    for (const n of frame.notes) midiSet.add(n.midi);
+    if (frame.heldMidis !== undefined) {
+      for (const m of frame.heldMidis) midiSet.add(m);
+    }
+
+    draft.push({
+      startMs: frame.startMs,
+      durMs: frame.durMs,
+      rawNotes: frame.notes,
+      lhTargets,
+      rhTargets,
+      activeMidis: Array.from(midiSet),
+    });
+  }
+
+  const n = draft.length;
+  const nextLByIdx: (readonly FingerNoteTarget[])[] = new Array(n).fill([]);
+  const nextRByIdx: (readonly FingerNoteTarget[])[] = new Array(n).fill([]);
+  let upcomingL: readonly FingerNoteTarget[] = [];
+  let upcomingR: readonly FingerNoteTarget[] = [];
+  for (let i = n - 1; i >= 0; i -= 1) {
+    nextLByIdx[i] = upcomingL;
+    nextRByIdx[i] = upcomingR;
+    if (draft[i]!.lhTargets.length > 0) upcomingL = draft[i]!.lhTargets;
+    if (draft[i]!.rhTargets.length > 0) upcomingR = draft[i]!.rhTargets;
+  }
+
+  let recentL: readonly FingerNoteTarget[] = [];
+  let recentR: readonly FingerNoteTarget[] = [];
+  const entries: PreparedDemoEntry[] = draft.map((d, idx) => {
+    const nl = nextLByIdx[idx]!;
+    const nr = nextRByIdx[idx]!;
+    const resolvedNextL = nl.length > 0 ? nl : recentL;
+    const resolvedNextR = nr.length > 0 ? nr : recentR;
+    if (d.lhTargets.length > 0) recentL = d.lhTargets;
+    if (d.rhTargets.length > 0) recentR = d.rhTargets;
+    return {
+      startMs: d.startMs,
+      durMs: d.durMs,
+      rawNotes: d.rawNotes,
+      lhTargets: d.lhTargets,
+      rhTargets: d.rhTargets,
+      nextLhTargets: resolvedNextL,
+      nextRhTargets: resolvedNextR,
+      activeMidis: d.activeMidis,
+    };
+  });
+
+  return { entries, hasLeft, hasRight };
+}
+
+function findDemoFrameIndex(entries: readonly PreparedDemoEntry[], tMs: number): number {
+  if (entries.length === 0) return -1;
+  if (tMs <= entries[0]!.startMs) return 0;
+  let lo = 0;
+  let hi = entries.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (entries[mid]!.startMs <= tMs) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo;
+}
+
+type DemoPhase = 'preroll' | 'active' | 'post';
+
+interface CachedDemoFramePose {
+  readonly timeline: PreparedDemoTimeline;
+  readonly frameIdx: number;
+  readonly phase: DemoPhase;
+  readonly layout: KeyboardLayout;
+  readonly handScale: number;
+  readonly fingerSpread: number;
+  readonly showKeyboard: boolean;
+  readonly handsMode: 'rh' | 'lh' | 'both';
+  readonly poseL: HandPose;
+  readonly poseR: HandPose;
+  readonly keys: ReadonlyMap<number, 'demo' | 'good' | 'bad'>;
+  readonly focusXs: readonly number[];
+}
+
 export const HandFingeringDiagram = memo(function HandFingeringDiagram({
   anchors,
   keyRange,
@@ -1408,6 +1864,8 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
   phraseSteps,
   activeStepIndex,
   isDemoPlaying = false,
+  demoFrames,
+  getDemoTimeMs,
   matchedMidis = [],
   flashKey = null,
   tier,
@@ -1428,13 +1886,23 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
   const showDetails = (tier === 'guided' || tier === 'anchor' || reviewMode) && showTargetGuide;
 
   const layout = useMemo(
-    () => buildKeyboardLayout(keyRange, handsMode, phraseSteps),
-    [handsMode, keyRange, phraseSteps],
+    () => buildKeyboardLayout(keyRange, handsMode, phraseSteps, demoFrames),
+    [demoFrames, handsMode, keyRange, phraseSteps],
   );
 
-  const activeNotes = activeStep?.notes ?? [];
-  const lhTarget = activeNotes.find((n) => n.hand === 'L');
-  const rhTarget = activeNotes.find((n) => n.hand === 'R');
+  const preparedDemo = useMemo(() => prepareDemoTimeline(demoFrames), [demoFrames]);
+
+  const activeNotes = useMemo(() => {
+    const raw = activeStep?.notes ?? [];
+    if (raw.length <= 1) return raw;
+    return [...raw].sort((a, b) => {
+      if (a.hand !== b.hand) return a.hand === 'L' ? -1 : 1;
+      return a.midi - b.midi;
+    });
+  }, [activeStep]);
+
+  const lhTargets = useMemo(() => activeNotes.filter((n) => n.hand === 'L'), [activeNotes]);
+  const rhTargets = useMemo(() => activeNotes.filter((n) => n.hand === 'R'), [activeNotes]);
 
   // L1+ 首音模式在后续音隐藏答案引导时，不让手型僵死，而是实时镜像跟随用户刚弹过的琴键
   const prevStep =
@@ -1445,8 +1913,8 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     activeStepIndex > 0
       ? phraseSteps[activeStepIndex - 1]
       : undefined;
-  const mirrorHandForFlash = (hand: Hand): FingerNoteTarget | undefined => {
-    const prevNote = prevStep?.notes.find((n) => n.hand === hand);
+  const mirrorHandForFlash = (hand: Hand): readonly FingerNoteTarget[] => {
+    const prevNotes = prevStep?.notes.filter((n) => n.hand === hand) ?? [];
     if (flashKey !== null && flashKey !== undefined) {
       const wantHand =
         handsMode === 'rh'
@@ -1457,29 +1925,39 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
               ? 'L'
               : 'R';
       if (wantHand === hand) {
-        const baseMidi = prevNote?.midi ?? anchors.find((a) => a.hand === hand)?.rootMidi ?? flashKey.midi;
-        const baseFinger = prevNote?.finger ?? (hand === 'R' ? 3 : 3);
+        const refNote = prevNotes[0];
+        const baseMidi =
+          refNote?.midi ?? anchors.find((a) => a.hand === hand)?.rootMidi ?? flashKey.midi;
+        const baseFinger = refNote?.finger ?? 3;
         const rawDelta = Math.round((flashKey.midi - baseMidi) / 2);
         const signed = hand === 'R' ? baseFinger + rawDelta : baseFinger - rawDelta;
         const finger = Math.max(1, Math.min(5, signed)) as Finger;
-        return { midi: flashKey.midi, hand, finger, gesture: 'home' };
+        return [{ midi: flashKey.midi, hand, finger, gesture: 'home' }];
       }
     }
-    return prevNote;
+    return prevNotes;
   };
 
-  const effectiveLhTarget = showTargetGuide ? lhTarget : mirrorHandForFlash('L');
-  const effectiveRhTarget = showTargetGuide ? rhTarget : mirrorHandForFlash('R');
+  const effectiveLhTargets = showTargetGuide ? lhTargets : mirrorHandForFlash('L');
+  const effectiveRhTargets = showTargetGuide ? rhTargets : mirrorHandForFlash('R');
   const mirrorOnly = !showTargetGuide;
-  const showLeft = handsMode === 'lh' || handsMode === 'both' || lhTarget !== undefined;
-  const showRight = handsMode === 'rh' || handsMode === 'both' || rhTarget !== undefined;
+  const showLeft =
+    handsMode === 'lh' ||
+    handsMode === 'both' ||
+    lhTargets.length > 0 ||
+    (isDemoPlaying && preparedDemo?.hasLeft === true);
+  const showRight =
+    handsMode === 'rh' ||
+    handsMode === 'both' ||
+    rhTargets.length > 0 ||
+    (isDemoPlaying && preparedDemo?.hasRight === true);
 
-  const lhNeighbor = useMemo(
-    () => (showTargetGuide ? findNeighborTarget('L', phraseSteps, activeStepIndex) : undefined),
+  const lhNeighbors = useMemo(
+    () => (showTargetGuide ? findNeighborTargets('L', phraseSteps, activeStepIndex) : []),
     [activeStepIndex, phraseSteps, showTargetGuide],
   );
-  const rhNeighbor = useMemo(
-    () => (showTargetGuide ? findNeighborTarget('R', phraseSteps, activeStepIndex) : undefined),
+  const rhNeighbors = useMemo(
+    () => (showTargetGuide ? findNeighborTargets('R', phraseSteps, activeStepIndex) : []),
     [activeStepIndex, phraseSteps, showTargetGuide],
   );
 
@@ -1500,8 +1978,8 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
       computeHandPose(
         'L',
         showLeft,
-        effectiveLhTarget,
-        lhNeighbor,
+        effectiveLhTargets,
+        lhNeighbors,
         anchors,
         layout,
         handsMode,
@@ -1515,14 +1993,14 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
       ),
     [
       anchors,
-      effectiveLhTarget,
+      effectiveLhTargets,
       fingerSpread,
       flashKey,
       handScale,
       handsMode,
       isDemoPlaying,
       layout,
-      lhNeighbor,
+      lhNeighbors,
       matchedMidis,
       mirrorOnly,
       showKeyboard,
@@ -1535,8 +2013,8 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
       computeHandPose(
         'R',
         showRight,
-        effectiveRhTarget,
-        rhNeighbor,
+        effectiveRhTargets,
+        rhNeighbors,
         anchors,
         layout,
         handsMode,
@@ -1550,7 +2028,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
       ),
     [
       anchors,
-      effectiveRhTarget,
+      effectiveRhTargets,
       fingerSpread,
       flashKey,
       handScale,
@@ -1559,7 +2037,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
       layout,
       matchedMidis,
       mirrorOnly,
-      rhNeighbor,
+      rhNeighbors,
       showKeyboard,
       showRight,
     ],
@@ -1587,6 +2065,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const kbCacheRef = useRef<CachedKeyboardLayer | null>(null);
+  const demoPoseCacheRef = useRef<CachedDemoFramePose | null>(null);
   const currentPoseRef = useRef<{ L: HandPose; R: HandPose }>({
     L: targetLeft,
     R: targetRight,
@@ -1629,10 +2108,13 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
   }, [flashKey]);
 
   const drawParamsRef = useRef({
+    anchors,
     layout,
     showKeyboard,
     showDetails,
     isDemoPlaying,
+    preparedDemo,
+    getDemoTimeMs,
     keyStates,
     activeStep,
     nextStep,
@@ -1641,20 +2123,22 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     handStyle,
     handOpacity,
     handScale,
+    fingerSpread,
     stageZoom,
     handsMode,
-    lhGesture: lhTarget?.gesture,
-    rhGesture: rhTarget?.gesture,
-    lhFinger: lhTarget?.finger,
-    rhFinger: rhTarget?.finger,
+    showLeft,
+    showRight,
     leftLabel: t('blindplay.handLeftShort'),
     rightLabel: t('blindplay.handRightShort'),
   });
   drawParamsRef.current = {
+    anchors,
     layout,
     showKeyboard,
     showDetails,
     isDemoPlaying,
+    preparedDemo,
+    getDemoTimeMs,
     keyStates,
     activeStep,
     nextStep,
@@ -1663,12 +2147,11 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     handStyle,
     handOpacity,
     handScale,
+    fingerSpread,
     stageZoom,
     handsMode,
-    lhGesture: lhTarget?.gesture,
-    rhGesture: rhTarget?.gesture,
-    lhFinger: lhTarget?.finger,
-    rhFinger: rhTarget?.finger,
+    showLeft,
+    showRight,
     leftLabel: t('blindplay.handLeftShort'),
     rightLabel: t('blindplay.handRightShort'),
   };
@@ -1696,22 +2179,179 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
       const dt = Math.min(48, Math.max(1, now - lastTime));
       lastTime = now;
 
-      const targets = targetPoseRef.current;
       const params = drawParamsRef.current;
       const fullW = params.layout.svgWidth;
 
-      // 镜头追焦目标
-      const targetCamW =
-        params.stageZoom === 'focus' && params.showKeyboard
-          ? Math.min(fullW, (params.handsMode === 'both' ? 14 : 8.5) * WHITE_W)
-          : fullW;
+      const keepPollingDemo =
+        params.isDemoPlaying &&
+        params.preparedDemo !== null &&
+        params.getDemoTimeMs !== undefined;
+      const liveDemoTimeMs =
+        keepPollingDemo && params.getDemoTimeMs !== undefined
+          ? params.getDemoTimeMs()
+          : null;
+
+      let targets = targetPoseRef.current;
+      let baseKeyStates: ReadonlyMap<number, 'demo' | 'good' | 'bad'> = params.keyStates;
+      let demoFocusXs: readonly number[] | null = null;
+
+      if (liveDemoTimeMs !== null && params.preparedDemo !== null) {
+        const timeline = params.preparedDemo;
+        const entries = timeline.entries;
+        const frameIdx = findDemoFrameIndex(entries, liveDemoTimeMs);
+        if (frameIdx >= 0) {
+          const entry = entries[frameIdx]!;
+          const first = entries[0]!;
+          const last = entries[entries.length - 1]!;
+          const phase: DemoPhase =
+            liveDemoTimeMs < first.startMs - 8
+              ? 'preroll'
+              : liveDemoTimeMs > last.startMs + Math.max(120, last.durMs) + 80
+                ? 'post'
+                : 'active';
+
+          const prevCache = demoPoseCacheRef.current;
+          const cacheHit =
+            prevCache !== null &&
+            prevCache.timeline === timeline &&
+            prevCache.frameIdx === frameIdx &&
+            prevCache.phase === phase &&
+            prevCache.layout === params.layout &&
+            prevCache.handScale === params.handScale &&
+            prevCache.fingerSpread === params.fingerSpread &&
+            prevCache.showKeyboard === params.showKeyboard &&
+            prevCache.handsMode === params.handsMode;
+
+          if (!cacheHit) {
+            const demoPressed = phase === 'active';
+            const poseL = computeHandPose(
+              'L',
+              params.showLeft || timeline.hasLeft,
+              entry.lhTargets,
+              entry.nextLhTargets,
+              params.anchors,
+              params.layout,
+              params.handsMode,
+              params.showKeyboard,
+              demoPressed,
+              [],
+              null,
+              params.handScale,
+              params.fingerSpread,
+              false,
+            );
+            const poseR = computeHandPose(
+              'R',
+              params.showRight || timeline.hasRight,
+              entry.rhTargets,
+              entry.nextRhTargets,
+              params.anchors,
+              params.layout,
+              params.handsMode,
+              params.showKeyboard,
+              demoPressed,
+              [],
+              null,
+              params.handScale,
+              params.fingerSpread,
+              false,
+            );
+
+            const demoKeys = new Map<number, 'demo' | 'good' | 'bad'>();
+            const focusXs: number[] = [];
+            if (demoPressed) {
+              for (const midi of entry.activeMidis) {
+                demoKeys.set(midi, 'demo');
+                const slot = params.layout.byMidi.get(midi);
+                if (slot !== undefined) focusXs.push(slot.centerX);
+              }
+            } else {
+              for (const n of entry.rawNotes) {
+                const slot = params.layout.byMidi.get(n.midi);
+                if (slot !== undefined) focusXs.push(slot.centerX);
+              }
+            }
+
+            // 同键快速十六分音符重击颗粒感：新帧触发瞬间给新击键手指一个微抬起冲量，26ms 指数回弹即清晰展现触键动作
+            if (
+              !reduceMotion &&
+              demoPressed &&
+              (prevCache === null || prevCache.frameIdx !== frameIdx || prevCache.phase !== 'active')
+            ) {
+              const liftPx = 5.5 * params.handScale;
+              const curL = currentPoseRef.current.L;
+              const curR = currentPoseRef.current.R;
+              let mutatedL = false;
+              let mutatedR = false;
+              const nextTipsL = { ...curL.tips };
+              const nextTipsR = { ...curR.tips };
+              for (const struck of entry.rawNotes) {
+                if (struck.hand === 'L') {
+                  const tp = nextTipsL[struck.finger];
+                  nextTipsL[struck.finger] = { ...tp, y: Math.max(36, tp.y - liftPx) };
+                  mutatedL = true;
+                } else {
+                  const tp = nextTipsR[struck.finger];
+                  nextTipsR[struck.finger] = { ...tp, y: Math.max(36, tp.y - liftPx) };
+                  mutatedR = true;
+                }
+              }
+              if (mutatedL || mutatedR) {
+                currentPoseRef.current = {
+                  L: mutatedL ? { ...curL, tips: nextTipsL } : curL,
+                  R: mutatedR ? { ...curR, tips: nextTipsR } : curR,
+                };
+              }
+            }
+
+            demoPoseCacheRef.current = {
+              timeline,
+              frameIdx,
+              phase,
+              layout: params.layout,
+              handScale: params.handScale,
+              fingerSpread: params.fingerSpread,
+              showKeyboard: params.showKeyboard,
+              handsMode: params.handsMode,
+              poseL,
+              poseR,
+              keys: demoKeys,
+              focusXs,
+            };
+          }
+
+          const cached = demoPoseCacheRef.current!;
+          targets = { L: cached.poseL, R: cached.poseR };
+          baseKeyStates = cached.keys;
+          demoFocusXs = cached.focusXs;
+        }
+      }
+
+      // 镜头追焦目标（多指宽跨度和弦或双手伴奏超出单窗口时自动平滑拓宽视野）
+      const activeXs: number[] = [];
+      if (demoFocusXs !== null && demoFocusXs.length > 0) {
+        for (const x of demoFocusXs) activeXs.push(x);
+      } else if (params.showDetails && params.activeStep !== null && params.activeStep.notes.length > 0) {
+        for (const n of params.activeStep.notes) {
+          const cx = params.layout.byMidi.get(n.midi)?.centerX;
+          if (cx !== undefined) activeXs.push(cx);
+        }
+      }
+
       let focusCenterX = fullW / 2;
-      if (params.showDetails && params.activeStep !== null && params.activeStep.notes.length > 0) {
-        const xs = params.activeStep.notes
-          .map((n) => params.layout.byMidi.get(n.midi)?.centerX)
-          .filter((v): v is number => v !== undefined);
-        if (xs.length > 0) {
-          focusCenterX = xs.reduce((a, b) => a + b, 0) / xs.length;
+      let requiredSpanW = 0;
+      if (activeXs.length > 0) {
+        let minX = activeXs[0]!;
+        let maxX = activeXs[0]!;
+        let sumX = 0;
+        for (const x of activeXs) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          sumX += x;
+        }
+        focusCenterX = sumX / activeXs.length;
+        if (activeXs.length >= 2) {
+          requiredSpanW = maxX - minX + 5.5 * WHITE_W;
         }
       } else {
         const visXs: number[] = [];
@@ -1721,6 +2361,13 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
           focusCenterX = visXs.reduce((a, b) => a + b, 0) / visXs.length;
         }
       }
+
+      const bothVisible = targets.L.visible && targets.R.visible;
+      const baseFocusW = (params.handsMode === 'both' || bothVisible ? 14 : 8.5) * WHITE_W;
+      const targetCamW =
+        params.stageZoom === 'focus' && params.showKeyboard
+          ? Math.min(fullW, Math.max(baseFocusW, requiredSpanW))
+          : fullW;
       const targetCamX = Math.max(0, Math.min(fullW - targetCamW, focusCenterX - targetCamW / 2));
 
       if (reduceMotion) {
@@ -1729,7 +2376,8 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
         const camY = scale > 1 ? Math.max(0, Math.min(STAGE_H - STAGE_H / scale, 12)) : 0;
         cameraRef.current = { camX: targetCamX, camY, camW: targetCamW, scale };
       } else {
-        const alpha = 1 - Math.pow(0.001, dt / 170);
+        const tauMs = params.isDemoPlaying ? 26 : 42;
+        const alpha = 1 - Math.exp(-dt / tauMs);
         const nextL = interpolateHandPose(currentPoseRef.current.L, targets.L, alpha);
         const nextR = interpolateHandPose(currentPoseRef.current.R, targets.R, alpha);
         currentPoseRef.current =
@@ -1737,7 +2385,8 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
             ? { L: nextL.pose, R: nextR.pose }
             : targets;
 
-        const camAlpha = 1 - Math.pow(0.001, dt / 190);
+        const camTauMs = params.isDemoPlaying ? 105 : 85;
+        const camAlpha = 1 - Math.exp(-dt / camTauMs);
         const nextCamW = lerp(cameraRef.current.camW, targetCamW, camAlpha);
         const nextCamX = lerp(cameraRef.current.camX, targetCamX, camAlpha);
         const scale = fullW / nextCamW;
@@ -1773,19 +2422,25 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
             -cam.camY * dpr * cam.scale,
           );
 
-          const effectiveKeys = new Map(params.keyStates);
           const fl = flashSeqAtRef.current;
-          if (fl !== null && now > fl.expiresAt) {
-            if (params.matchedMidis.includes(fl.midi)) {
-              effectiveKeys.set(fl.midi, 'good');
-            } else if (
-              (params.isDemoPlaying || (!params.reviewMode && params.showKeyboard)) &&
-              params.activeStep?.notes.some((n) => n.midi === fl.midi) === true
-            ) {
-              effectiveKeys.set(fl.midi, 'demo');
-            } else {
-              effectiveKeys.delete(fl.midi);
+          let effectiveKeys: ReadonlyMap<number, 'demo' | 'good' | 'bad'> = baseKeyStates;
+          if (fl !== null) {
+            const copy = new Map(baseKeyStates);
+            if (now <= fl.expiresAt) {
+              copy.set(fl.midi, fl.ok ? 'good' : 'bad');
+            } else if (liveDemoTimeMs === null) {
+              if (params.matchedMidis.includes(fl.midi)) {
+                copy.set(fl.midi, 'good');
+              } else if (
+                (params.isDemoPlaying || (!params.reviewMode && params.showKeyboard)) &&
+                params.activeStep?.notes.some((n) => n.midi === fl.midi) === true
+              ) {
+                copy.set(fl.midi, 'demo');
+              } else {
+                copy.delete(fl.midi);
+              }
             }
+            effectiveKeys = copy;
           }
 
           if (params.showKeyboard) {
@@ -1801,7 +2456,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
             drawFrostedPadCanvas(ctx, fullW);
           }
 
-          if (params.showDetails && params.showKeyboard) {
+          if (params.showDetails && params.showKeyboard && !params.isDemoPlaying) {
             drawNextPreviewOverlay(
               ctx,
               params.layout,
@@ -1830,15 +2485,6 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
             }
           }
 
-          const lhGestures = new Map<Finger, FingerGesture>();
-          if (params.lhFinger !== undefined && params.lhGesture !== undefined) {
-            lhGestures.set(params.lhFinger, params.lhGesture);
-          }
-          const rhGestures = new Map<Finger, FingerGesture>();
-          if (params.rhFinger !== undefined && params.rhGesture !== undefined) {
-            rhGestures.set(params.rhFinger, params.rhGesture);
-          }
-
           drawRealisticHand(
             ctx,
             'L',
@@ -1848,7 +2494,6 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
             params.showDetails,
             params.isDemoPlaying,
             params.leftLabel,
-            lhGestures,
             params.handStyle,
             params.handOpacity,
             params.handScale,
@@ -1862,7 +2507,6 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
             params.showDetails,
             params.isDemoPlaying,
             params.rightLabel,
-            rhGestures,
             params.handStyle,
             params.handOpacity,
             params.handScale,
@@ -1891,7 +2535,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
       const flActive =
         flashSeqAtRef.current !== null && now <= flashSeqAtRef.current.expiresAt;
 
-      if (!reduceMotion && (hasWaiting || stillMoving || flActive)) {
+      if (keepPollingDemo || (!reduceMotion && (hasWaiting || stillMoving || flActive))) {
         rafId = window.requestAnimationFrame(renderFrame);
       }
     };
@@ -1914,13 +2558,14 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     };
   }, [activeLoopDeps]);
 
-  // 当目标姿态、闪键、材质或镜头参数变化时，仅在 RAF 处于休眠态时唤醒下一帧，绝不中途取消正在排队的 VSync 帧
+  // 当目标姿态、闪键、示范时间轴、材质或镜头参数变化时，仅在 RAF 处于休眠态时唤醒下一帧，绝不中途取消正在排队的 VSync 帧
   useEffect(() => {
     kickRafRef.current?.();
   }, [
     blindNextPreview,
     fingerSpread,
     flashKey,
+    getDemoTimeMs,
     handOpacity,
     handScale,
     handStyle,
@@ -1929,6 +2574,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     keyStates,
     layout,
     matchedMidis,
+    preparedDemo,
     reviewMode,
     showDetails,
     showKeyboard,
