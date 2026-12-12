@@ -165,44 +165,115 @@ interface TransitionResult {
   readonly gesture: FingerGesture;
 }
 
+interface FingerPairSpan {
+  readonly minComf: number;
+  readonly ideal: number;
+  readonly maxComf: number;
+  readonly maxPrac: number;
+  readonly stiffWeight: number;
+}
+
+/**
+ * 基于钢琴人体工学（Parncutt / Jacobs 10 对指间解剖跨度矩阵）的舒适与极限半音表：
+ * - 1-2 虎口张开最轻松（舒适至 5 半音、极限 7 半音）；
+ * - 3-4 与 4-5 肌腱牵连最紧（高僵硬权重，严惩强行扩指）。
+ */
+const PAIR_SPAN: Record<string, FingerPairSpan> = {
+  '1-2': { minComf: 1, ideal: 2, maxComf: 5, maxPrac: 7, stiffWeight: 0.7 },
+  '1-3': { minComf: 2, ideal: 4, maxComf: 7, maxPrac: 9, stiffWeight: 0.8 },
+  '1-4': { minComf: 3, ideal: 5, maxComf: 8, maxPrac: 10, stiffWeight: 0.9 },
+  '1-5': { minComf: 5, ideal: 7, maxComf: 10, maxPrac: 12, stiffWeight: 0.9 },
+  '2-3': { minComf: 1, ideal: 2, maxComf: 3, maxPrac: 5, stiffWeight: 1.0 },
+  '2-4': { minComf: 2, ideal: 4, maxComf: 5, maxPrac: 7, stiffWeight: 1.2 },
+  '2-5': { minComf: 4, ideal: 5, maxComf: 7, maxPrac: 9, stiffWeight: 1.1 },
+  '3-4': { minComf: 1, ideal: 2, maxComf: 2, maxPrac: 4, stiffWeight: 2.5 },
+  '3-5': { minComf: 2, ideal: 4, maxComf: 5, maxPrac: 6, stiffWeight: 1.5 },
+  '4-5': { minComf: 1, ideal: 2, maxComf: 3, maxPrac: 4, stiffWeight: 2.1 },
+};
+
+function pairSpanOf(f1: Finger, f2: Finger): FingerPairSpan {
+  const lo = Math.min(f1, f2);
+  const hi = Math.max(f1, f2);
+  return PAIR_SPAN[`${lo}-${hi}`] as FingerPairSpan;
+}
+
+/** 短指（大拇指 1 / 小指 5）落黑键的人体工学惩罚；长指（2/3/4）落黑键自然无罚分。 */
+function shortFingerBlackPenalty(finger: Finger, midi: number): number {
+  if (!isBlackMidi(midi)) return 0;
+  if (finger === 1) return 7;
+  if (finger === 5) return 4.5;
+  return 0;
+}
+
+/** 弱指轻微固有偏好成本：无明显跨度优势时，旋律优先交给更有力独立的 1-2-3 指。 */
+function fingerStrengthCost(finger: Finger): number {
+  if (finger === 4) return 0.45;
+  if (finger === 5) return 0.35;
+  return 0;
+}
+
 function evaluateTransition(
   hand: Hand,
   prevMidi: number,
   prevFinger: Finger,
   currMidi: number,
   currFinger: Finger,
+  prevDurBeats = 1,
 ): TransitionResult {
   const ds = currMidi - prevMidi;
   const df = hand === 'R' ? currFinger - prevFinger : prevFinger - currFinger;
-  const blackPenalty = currFinger === 1 && isBlackMidi(currMidi) ? 6 : 0;
+  const blackPenalty = shortFingerBlackPenalty(currFinger, currMidi);
+  const strength = fingerStrengthCost(currFinger);
 
   if (ds === 0) {
+    // 慢音同音保持同指；快节奏（<= 0.75 八分拍）同音鼓励轮指换指（如 3->2 / 2->1）防手腕僵硬
+    const isFastRepeat = prevDurBeats <= 0.75;
+    if (isFastRepeat) {
+      const repeatCost = df === 0 ? 2.2 : Math.abs(df) === 1 ? 0.35 : 1.1;
+      return {
+        cost: repeatCost + blackPenalty + strength,
+        gesture: isBlackMidi(currMidi) ? 'black' : 'home',
+      };
+    }
     return {
-      cost: (df === 0 ? 0 : 3) + blackPenalty,
+      cost: (df === 0 ? 0 : 2.6) + blackPenalty + strength * 0.5,
       gesture: isBlackMidi(currMidi) ? 'black' : 'home',
     };
   }
 
   const absDs = Math.abs(ds);
-  const absDf = Math.abs(df);
   const sameDir = (ds > 0 && df > 0) || (ds < 0 && df < 0);
 
   if (absDs > 12) {
-    return { cost: 18 + absDs + blackPenalty, gesture: 'stretch' };
+    return { cost: 16 + absDs * 0.6 + blackPenalty + strength, gesture: 'stretch' };
   }
 
   if (sameDir) {
-    const involvesThumb = prevFinger === 1 || currFinger === 1;
-    const maxReach = involvesThumb ? Math.min(12, 4 * absDf + 5) : 3 * absDf + 2;
-    if (absDs > maxReach) {
+    const span = pairSpanOf(prevFinger, currFinger);
+    if (absDs > span.maxPrac) {
       return { cost: FORBIDDEN_COST, gesture: 'stretch' };
     }
-    const ideal = 2 * absDf;
-    const dev = absDs - ideal;
-    const isStretch = absDs > ideal + 1;
+    let spanCost: number;
+    let isStretch = false;
+    if (absDs > span.maxComf) {
+      const over = absDs - span.maxComf;
+      spanCost = 3.2 + over * over * 2.6 * span.stiffWeight;
+      isStretch = true;
+    } else if (absDs < span.minComf) {
+      const under = span.minComf - absDs;
+      spanCost = 1.6 + under * under * 1.4 * span.stiffWeight;
+    } else {
+      const dev = absDs - span.ideal;
+      spanCost = dev * dev * 0.45 * span.stiffWeight;
+    }
+    // 3-4 / 4-5 指跨越白→黑键斜向伸缩额外加罚，避开肌腱别扭区
+    const blackStretchExtra =
+      isStretch && isBlackMidi(currMidi) !== isBlackMidi(prevMidi) && span.stiffWeight >= 2.0
+        ? 2.2
+        : 0;
     const gesture: FingerGesture = isStretch ? 'stretch' : isBlackMidi(currMidi) ? 'black' : 'home';
     return {
-      cost: dev * dev + (isStretch ? 1.5 : 0) + blackPenalty,
+      cost: spanCost + blackStretchExtra + blackPenalty + strength,
       gesture,
     };
   }
@@ -218,19 +289,76 @@ function evaluateTransition(
     return { cost: FORBIDDEN_COST, gesture: 'cross' };
   }
 
-  const crossBlackPenalty = currFinger === 1 && isBlackMidi(currMidi) ? 8 : 0;
+  // 拇指穿到黑键上极为别扭，严惩；白键向黑键 3/4 跨指相对顺手
+  const crossBlackPenalty =
+    currFinger === 1 && isBlackMidi(currMidi)
+      ? 10
+      : prevFinger === 1 && isBlackMidi(prevMidi)
+        ? 4
+        : 0;
+  // 2/3 指穿指比 4 指穿指更顺手
+  const finger4CrossExtra = prevFinger === 4 || currFinger === 4 ? 1.8 : 0;
   return {
-    cost: 8 + absDs + crossBlackPenalty,
+    cost: 7.2 + absDs * 0.9 + crossBlackPenalty + finger4CrossExtra + strength,
     gesture: 'cross',
   };
+}
+
+/** 二阶三音上下文代价：抑制「刚穿指就折返」、「4-5 弱指高频交替」并奖励「同把位稳态回落」。 */
+function trigramPenalty(
+  prev2Midi: number,
+  prev2Finger: Finger,
+  prevMidi: number,
+  prevFinger: Finger,
+  prevGesture: FingerGesture,
+  currMidi: number,
+  currFinger: Finger,
+): number {
+  let cost = 0;
+
+  // 1) 刚完成穿指/跨指后立刻反方向折返（极其反人体工学）
+  if (prevGesture === 'cross') {
+    const dir1 = Math.sign(prevMidi - prev2Midi);
+    const dir2 = Math.sign(currMidi - prevMidi);
+    if (dir1 !== 0 && dir2 === -dir1) {
+      cost += 22;
+    }
+  }
+
+  // 2) 弱指连续高频交替（4-5-4 / 5-4-5 颤音疲劳，3-4-3 轻度惩罚）
+  if (
+    (prev2Finger === 4 && prevFinger === 5 && currFinger === 4) ||
+    (prev2Finger === 5 && prevFinger === 4 && currFinger === 5)
+  ) {
+    cost += 3.8;
+  } else if (prev2Finger === 3 && prevFinger === 4 && currFinger === 3) {
+    cost += 1.2;
+  }
+
+  // 3) 把位锚定粘性：折返到 2 步前相同音高时保持相同手指（如 E-G-E-G 不飘把位）
+  if (prev2Midi === currMidi && prevMidi !== currMidi) {
+    cost += prev2Finger === currFinger ? -1.4 : 1.6;
+  }
+
+  return cost;
 }
 
 export interface FingeringSolveOptions {
   readonly pinnedFingers?: readonly (Finger | undefined)[];
   readonly phraseBreakIndices?: ReadonlySet<number>;
+  /** 每个音的时值（八分音符拍数），用于快节奏同音轮指与长音句内自然换把。 */
+  readonly durBeats?: readonly number[];
+  /** 每个音同时伴随的同手和弦额外音个数，便于提前为和弦手型留出手指。 */
+  readonly chordExtraCounts?: readonly number[];
 }
 
-/** 为单手旋律分配符合钢琴人体工学的指法序列（支持人工锁定指法与跨句自然呼吸衔接）。 */
+/**
+ * 为单手旋律分配符合钢琴人体工学的指法序列（v2 二阶 Viterbi 引擎）：
+ * - 10 对指间解剖跨度矩阵（严格区分 1-2 虎口与 3-4 / 4-5 弱指跨度）；
+ * - 短指（1 / 5）避黑键、长指（2 / 3 / 4）自然走黑键；
+ * - 二阶三音上下文（抑制穿指即折返、抑制 4-5 连续交替、奖励同音回落稳把位）；
+ * - 结合时值处理快音同音轮指、句内长音呼吸换把与和弦前瞻留指。
+ */
 export function assignSingleHandFingering(
   hand: Hand,
   midis: readonly number[],
@@ -243,6 +371,8 @@ export function assignSingleHandFingering(
   }
   const pinned = options?.pinnedFingers;
   const breaks = options?.phraseBreakIndices;
+  const durBeats = options?.durBeats;
+  const chordExtras = options?.chordExtraCounts;
 
   if (fiveFingerFixed) {
     return midis.map((midi, step) => {
@@ -253,103 +383,195 @@ export function assignSingleHandFingering(
   }
 
   const n = midis.length;
-  // dp[step][fingerIndex]
-  const dp: number[][] = Array.from({ length: n }, () => [0, 0, 0, 0, 0]);
-  const prevChoice: number[][] = Array.from({ length: n }, () => [-1, -1, -1, -1, -1]);
-  const gestures: FingerGesture[][] = Array.from({ length: n }, () => [
-    'home',
-    'home',
-    'home',
-    'home',
-    'home',
-  ]);
-
   const firstMidi = midis[0] as number;
   const firstIdeal = fiveFingerTarget(hand, firstMidi, rootMidi).finger;
   const firstPin = pinned?.[0];
-  for (let fi = 0; fi < 5; fi += 1) {
-    const finger = FINGERS[fi] as Finger;
-    if (firstPin !== undefined && finger !== firstPin) {
-      (dp[0] as number[])[fi] = FORBIDDEN_COST;
-    } else {
-      const thumbOnBlack = finger === 1 && isBlackMidi(firstMidi) ? 5 : 0;
-      (dp[0] as number[])[fi] = Math.abs(finger - firstIdeal) * 0.6 + thumbOnBlack;
+
+  const chordReserveCost = (step: number, finger: Finger): number => {
+    const extra = chordExtras?.[step] ?? 0;
+    if (extra <= 0) return 0;
+    return finger <= extra ? 8.5 : 0;
+  };
+
+  if (n === 1) {
+    let bestF: Finger = firstIdeal;
+    let bestC = Infinity;
+    for (const f of FINGERS) {
+      if (firstPin !== undefined && f !== firstPin) continue;
+      const c =
+        Math.abs(f - firstIdeal) * 0.6 +
+        shortFingerBlackPenalty(f, firstMidi) +
+        fingerStrengthCost(f) +
+        chordReserveCost(0, f);
+      if (c < bestC) {
+        bestC = c;
+        bestF = f;
+      }
     }
-    (gestures[0] as FingerGesture[])[fi] = isBlackMidi(firstMidi) ? 'black' : 'home';
+    return [
+      {
+        midi: firstMidi,
+        hand,
+        finger: bestF,
+        gesture: isBlackMidi(firstMidi) ? 'black' : 'home',
+      },
+    ];
   }
 
-  for (let step = 1; step < n; step += 1) {
+  const initCost: number[] = [0, 0, 0, 0, 0];
+  for (let fi = 0; fi < 5; fi += 1) {
+    const f = FINGERS[fi] as Finger;
+    if (firstPin !== undefined && f !== firstPin) {
+      initCost[fi] = FORBIDDEN_COST;
+    } else {
+      initCost[fi] =
+        Math.abs(f - firstIdeal) * 0.6 +
+        shortFingerBlackPenalty(f, firstMidi) +
+        fingerStrengthCost(f) +
+        chordReserveCost(0, f);
+    }
+  }
+
+  // 二阶 DP：dp[step][prevIdx * 5 + currIdx]（每步仅 25 个状态，全曲求解 < 1ms）
+  const dp: number[][] = Array.from({ length: n }, () => new Array<number>(25).fill(Infinity));
+  const prevPrevChoice: number[][] = Array.from({ length: n }, () => new Array<number>(25).fill(0));
+  const stepGestures: FingerGesture[][] = Array.from({ length: n }, () =>
+    new Array<FingerGesture>(25).fill('home'),
+  );
+
+  const midi1 = midis[1] as number;
+  const pin1 = pinned?.[1];
+  const break1 = breaks?.has(1) === true;
+  const prevDur0 = durBeats?.[0] ?? 1;
+  for (let prevIdx = 0; prevIdx < 5; prevIdx += 1) {
+    const prevFinger = FINGERS[prevIdx] as Finger;
+    for (let currIdx = 0; currIdx < 5; currIdx += 1) {
+      const currFinger = FINGERS[currIdx] as Finger;
+      const stateIdx = prevIdx * 5 + currIdx;
+      if (pin1 !== undefined && currFinger !== pin1) {
+        dp[1]![stateIdx] = FORBIDDEN_COST;
+        stepGestures[1]![stateIdx] = isBlackMidi(midi1) ? 'black' : 'home';
+        continue;
+      }
+      const tr = evaluateTransition(hand, firstMidi, prevFinger, midi1, currFinger, prevDur0);
+      let c = tr.cost;
+      let g = tr.gesture;
+      if ((break1 || prevDur0 >= 2.0) && midi1 !== firstMidi) {
+        const cap =
+          (break1 ? 4.5 : 5.6) + shortFingerBlackPenalty(currFinger, midi1) + fingerStrengthCost(currFinger);
+        if (c > cap) {
+          c = cap;
+          g = isBlackMidi(midi1) ? 'black' : 'home';
+        }
+      }
+      dp[1]![stateIdx] = (initCost[prevIdx] as number) + c + chordReserveCost(1, currFinger);
+      stepGestures[1]![stateIdx] = g;
+    }
+  }
+
+  for (let step = 2; step < n; step += 1) {
+    const prev2Midi = midis[step - 2] as number;
     const prevMidi = midis[step - 1] as number;
     const currMidi = midis[step] as number;
     const currPin = pinned?.[step];
     const isPhraseBreak = breaks?.has(step) === true;
-    const blackPenalty = isBlackMidi(currMidi) ? 6 : 0;
+    const prevDur = durBeats?.[step - 1] ?? 1;
+    const allowBreathReset = isPhraseBreak || prevDur >= 2.0;
 
-    for (let currIdx = 0; currIdx < 5; currIdx += 1) {
-      const currFinger = FINGERS[currIdx] as Finger;
-      if (currPin !== undefined && currFinger !== currPin) {
-        (dp[step] as number[])[currIdx] = FORBIDDEN_COST;
-        (prevChoice[step] as number[])[currIdx] = 0;
-        (gestures[step] as FingerGesture[])[currIdx] = isBlackMidi(currMidi) ? 'black' : 'home';
-        continue;
-      }
+    for (let prevIdx = 0; prevIdx < 5; prevIdx += 1) {
+      const prevFinger = FINGERS[prevIdx] as Finger;
+      for (let currIdx = 0; currIdx < 5; currIdx += 1) {
+        const currFinger = FINGERS[currIdx] as Finger;
+        const stateIdx = prevIdx * 5 + currIdx;
 
-      let bestCost = Infinity;
-      let bestPrev = 0;
-      let bestGesture: FingerGesture = 'home';
-      for (let prevIdx = 0; prevIdx < 5; prevIdx += 1) {
-        const prevFinger = FINGERS[prevIdx] as Finger;
-        const tr = evaluateTransition(hand, prevMidi, prevFinger, currMidi, currFinger);
-        let stepCost = tr.cost;
-        let stepGesture = tr.gesture;
-        // 乐句换气边界：同音保持同指维持最低代价 0，跳跃重摆手位封顶代价值以便自然呼吸换把
-        if (isPhraseBreak && currMidi !== prevMidi) {
-          const resetCap = 4.5 + (currFinger === 1 ? blackPenalty : 0);
-          if (stepCost > resetCap) {
-            stepCost = resetCap;
-            stepGesture = isBlackMidi(currMidi) ? 'black' : 'home';
+        if (currPin !== undefined && currFinger !== currPin) {
+          dp[step]![stateIdx] = FORBIDDEN_COST;
+          prevPrevChoice[step]![stateIdx] = 0;
+          stepGestures[step]![stateIdx] = isBlackMidi(currMidi) ? 'black' : 'home';
+          continue;
+        }
+
+        const tr = evaluateTransition(hand, prevMidi, prevFinger, currMidi, currFinger, prevDur);
+        let baseCost = tr.cost;
+        let baseGesture = tr.gesture;
+        if (allowBreathReset && currMidi !== prevMidi) {
+          const cap =
+            (isPhraseBreak ? 4.5 : 5.6) +
+            shortFingerBlackPenalty(currFinger, currMidi) +
+            fingerStrengthCost(currFinger);
+          if (baseCost > cap) {
+            baseCost = cap;
+            baseGesture = isBlackMidi(currMidi) ? 'black' : 'home';
           }
         }
-        const total = ((dp[step - 1] as number[])[prevIdx] as number) + stepCost;
-        if (total < bestCost) {
-          bestCost = total;
-          bestPrev = prevIdx;
-          bestGesture = stepGesture;
+        const reserve = chordReserveCost(step, currFinger);
+
+        let bestTotal = Infinity;
+        let bestPrev2 = 0;
+        for (let prev2Idx = 0; prev2Idx < 5; prev2Idx += 1) {
+          const prev2Finger = FINGERS[prev2Idx] as Finger;
+          const prevStateIdx = prev2Idx * 5 + prevIdx;
+          const prevDp = dp[step - 1]![prevStateIdx] as number;
+          const prevGest = stepGestures[step - 1]![prevStateIdx] as FingerGesture;
+          const tri = isPhraseBreak
+            ? 0
+            : trigramPenalty(
+                prev2Midi,
+                prev2Finger,
+                prevMidi,
+                prevFinger,
+                prevGest,
+                currMidi,
+                currFinger,
+              );
+          const total = prevDp + baseCost + reserve + tri;
+          if (total < bestTotal) {
+            bestTotal = total;
+            bestPrev2 = prev2Idx;
+          }
         }
+
+        dp[step]![stateIdx] = bestTotal;
+        prevPrevChoice[step]![stateIdx] = bestPrev2;
+        stepGestures[step]![stateIdx] = baseGesture;
       }
-      (dp[step] as number[])[currIdx] = bestCost;
-      (prevChoice[step] as number[])[currIdx] = bestPrev;
-      (gestures[step] as FingerGesture[])[currIdx] = bestGesture;
     }
   }
 
-  let bestFinalIdx = 0;
+  let bestState = 0;
   let bestFinalCost = Infinity;
   const lastRow = dp[n - 1] as number[];
-  for (let fi = 0; fi < 5; fi += 1) {
-    const cost = lastRow[fi] as number;
-    if (cost < bestFinalCost) {
-      bestFinalCost = cost;
-      bestFinalIdx = fi;
+  for (let s = 0; s < 25; s += 1) {
+    const c = lastRow[s] as number;
+    if (c < bestFinalCost) {
+      bestFinalCost = c;
+      bestState = s;
     }
   }
 
   const chosenIndices = new Array<number>(n).fill(0);
-  let cursorIdx = bestFinalIdx;
-  for (let step = n - 1; step >= 0; step -= 1) {
-    chosenIndices[step] = cursorIdx;
-    cursorIdx = (prevChoice[step] as number[])[cursorIdx] ?? 0;
-  }
+  const chosenGestures = new Array<FingerGesture>(n).fill('home');
+  let prevIdx = Math.floor(bestState / 5);
+  let currIdx = bestState % 5;
+  chosenIndices[n - 1] = currIdx;
+  chosenGestures[n - 1] = stepGestures[n - 1]![bestState] as FingerGesture;
 
-  return midis.map((midi, step) => {
-    const fi = chosenIndices[step] as number;
-    return {
-      midi,
-      hand,
-      finger: FINGERS[fi] as Finger,
-      gesture: (gestures[step] as FingerGesture[])[fi] as FingerGesture,
-    };
-  });
+  for (let step = n - 1; step >= 2; step -= 1) {
+    const prev2Idx = prevPrevChoice[step]![prevIdx * 5 + currIdx] as number;
+    chosenIndices[step - 1] = prevIdx;
+    chosenGestures[step - 1] = stepGestures[step - 1]![prev2Idx * 5 + prevIdx] as FingerGesture;
+    currIdx = prevIdx;
+    prevIdx = prev2Idx;
+  }
+  chosenIndices[0] = prevIdx;
+  chosenGestures[0] = isBlackMidi(firstMidi) ? 'black' : 'home';
+
+  return midis.map((midi, step) => ({
+    midi,
+    hand,
+    finger: FINGERS[chosenIndices[step] as number] as Finger,
+    gesture: chosenGestures[step] as FingerGesture,
+  }));
 }
 
 /** 每种盲弹模式推荐的手位基准音（保证教学梯度：白键→黑键→扩指→双手）。 */
@@ -729,10 +951,14 @@ function solvePieceSequence(
 
   const lhMidis: number[] = [];
   const lhPinned: (Finger | undefined)[] = [];
+  const lhDurs: number[] = [];
+  const lhChordCounts: number[] = [];
   const lhBreaks = new Set<number>();
 
   const rhMidis: number[] = [];
   const rhPinned: (Finger | undefined)[] = [];
+  const rhDurs: number[] = [];
+  const rhChordCounts: number[] = [];
   const rhBreaks = new Set<number>();
 
   interface StepSlotRef {
@@ -761,11 +987,15 @@ function solvePieceSequence(
         lhIdx = lhMidis.length;
         lhMidis.push(clampToPianoStage(effectiveKeyRoot + step.lh));
         lhPinned.push(step.lhFinger);
+        lhDurs.push(step.durBeats);
+        lhChordCounts.push(step.lhExtra?.length ?? 0);
       }
       if (step.rh !== undefined) {
         rhIdx = rhMidis.length;
         rhMidis.push(clampToPianoStage(effectiveKeyRoot + step.rh));
         rhPinned.push(step.rhFinger);
+        rhDurs.push(step.durBeats);
+        rhChordCounts.push(step.rhExtra?.length ?? 0);
       }
       slotRefs.push({
         ...(lhIdx === undefined ? {} : { lhIdx }),
@@ -804,10 +1034,14 @@ function solvePieceSequence(
   const lhTargets = assignSingleHandFingering('L', lhMidis, lhRoot, false, {
     pinnedFingers: lhPinned,
     phraseBreakIndices: lhBreaks,
+    durBeats: lhDurs,
+    chordExtraCounts: lhChordCounts,
   });
   const rhTargets = assignSingleHandFingering('R', rhMidis, rhRoot, false, {
     pinnedFingers: rhPinned,
     phraseBreakIndices: rhBreaks,
+    durBeats: rhDurs,
+    chordExtraCounts: rhChordCounts,
   });
 
   const baseSteps: BlindStep[] = slotRefs.map((ref) => {

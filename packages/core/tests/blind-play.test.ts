@@ -596,3 +596,89 @@ describe('真实曲谱库（《青花瓷》全部 10 套编配：分句与全曲
     expect(() => planFullSong('unknown-piece')).toThrow(/unknown-piece/);
   });
 });
+
+describe('人体工学指法引擎 v2（10 对解剖跨度、短指避黑、二阶防折返与轮指）', () => {
+  it('右手 C 大调完整八度音阶自动给出经典穿指指法（1-2-3-1-2-3-4-5 或等效无 3-4 硬拉）', () => {
+    const scale = [60, 62, 64, 65, 67, 69, 71, 72];
+    const res = assignSingleHandFingering('R', scale, 60, false);
+    const fingers = res.map((r) => r.finger);
+    expect(fingers).toEqual([1, 2, 3, 1, 2, 3, 4, 5]);
+  });
+
+  it('连续黑键（F#4-G#4-A#4）优先交给长指 2-3-4，不强迫短指 1 或 5 落黑键', () => {
+    const blacks = [66, 68, 70];
+    const res = assignSingleHandFingering('R', blacks, 64, false);
+    const fingers = res.map((r) => r.finger);
+    expect(fingers).toEqual([2, 3, 4]);
+    expect(fingers).not.toContain(1);
+    expect(fingers).not.toContain(5);
+  });
+
+  it('严禁 3-4 指强行硬拉纯四度（5 半音）以上跨度', () => {
+    // 60(C)-64(E)-67(G)-72(C5)：绝不该用 3->4 硬拉 G->C5
+    const leap = [60, 64, 67, 72];
+    const res = assignSingleHandFingering('R', leap, 60, false);
+    for (let i = 1; i < res.length; i += 1) {
+      const prev = res[i - 1]!;
+      const curr = res[i]!;
+      const pair = [Math.min(prev.finger, curr.finger), Math.max(prev.finger, curr.finger)].join('-');
+      if (pair === '3-4') {
+        expect(Math.abs(curr.midi - prev.midi)).toBeLessThanOrEqual(4);
+      }
+    }
+  });
+
+  it('两音来回反复（E4-F4-E4-F4-E4）保持稳把位，不飘指、不滥用 4-5 弱指交替', () => {
+    const osc = [64, 65, 64, 65, 64];
+    const res = assignSingleHandFingering('R', osc, 60, false);
+    // 2 步前相同音保持同一手指
+    expect(res[0]!.finger).toBe(res[2]!.finger);
+    expect(res[2]!.finger).toBe(res[4]!.finger);
+    expect(res[1]!.finger).toBe(res[3]!.finger);
+    // 绝不落在 4-5 弱指交替上
+    const used = new Set(res.map((r) => r.finger));
+    expect(used.has(4) && used.has(5)).toBe(false);
+  });
+
+  it('快节奏同音反复（<= 0.75 拍）鼓励轮指换指，慢音同音反复保持同指', () => {
+    const repeated = [67, 67, 67, 67];
+    const fast = assignSingleHandFingering('R', repeated, 60, false, {
+      durBeats: [0.5, 0.5, 0.5, 0.5],
+    });
+    const slow = assignSingleHandFingering('R', repeated, 60, false, {
+      durBeats: [2, 2, 2, 2],
+    });
+    expect(new Set(fast.map((r) => r.finger)).size).toBeGreaterThanOrEqual(2);
+    expect(new Set(slow.map((r) => r.finger)).size).toBe(1);
+  });
+
+  it('全部 19 套内置曲谱在 v2 引擎下零刚穿指即折返，且所有指法合法', () => {
+    for (const pieceId of Object.keys(BLIND_PIECES)) {
+      const full = planFullSong(pieceId);
+      const segStarts = new Set(full.segments.map((s) => s.startStep));
+      let prevR: { midi: number; finger: number; gesture: string } | null = null;
+      let prev2RMidi: number | null = null;
+      for (let sIdx = 0; sIdx < full.steps.length; sIdx += 1) {
+        if (segStarts.has(sIdx)) {
+          prevR = null;
+          prev2RMidi = null;
+        }
+        const step = full.steps[sIdx]!;
+        const rh = step.notes.find((n) => n.hand === 'R');
+        if (rh !== undefined) {
+          expect([1, 2, 3, 4, 5]).toContain(rh.finger);
+          if (prevR !== null && prev2RMidi !== null && prevR.gesture === 'cross') {
+            const d1 = Math.sign(prevR.midi - prev2RMidi);
+            const d2 = Math.sign(rh.midi - prevR.midi);
+            expect(
+              d1 !== 0 && d2 === -d1,
+              `${pieceId}#${sIdx}: ${prev2RMidi}->${prevR.midi}(${prevR.finger},cross)->${rh.midi}(${rh.finger})`,
+            ).toBe(false);
+          }
+          prev2RMidi = prevR?.midi ?? null;
+          prevR = { midi: rh.midi, finger: rh.finger, gesture: rh.gesture };
+        }
+      }
+    }
+  });
+});

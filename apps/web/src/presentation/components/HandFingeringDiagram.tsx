@@ -348,21 +348,32 @@ function computeHandPose(
   fingerSpread: number,
 ): HandPose {
   const slotOffsets = hand === 'R' ? SLOT_WHITE_OFFSET_R : SLOT_WHITE_OFFSET_L;
-  let centerWhite = defaultRestCenterWhite(hand, anchors, layout, handsMode, showKeys);
+  const restCenterWhite = defaultRestCenterWhite(hand, anchors, layout, handsMode, showKeys);
+  let centerWhite = restCenterWhite;
   let palmY = 278;
 
   const targetSlot = target !== undefined ? layout.byMidi.get(target.midi) : undefined;
   const neighborSlot = neighbor !== undefined ? layout.byMidi.get(neighbor.midi) : undefined;
 
   if (showKeys && target !== undefined && targetSlot !== undefined) {
-    const lean = slotOffsets[target.finger] * 0.08;
-    centerWhite = targetSlot.whitePos - slotOffsets[target.finger] * handScale * fingerSpread + lean;
+    const lean = slotOffsets[target.finger] * 0.06;
+    const rawCenter =
+      targetSlot.whitePos - slotOffsets[target.finger] * handScale * fingerSpread + lean;
+    // 把位「以静制动」：目标音仍在当前五指舒适圈内且非穿指/大跨时，手掌稳住减少左右晃动
+    const inHomePocket =
+      target.gesture !== 'cross' &&
+      target.gesture !== 'stretch' &&
+      Math.abs(rawCenter - restCenterWhite) <= 1.15;
+    centerWhite = inHomePocket ? restCenterWhite * 0.62 + rawCenter * 0.38 : rawCenter;
+
     const contactY = targetSlot.isBlack
-      ? KEY_TOP + 88
+      ? KEY_TOP + 86
       : WHITE_CONTACT_Y[target.finger];
-    palmY = contactY - REST_DY_FROM_PALM[target.finger] * handScale;
+    // 黑键手腕自然推进（In-and-Out），避免硬拉单根手指
+    const blackWristIn = targetSlot.isBlack ? -14 * handScale : 0;
+    palmY = contactY - REST_DY_FROM_PALM[target.finger] * handScale + blackWristIn;
   } else if (!showKeys && target !== undefined) {
-    palmY = target.gesture === 'black' ? 250 : 278;
+    palmY = target.gesture === 'black' ? 246 : 278;
   }
 
   const marginX = WHITE_W * 2.0 * handScale;
@@ -370,7 +381,7 @@ function computeHandPose(
     marginX,
     Math.min(layout.svgWidth - marginX, centerWhite * WHITE_W),
   );
-  palmY = Math.max(206, Math.min(STAGE_H - 96 * handScale, palmY));
+  palmY = Math.max(202, Math.min(STAGE_H - 96 * handScale, palmY));
 
   const tips = {} as Record<Finger, FingerTipPose>;
   for (const f of FINGERS) {
@@ -388,7 +399,7 @@ function computeHandPose(
 
     if (showKeys && isTarget && target !== undefined && targetSlot !== undefined) {
       tipX = targetSlot.centerX;
-      tipY = targetSlot.isBlack ? KEY_TOP + 88 : WHITE_CONTACT_Y[f];
+      tipY = targetSlot.isBlack ? KEY_TOP + 86 : WHITE_CONTACT_Y[f];
     } else if (showKeys && !isTarget) {
       if (
         neighbor !== undefined &&
@@ -397,17 +408,22 @@ function computeHandPose(
         targetSlot !== undefined &&
         Math.abs(neighborSlot.whitePos - targetSlot.whitePos) <= 5.5
       ) {
-        tipX = tipX + (neighborSlot.centerX - tipX) * 0.38;
-        if (neighborSlot.isBlack) {
-          tipY -= 14 * handScale;
-        }
+        // 下一指提前微抬预备并滑向下一键（Anticipation）
+        tipX = tipX + (neighborSlot.centerX - tipX) * 0.45;
+        tipY -= (neighborSlot.isBlack ? 18 : 6) * handScale;
       } else if (target !== undefined) {
         if (target.gesture === 'stretch') {
           const sign = f > target.finger ? (hand === 'R' ? 1 : -1) : hand === 'R' ? -1 : 1;
           tipX += sign * WHITE_W * 0.16 * handScale;
-        } else if (target.gesture === 'cross' && f === 1) {
-          tipX += (hand === 'R' ? WHITE_W * 0.35 : -WHITE_W * 0.35) * handScale;
-          tipY += 8 * handScale;
+        } else if (target.gesture === 'cross') {
+          if (f === 1) {
+            // 穿指时大拇指往掌心底侧钻入
+            tipX += (hand === 'R' ? WHITE_W * 0.44 : -WHITE_W * 0.44) * handScale;
+            tipY += 12 * handScale;
+          } else if (target.finger === 1 && (f === 2 || f === 3)) {
+            // 1 指钻掌底时，2/3 指轻微拱起让出下方空间
+            tipY -= 7 * handScale;
+          }
         }
       }
     }
@@ -432,11 +448,19 @@ function computeHandPose(
     };
   }
 
+  // 手腕自然随黑键/穿指轻微旋转引导，符合真实钢琴手腕带指发力
+  const wristCrossSwing =
+    target?.gesture === 'cross' ? (hand === 'R' ? 14 : -14) * handScale : 0;
+  const wristBlackLead =
+    showKeys && targetSlot !== undefined && targetSlot.isBlack
+      ? (targetSlot.centerX - palmX) * 0.14
+      : 0;
+
   return {
     visible,
     palmX,
     palmY,
-    wristX: palmX + (hand === 'R' ? 8 : -8) * handScale,
+    wristX: palmX + (hand === 'R' ? 8 : -8) * handScale + wristCrossSwing + wristBlackLead,
     wristY: Math.min(STAGE_H - 42, palmY + 76 * handScale),
     tips,
   };
