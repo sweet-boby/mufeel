@@ -16,6 +16,15 @@ import './styles/pitch-course.css';
 Progress.load();
 pianoEngine.setVolume(Progress.getState().settings.volume);
 
+// 全站第一次点击或按键时静默解锁并预加载钢琴采样，从主页/模块页进任何关卡都免再点「开始」。
+const warmAudioOnce = (): void => {
+  window.removeEventListener('pointerdown', warmAudioOnce, true);
+  window.removeEventListener('keydown', warmAudioOnce, true);
+  pianoEngine.warmup();
+};
+window.addEventListener('pointerdown', warmAudioOnce, { capture: true, passive: true });
+window.addEventListener('keydown', warmAudioOnce, { capture: true, passive: true });
+
 const container = document.getElementById('root');
 if (container === null) {
   throw new Error('找不到 #root 挂载点');

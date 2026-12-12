@@ -330,8 +330,8 @@ export function useSession(cfg: SessionConfig): Session {
   const t = useT();
   const [state, dispatch] = useReducer(reducer, initialState);
   const [audioReady, setAudioReady] = useState(() => pianoEngine.isReady());
-  const [loadProgress, setLoadProgress] = useState(() => (pianoEngine.isReady() ? 1 : 0));
-  const [started, setStarted] = useState(false);
+  const [loadProgress, setLoadProgress] = useState(() => pianoEngine.progress);
+  const [started, setStarted] = useState(() => pianoEngine.hasGesture());
   const autoTimer = useRef<number | null>(null);
   const autoLeadTimerRef = useRef<number | null>(null);
   const prevFollowSegRef = useRef<{ q: Question | null; segIdx: number }>({ q: null, segIdx: 0 });
@@ -481,6 +481,34 @@ export function useSession(cfg: SessionConfig): Session {
     },
     [state.playing, state.q, stopPlayback],
   );
+
+  // 若已在页面交互（warmup）或刚点击「开始」，自动接管采样加载；已就绪时直接跳过加载页。
+  useEffect(() => {
+    if (!started || audioReady) {
+      return;
+    }
+    pianoEngine.unlock();
+    if (pianoEngine.isReady()) {
+      setAudioReady(true);
+      return;
+    }
+    let cancelled = false;
+    void pianoEngine
+      .load((ratio) => {
+        if (!cancelled) {
+          setLoadProgress(ratio);
+        }
+      })
+      .then(() => {
+        if (!cancelled) {
+          setAudioReady(true);
+        }
+      })
+      .catch((error: unknown) => console.warn('yuegan: 采样加载失败', error));
+    return () => {
+      cancelled = true;
+    };
+  }, [audioReady, started]);
 
   // 音频就绪且用户点过「开始」之后，才出第一题并自动播放。
   useEffect(() => {
@@ -1198,15 +1226,8 @@ export function useSession(cfg: SessionConfig): Session {
     loadProgress,
     started,
     start: () => {
+      pianoEngine.unlock();
       setStarted(true);
-      if (pianoEngine.isReady()) {
-        setAudioReady(true);
-        return;
-      }
-      void pianoEngine
-        .load(setLoadProgress)
-        .then(() => setAudioReady(true))
-        .catch((error: unknown) => console.warn('yuegan: 采样加载失败', error));
     },
     play,
     replayDisabled: state.playing || (replaysLeft !== null && replaysLeft <= 0 && !state.answered),

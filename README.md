@@ -18,8 +18,8 @@ pnpm dev
 
 `pnpm dev` 在 http://localhost:5173 启动 Vite（`server.port` 5173，不自动打开浏览器）。
 
-进入练习页后点一下「开始」，才会加载 `apps/web/public/samples/piano/` 下全部 28 个钢琴采样（约 1.8 MB），
-之后不再加载；采样随仓库打包，运行时不访问外网。PWA 的 Service Worker 会在首次访问后缓存应用壳与采样，
+全站首次用户点击或按键时会自动解锁音频并在后台加载 `apps/web/public/samples/piano/` 下全部 28 个钢琴采样（约 1.8 MB），
+之后任意切换模块与关卡均无需重复加载或再点「开始」（仅直接冷刷新练习页直链时需轻点一次激活音频）；采样随仓库打包，运行时不访问外网。PWA 的 Service Worker 会在首次访问后缓存应用壳与采样，
 断网也能继续练。
 
 ## 仓库结构

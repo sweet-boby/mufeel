@@ -14,6 +14,9 @@ import { loadPianoSamples, type PianoSamples } from './piano-samples';
 export class PianoEngine {
   #samples: PianoSamples | null = null;
   #loading: Promise<PianoSamples> | null = null;
+  #progressListeners = new Set<(ratio: number) => void>();
+  #lastProgress = 0;
+  #gestureActivated = false;
   #master: GainNode | null = null;
   #volume = 0.9;
   #active: AudioBufferSourceNode[] = [];
@@ -26,6 +29,25 @@ export class PianoEngine {
 
   isReady(): boolean {
     return this.#samples !== null;
+  }
+
+  hasGesture(): boolean {
+    return this.#gestureActivated || this.#samples !== null || this.#loading !== null;
+  }
+
+  get progress(): number {
+    return this.#samples !== null ? 1 : this.#lastProgress;
+  }
+
+  /** 首次用户交互时静默预热音频上下文与钢琴采样，避免切关反复弹出「点一下开始」。 */
+  warmup(): void {
+    this.#gestureActivated = true;
+    this.unlock();
+    if (this.#samples === null && this.#loading === null) {
+      void this.load().catch((error: unknown) => {
+        console.warn('yuegan: 采样预热失败', error);
+      });
+    }
   }
 
   /** 总音量（设置页的音量滑杆）。 */
@@ -46,15 +68,41 @@ export class PianoEngine {
 
   /** 加载采样。必须由用户手势触发（iOS 的 AudioContext 策略）。 */
   async load(onProgress?: (ratio: number) => void): Promise<void> {
+    this.#gestureActivated = true;
     if (this.#samples !== null) {
+      this.#lastProgress = 1;
       onProgress?.(1);
+      this.unlock();
       return;
     }
-    this.#loading ??= loadPianoSamples({
-      ...(this.options.baseUrl === undefined ? {} : { baseUrl: this.options.baseUrl }),
-      ...(onProgress === undefined ? {} : { onProgress }),
-    });
-    this.#samples = await this.#loading;
+    if (onProgress !== undefined) {
+      this.#progressListeners.add(onProgress);
+      if (this.#lastProgress > 0) {
+        onProgress(this.#lastProgress);
+      }
+    }
+    if (this.#loading === null) {
+      this.#loading = loadPianoSamples({
+        ...(this.options.baseUrl === undefined ? {} : { baseUrl: this.options.baseUrl }),
+        onProgress: (ratio) => {
+          this.#lastProgress = ratio;
+          for (const listener of this.#progressListeners) {
+            listener(ratio);
+          }
+        },
+      });
+    }
+    try {
+      this.#samples = await this.#loading;
+    } catch (error) {
+      this.#loading = null;
+      throw error;
+    } finally {
+      if (onProgress !== undefined) {
+        this.#progressListeners.delete(onProgress);
+      }
+    }
+    this.#lastProgress = 1;
     if (this.#master === null) {
       this.#master = this.#samples.context.createGain();
       this.#master.gain.value = this.#volume;
