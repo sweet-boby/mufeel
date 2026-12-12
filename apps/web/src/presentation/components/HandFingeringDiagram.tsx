@@ -10,7 +10,15 @@
  *   5. Canvas 原生世界坐标反算点击与悬停高亮，fit / focus 任意缩放下都 100% 精准。
  */
 
-import { useEffect, useMemo, useRef, useState, type JSX, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   isBlackMidi,
   type BlindGuidanceTier,
@@ -559,14 +567,221 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+function drawSingleWhiteKey(
+  ctx: CanvasRenderingContext2D,
+  slot: KeySlot,
+  state: 'demo' | 'good' | 'bad' | null,
+  isHover: boolean,
+): void {
+  const pressed = state !== null;
+  const sink = pressed ? 4 : 0;
+  const kx = slot.x + 1;
+  const kw = slot.width - 2;
+  const ky = KEY_TOP + sink;
+  const kh = WHITE_H - sink;
+
+  ctx.fillStyle =
+    state === 'good'
+      ? '#2d9d74'
+      : state === 'bad'
+        ? '#b84040'
+        : state === 'demo'
+          ? '#1d9e8e'
+          : '#9ea8bc';
+  drawRoundedRect(ctx, kx, ky + kh - 6, kw, LIP_H + 6 - sink * 0.5, 5);
+  ctx.fill();
+
+  const wGrad = ctx.createLinearGradient(kx, ky, kx, ky + kh);
+  if (state === 'good') {
+    wGrad.addColorStop(0, '#c6f7e4');
+    wGrad.addColorStop(1, '#79dfba');
+  } else if (state === 'bad') {
+    wGrad.addColorStop(0, '#ffd4d4');
+    wGrad.addColorStop(1, '#f49595');
+  } else if (state === 'demo') {
+    wGrad.addColorStop(0, '#b9f5ee');
+    wGrad.addColorStop(1, '#68dcd0');
+  } else if (isHover) {
+    wGrad.addColorStop(0, '#e8eef9');
+    wGrad.addColorStop(1, '#cfd9ec');
+  } else {
+    wGrad.addColorStop(0, '#f5f6fa');
+    wGrad.addColorStop(0.84, '#e9ecf4');
+    wGrad.addColorStop(1, '#d8dee9');
+  }
+  ctx.fillStyle = wGrad;
+  drawRoundedRect(ctx, kx, ky, kw, kh, 5);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(15, 20, 32, 0.44)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  const topShadow = ctx.createLinearGradient(0, ky, 0, ky + 18);
+  topShadow.addColorStop(0, 'rgba(0, 0, 0, 0.25)');
+  topShadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = topShadow;
+  ctx.fillRect(kx + 1, ky, kw - 2, 18);
+
+  if (slot.midi === 60) {
+    ctx.fillStyle = 'rgba(71, 85, 105, 0.65)';
+    ctx.beginPath();
+    ctx.arc(slot.centerX, ky + kh - 13, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawSingleBlackKey(
+  ctx: CanvasRenderingContext2D,
+  slot: KeySlot,
+  state: 'demo' | 'good' | 'bad' | null,
+  isHover: boolean,
+): void {
+  const pressed = state !== null;
+  const sink = pressed ? 3 : 0;
+  const bx = slot.x;
+  const by = KEY_TOP + sink * 0.6;
+  const bw = slot.width;
+  const bh = BLACK_H - sink * 0.6;
+
+  ctx.fillStyle = pressed ? 'rgba(6, 9, 16, 0.28)' : 'rgba(6, 9, 16, 0.42)';
+  drawRoundedRect(ctx, bx - 1.5, by + 3, bw + 4, bh + 4, 4);
+  ctx.fill();
+
+  const baseGrad = ctx.createLinearGradient(bx, by, bx, by + bh);
+  if (state === 'good') {
+    baseGrad.addColorStop(0, '#1e8c63');
+    baseGrad.addColorStop(1, '#125c40');
+  } else if (state === 'bad') {
+    baseGrad.addColorStop(0, '#c83535');
+    baseGrad.addColorStop(1, '#7f1d1d');
+  } else if (state === 'demo') {
+    baseGrad.addColorStop(0, '#1e9a8d');
+    baseGrad.addColorStop(1, '#105f58');
+  } else if (isHover) {
+    baseGrad.addColorStop(0, '#3a4358');
+    baseGrad.addColorStop(1, '#1a202f');
+  } else {
+    baseGrad.addColorStop(0, '#2a303f');
+    baseGrad.addColorStop(0.75, '#131722');
+    baseGrad.addColorStop(1, '#090b10');
+  }
+  ctx.fillStyle = baseGrad;
+  drawRoundedRect(ctx, bx, by, bw, bh, 4);
+  ctx.fill();
+
+  const topFaceGrad = ctx.createLinearGradient(bx + 3, by + 2, bx + 3, by + bh - 12);
+  if (state === null) {
+    topFaceGrad.addColorStop(0, isHover ? '#4c566e' : '#3a4254');
+    topFaceGrad.addColorStop(0.9, '#1c222e');
+    topFaceGrad.addColorStop(1, '#2b3242');
+  } else {
+    topFaceGrad.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+    topFaceGrad.addColorStop(1, 'rgba(255, 255, 255, 0.04)');
+  }
+  ctx.fillStyle = topFaceGrad;
+  drawRoundedRect(ctx, bx + 3.5, by + 2, bw - 7, bh - 12, 2.5);
+  ctx.fill();
+}
+
+const KB_CACHE_H = KEY_TOP + WHITE_H + LIP_H + 8;
+
+interface CachedKeyboardLayer {
+  readonly layout: KeyboardLayout;
+  readonly dpr: number;
+  readonly canvas: HTMLCanvasElement;
+}
+
+/** 离屏缓存静态未按下琴键底图：每帧仅 1 次 GPU 贴图 + 仅局部重绘激活琴键，消除每帧 50+ 渐变对象分配开销。 */
+function getOrBuildBaseKeyboardLayer(
+  layout: KeyboardLayout,
+  dpr: number,
+  cacheRef: { current: CachedKeyboardLayer | null },
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const cur = cacheRef.current;
+  if (cur !== null && cur.layout === layout && cur.dpr === dpr) {
+    return cur.canvas;
+  }
+  const off = document.createElement('canvas');
+  off.width = Math.max(1, Math.round(layout.svgWidth * dpr));
+  off.height = Math.max(1, Math.round(KB_CACHE_H * dpr));
+  const octx = off.getContext('2d');
+  if (octx === null) return null;
+  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const width = layout.svgWidth;
+  const railGrad = octx.createLinearGradient(0, 0, 0, FELT_H);
+  railGrad.addColorStop(0, '#0f131c');
+  railGrad.addColorStop(0.76, '#1a2030');
+  railGrad.addColorStop(1, '#581c28');
+  octx.fillStyle = railGrad;
+  drawRoundedRect(octx, 0, 0, width, FELT_H + 6, 8);
+  octx.fill();
+
+  octx.fillStyle = '#7f2433';
+  octx.fillRect(0, FELT_H - 3, width, 3);
+
+  for (const slot of layout.whites) {
+    drawSingleWhiteKey(octx, slot, null, false);
+  }
+  for (const slot of layout.blacks) {
+    drawSingleBlackKey(octx, slot, null, false);
+  }
+
+  cacheRef.current = { layout, dpr, canvas: off };
+  return off;
+}
+
 function drawKeyboardCanvas(
   ctx: CanvasRenderingContext2D,
   layout: KeyboardLayout,
   keyStates: ReadonlyMap<number, 'demo' | 'good' | 'bad'>,
   hoverMidi: number | null,
+  dpr: number,
+  cacheRef: { current: CachedKeyboardLayer | null },
 ): void {
-  const width = layout.svgWidth;
+  const baseCanvas = getOrBuildBaseKeyboardLayer(layout, dpr, cacheRef);
+  if (baseCanvas !== null) {
+    ctx.drawImage(baseCanvas, 0, 0, layout.svgWidth, KB_CACHE_H);
+    if (keyStates.size === 0 && hoverMidi === null) {
+      return;
+    }
+    const dirtyBlackMidis = new Set<number>();
+    for (const [midi, state] of keyStates) {
+      const slot = layout.byMidi.get(midi);
+      if (slot === undefined) continue;
+      if (!slot.isBlack) {
+        drawSingleWhiteKey(ctx, slot, state, false);
+        dirtyBlackMidis.add(midi - 1);
+        dirtyBlackMidis.add(midi + 1);
+      } else {
+        dirtyBlackMidis.add(midi);
+      }
+    }
+    if (hoverMidi !== null && !keyStates.has(hoverMidi)) {
+      const hSlot = layout.byMidi.get(hoverMidi);
+      if (hSlot !== undefined) {
+        if (!hSlot.isBlack) {
+          drawSingleWhiteKey(ctx, hSlot, null, true);
+          dirtyBlackMidis.add(hoverMidi - 1);
+          dirtyBlackMidis.add(hoverMidi + 1);
+        } else {
+          dirtyBlackMidis.add(hoverMidi);
+        }
+      }
+    }
+    for (const bMidi of dirtyBlackMidis) {
+      const bSlot = layout.byMidi.get(bMidi);
+      if (bSlot !== undefined && bSlot.isBlack) {
+        const bState = keyStates.get(bMidi) ?? null;
+        drawSingleBlackKey(ctx, bSlot, bState, hoverMidi === bMidi && bState === null);
+      }
+    }
+    return;
+  }
 
+  const width = layout.svgWidth;
   const railGrad = ctx.createLinearGradient(0, 0, 0, FELT_H);
   railGrad.addColorStop(0, '#0f131c');
   railGrad.addColorStop(0.76, '#1a2030');
@@ -574,119 +789,15 @@ function drawKeyboardCanvas(
   ctx.fillStyle = railGrad;
   drawRoundedRect(ctx, 0, 0, width, FELT_H + 6, 8);
   ctx.fill();
-
   ctx.fillStyle = '#7f2433';
   ctx.fillRect(0, FELT_H - 3, width, 3);
-
   for (const slot of layout.whites) {
     const state = keyStates.get(slot.midi) ?? null;
-    const isHover = hoverMidi === slot.midi && state === null;
-    const pressed = state !== null;
-    const sink = pressed ? 4 : 0;
-    const kx = slot.x + 1;
-    const kw = slot.width - 2;
-    const ky = KEY_TOP + sink;
-    const kh = WHITE_H - sink;
-
-    ctx.fillStyle =
-      state === 'good'
-        ? '#2d9d74'
-        : state === 'bad'
-          ? '#b84040'
-          : state === 'demo'
-            ? '#1d9e8e'
-            : '#9ea8bc';
-    drawRoundedRect(ctx, kx, ky + kh - 6, kw, LIP_H + 6 - sink * 0.5, 5);
-    ctx.fill();
-
-    const wGrad = ctx.createLinearGradient(kx, ky, kx, ky + kh);
-    if (state === 'good') {
-      wGrad.addColorStop(0, '#c6f7e4');
-      wGrad.addColorStop(1, '#79dfba');
-    } else if (state === 'bad') {
-      wGrad.addColorStop(0, '#ffd4d4');
-      wGrad.addColorStop(1, '#f49595');
-    } else if (state === 'demo') {
-      wGrad.addColorStop(0, '#b9f5ee');
-      wGrad.addColorStop(1, '#68dcd0');
-    } else if (isHover) {
-      wGrad.addColorStop(0, '#e8eef9');
-      wGrad.addColorStop(1, '#cfd9ec');
-    } else {
-      wGrad.addColorStop(0, '#f5f6fa');
-      wGrad.addColorStop(0.84, '#e9ecf4');
-      wGrad.addColorStop(1, '#d8dee9');
-    }
-    ctx.fillStyle = wGrad;
-    drawRoundedRect(ctx, kx, ky, kw, kh, 5);
-    ctx.fill();
-
-    ctx.strokeStyle = 'rgba(15, 20, 32, 0.44)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    const topShadow = ctx.createLinearGradient(0, ky, 0, ky + 18);
-    topShadow.addColorStop(0, 'rgba(0, 0, 0, 0.25)');
-    topShadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = topShadow;
-    ctx.fillRect(kx + 1, ky, kw - 2, 18);
-
-    if (slot.midi === 60) {
-      ctx.fillStyle = 'rgba(71, 85, 105, 0.65)';
-      ctx.beginPath();
-      ctx.arc(slot.centerX, ky + kh - 13, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    drawSingleWhiteKey(ctx, slot, state, hoverMidi === slot.midi && state === null);
   }
-
   for (const slot of layout.blacks) {
     const state = keyStates.get(slot.midi) ?? null;
-    const isHover = hoverMidi === slot.midi && state === null;
-    const pressed = state !== null;
-    const sink = pressed ? 3 : 0;
-    const bx = slot.x;
-    const by = KEY_TOP + sink * 0.6;
-    const bw = slot.width;
-    const bh = BLACK_H - sink * 0.6;
-
-    ctx.fillStyle = pressed ? 'rgba(6, 9, 16, 0.28)' : 'rgba(6, 9, 16, 0.42)';
-    drawRoundedRect(ctx, bx - 1.5, by + 3, bw + 4, bh + 4, 4);
-    ctx.fill();
-
-    const baseGrad = ctx.createLinearGradient(bx, by, bx, by + bh);
-    if (state === 'good') {
-      baseGrad.addColorStop(0, '#1e8c63');
-      baseGrad.addColorStop(1, '#125c40');
-    } else if (state === 'bad') {
-      baseGrad.addColorStop(0, '#c83535');
-      baseGrad.addColorStop(1, '#7f1d1d');
-    } else if (state === 'demo') {
-      baseGrad.addColorStop(0, '#1e9a8d');
-      baseGrad.addColorStop(1, '#105f58');
-    } else if (isHover) {
-      baseGrad.addColorStop(0, '#3a4358');
-      baseGrad.addColorStop(1, '#1a202f');
-    } else {
-      baseGrad.addColorStop(0, '#2a303f');
-      baseGrad.addColorStop(0.75, '#131722');
-      baseGrad.addColorStop(1, '#090b10');
-    }
-    ctx.fillStyle = baseGrad;
-    drawRoundedRect(ctx, bx, by, bw, bh, 4);
-    ctx.fill();
-
-    const topFaceGrad = ctx.createLinearGradient(bx + 3, by + 2, bx + 3, by + bh - 12);
-    if (state === null) {
-      topFaceGrad.addColorStop(0, isHover ? '#4c566e' : '#3a4254');
-      topFaceGrad.addColorStop(0.9, '#1c222e');
-      topFaceGrad.addColorStop(1, '#2b3242');
-    } else {
-      topFaceGrad.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
-      topFaceGrad.addColorStop(1, 'rgba(255, 255, 255, 0.04)');
-    }
-    ctx.fillStyle = topFaceGrad;
-    drawRoundedRect(ctx, bx + 3.5, by + 2, bw - 7, bh - 12, 2.5);
-    ctx.fill();
+    drawSingleBlackKey(ctx, slot, state, hoverMidi === slot.midi && state === null);
   }
 }
 
@@ -956,13 +1067,17 @@ function drawRealisticHand(
 
   ctx.save();
 
-  // 1. 填充与外轮廓（依材质分支）
-  traceSilhouette();
+  // 1. 填充与外轮廓（依材质分支；避免使用高开销的 shadowBlur 高斯模糊，改用 GPU 零开销双描边/平移投影）
   if (handStyle === 'skin') {
     ctx.globalAlpha = handOpacity;
-    ctx.shadowColor = 'rgba(4, 6, 12, 0.45)';
-    ctx.shadowBlur = anyPressed ? 4 : 11;
-    ctx.shadowOffsetY = anyPressed ? 2 : 9;
+    ctx.save();
+    ctx.translate(0, anyPressed ? 2 : 7);
+    traceSilhouette();
+    ctx.fillStyle = 'rgba(4, 6, 12, 0.24)';
+    ctx.fill();
+    ctx.restore();
+
+    traceSilhouette();
     const skinGrad = ctx.createLinearGradient(
       pose.palmX - WHITE_W * 1.4,
       pose.palmY - 120,
@@ -976,11 +1091,11 @@ function drawRealisticHand(
     ctx.fillStyle = skinGrad;
     ctx.fill();
 
-    ctx.shadowColor = 'transparent';
     ctx.strokeStyle = 'rgba(132, 78, 58, 0.58)';
     ctx.lineWidth = 1.3;
     ctx.stroke();
   } else if (handStyle === 'holo') {
+    traceSilhouette();
     const holoGrad = ctx.createLinearGradient(
       pose.palmX,
       pose.palmY - 140,
@@ -995,15 +1110,15 @@ function drawRealisticHand(
     ctx.fillStyle = holoGrad;
     ctx.fill();
 
-    // Fresnel 高对比发光轮廓边
-    ctx.shadowColor = `rgba(${rimRgb}, 0.55)`;
-    ctx.shadowBlur = anyPressed ? 5 : 9;
+    // Fresnel 双层零高斯光晕轮廓边（零主线程模糊阻塞）
+    ctx.strokeStyle = `rgba(${rimRgb}, 0.20)`;
+    ctx.lineWidth = anyPressed ? 3.8 : 5.6;
+    ctx.stroke();
     ctx.strokeStyle = `rgba(${rimRgb}, ${Math.min(0.95, handOpacity + 0.42).toFixed(2)})`;
     ctx.lineWidth = 1.7;
     ctx.stroke();
-    ctx.shadowColor = 'transparent';
-    ctx.shadowBlur = 0;
   } else {
+    traceSilhouette();
     // 极简线框 wire：超低底色 + 锐利轮廓线
     ctx.fillStyle = `rgba(${bodyRgb}, ${(handOpacity * 0.16).toFixed(2)})`;
     ctx.fill();
@@ -1285,7 +1400,7 @@ function drawNextPreviewOverlay(
   }
 }
 
-export function HandFingeringDiagram({
+export const HandFingeringDiagram = memo(function HandFingeringDiagram({
   anchors,
   keyRange,
   handsMode,
@@ -1471,6 +1586,7 @@ export function HandFingeringDiagram({
   }, [activeStep, flashKey, isDemoPlaying, matchedMidis, reviewMode, showKeyboard, showTargetGuide]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const kbCacheRef = useRef<CachedKeyboardLayer | null>(null);
   const currentPoseRef = useRef<{ L: HandPose; R: HandPose }>({
     L: targetLeft,
     R: targetRight,
@@ -1673,7 +1789,14 @@ export function HandFingeringDiagram({
           }
 
           if (params.showKeyboard) {
-            drawKeyboardCanvas(ctx, params.layout, effectiveKeys, hoverMidiRef.current);
+            drawKeyboardCanvas(
+              ctx,
+              params.layout,
+              effectiveKeys,
+              hoverMidiRef.current,
+              dpr,
+              kbCacheRef,
+            );
           } else {
             drawFrostedPadCanvas(ctx, fullW);
           }
@@ -1921,4 +2044,4 @@ export function HandFingeringDiagram({
       </div>
     </div>
   );
-}
+});

@@ -35,12 +35,23 @@ export interface BlindPieceContent {
 }
 
 export const SONGS: Record<string, { readonly id: string; readonly defaultBpm: number }> = {
-  qinghuaci: { id: 'qinghuaci', defaultBpm: 94 },
+  qinghuaci: { id: 'qinghuaci', defaultBpm: 104 },
+  qingtian: { id: 'qingtian', defaultBpm: 92 },
+  dongfengpo: { id: 'dongfengpo', defaultBpm: 94 },
+  juhuatai: { id: 'juhuatai', defaultBpm: 88 },
+  yueliang: { id: 'yueliang', defaultBpm: 88 },
+  tianmimi: { id: 'tianmimi', defaultBpm: 106 },
+  shinian: { id: 'shinian', defaultBpm: 88 },
+  shanghaitan: { id: 'shanghaitan', defaultBpm: 98 },
+  yijianmei: { id: 'yijianmei', defaultBpm: 92 },
+  canghai: { id: 'canghai', defaultBpm: 92 },
+  songbie: { id: 'songbie', defaultBpm: 84 },
   ode_to_joy: { id: 'ode_to_joy', defaultBpm: 108 },
   minuet_g: { id: 'minuet_g', defaultBpm: 108 },
   canon_c: { id: 'canon_c', defaultBpm: 84 },
   fur_elise: { id: 'fur_elise', defaultBpm: 116 },
-  molihua: { id: 'molihua', defaultBpm: 88 },
+  molihua: { id: 'molihua', defaultBpm: 92 },
+  greensleeves: { id: 'greensleeves', defaultBpm: 96 },
 };
 
 function rhPhrase(
@@ -79,46 +90,46 @@ function withBass(
   };
 }
 
-const QHC_INTRO_1 = rhPhrase('qhc_intro1', [9, 7, 4, 2, 4], [1, 0.5, 0.5, 2, 2]);
-const QHC_INTRO_2 = rhPhrase('qhc_intro2', [4, 7, 9, 12, 9, 7], [0.5, 0.5, 1, 1.5, 0.5, 2]);
-const QHC_INTRO_3 = rhPhrase('qhc_intro3', [7, 4, 2, 0, 2, 4], [1, 0.5, 0.5, 1, 1, 2]);
-const QHC_INTRO_4 = rhPhrase('qhc_intro4', [2, 4, 2, 0, -3, 0], [0.5, 0.5, 1, 1, 1, 2]);
+const QHC_INTRO_1 = rhPhrase('qhc_intro1', [9, 7, 4, 2, 4], [2, 1, 1, 2, 2]);
+const QHC_INTRO_2 = rhPhrase('qhc_intro2', [4, 7, 9, 12, 9, 7], [1, 1, 1, 2, 1, 2]);
+const QHC_INTRO_3 = rhPhrase('qhc_intro3', [7, 4, 2, 0, 2, 4], [2, 1, 1, 1, 1, 2]);
+const QHC_INTRO_4 = rhPhrase('qhc_intro4', [2, 4, 2, 0, -3, 0], [1, 1, 1, 1, 2, 2]);
 
-const QHC_V1 = rhPhrase('qhc_v1', [2, 0, -3, 0, 0, -3, 0], [0.5, 0.5, 1, 0.5, 0.5, 1, 2]);
-const QHC_V2 = rhPhrase('qhc_v2', [0, -3, 0, -3, -5], [0.5, 0.5, 1.5, 1.5, 2]);
-const QHC_V3 = rhPhrase('qhc_v3', [2, 0, -3, 0, 0, -3, 0], [0.5, 0.5, 1, 0.5, 0.5, 1, 2]);
-const QHC_V4 = rhPhrase('qhc_v4', [0, 4, 2, 0, 0], [0.5, 0.5, 1.5, 1.5, 2]);
-const QHC_V5 = rhPhrase('qhc_v5', [-5, -3, 4, 4, 4, 2, 4], [0.5, 0.5, 1.5, 0.5, 1, 2, 2]);
-const QHC_V6 = rhPhrase('qhc_v6', [4, 2, 4, 7, 4], [0.5, 0.5, 1, 2, 2]);
-const QHC_V7 = rhPhrase('qhc_v7', [4, 4, 4, 4, 2, 2, 2], [0.5, 0.5, 1, 0.5, 0.5, 1, 2]);
-const QHC_V8 = rhPhrase('qhc_v8', [2, 0, 4, 2], [0.5, 0.5, 1, 2]);
+const QHC_V1 = rhPhrase('qhc_v1', [2, 0, -3, 0, 0, -3, 0], [1, 1, 1, 1, 1, 1, 2]);
+const QHC_V2 = rhPhrase('qhc_v2', [0, -3, 0, -3, -5], [1, 1, 2, 2, 2]);
+const QHC_V3 = rhPhrase('qhc_v3', [2, 0, -3, 0, 0, -3, 0], [1, 1, 1, 1, 1, 1, 2]);
+const QHC_V4 = rhPhrase('qhc_v4', [0, 4, 2, 0, 0], [1, 1, 2, 2, 2]);
+const QHC_V5 = rhPhrase('qhc_v5', [-5, -3, 4, 4, 4, 2, 4], [1, 1, 1, 1, 1, 1, 2]);
+const QHC_V6 = rhPhrase('qhc_v6', [4, 2, 4, 7, 4], [1, 1, 2, 2, 2]);
+const QHC_V7 = rhPhrase('qhc_v7', [4, 4, 4, 4, 2, 2, 2], [1, 1, 1, 1, 1, 1, 2]);
+const QHC_V8 = rhPhrase('qhc_v8', [2, 0, 4, 2], [1, 1, 2, 4]);
 
-const QHC_V2_1 = rhPhrase('qhc_v2_1', [2, 0, -3, 0, 0, -3, 0], [0.5, 0.5, 1, 0.5, 0.5, 1, 2]);
-const QHC_V2_2 = rhPhrase('qhc_v2_2', [0, -3, 0, -3, -5], [0.5, 0.5, 1.5, 1.5, 2]);
-const QHC_V2_3 = rhPhrase('qhc_v2_3', [2, 0, -3, 0, 0, -3, 0], [0.5, 0.5, 1, 0.5, 0.5, 1, 2]);
-const QHC_V2_4 = rhPhrase('qhc_v2_4', [0, 4, 2, 0, 0], [0.5, 0.5, 1.5, 1.5, 2]);
-const QHC_V2_5 = rhPhrase('qhc_v2_5', [-5, -3, 4, 4, 4, 2, 4], [0.5, 0.5, 1.5, 0.5, 1, 2, 2]);
-const QHC_V2_6 = rhPhrase('qhc_v2_6', [4, 2, 4, 7, 4], [0.5, 0.5, 1, 2, 2]);
-const QHC_V2_7 = rhPhrase('qhc_v2_7', [4, 4, 4, 4, 2, 2, 2], [0.5, 0.5, 1, 0.5, 0.5, 1, 2]);
-const QHC_V2_8 = rhPhrase('qhc_v2_8', [2, 4, 2, 0, 0], [0.5, 0.5, 1.5, 1.5, 2]);
+const QHC_V2_1 = rhPhrase('qhc_v2_1', [2, 0, -3, 0, 0, -3, 0], [1, 1, 1, 1, 1, 1, 2]);
+const QHC_V2_2 = rhPhrase('qhc_v2_2', [0, -3, 0, -3, -5], [1, 1, 2, 2, 2]);
+const QHC_V2_3 = rhPhrase('qhc_v2_3', [2, 0, -3, 0, 0, -3, 0], [1, 1, 1, 1, 1, 1, 2]);
+const QHC_V2_4 = rhPhrase('qhc_v2_4', [0, 4, 2, 0, 0], [1, 1, 2, 2, 2]);
+const QHC_V2_5 = rhPhrase('qhc_v2_5', [-5, -3, 4, 4, 4, 2, 4], [1, 1, 1, 1, 1, 1, 2]);
+const QHC_V2_6 = rhPhrase('qhc_v2_6', [4, 2, 4, 7, 4], [1, 1, 2, 2, 2]);
+const QHC_V2_7 = rhPhrase('qhc_v2_7', [4, 4, 4, 4, 2, 2, 2], [1, 1, 1, 1, 1, 1, 2]);
+const QHC_V2_8 = rhPhrase('qhc_v2_8', [2, 4, 2, 0, 0], [1, 1, 2, 2, 2]);
 
-const QHC_C2_3 = rhPhrase('qhc_c2_3', [7, 7, 4, 2, 4, -5], [0.5, 0.5, 1, 1, 1, 2]);
-const QHC_C2_4 = rhPhrase('qhc_c2_4', [2, 4, 7, 2, 0], [0.5, 0.5, 1.5, 1.5, 2]);
-const QHC_C2_5 = rhPhrase('qhc_c2_5', [0, 2, 4, 7, 9, 7], [0.5, 0.5, 1, 1, 1, 2]);
-const QHC_C2_6 = rhPhrase('qhc_c2_6', [4, 7, 4, 7, 4, 2], [0.5, 0.5, 1, 0.5, 1.5, 2]);
+const QHC_C2_3 = rhPhrase('qhc_c2_3', [7, 7, 4, 2, 4, -5], [1, 1, 1, 1, 1, 3]);
+const QHC_C2_4 = rhPhrase('qhc_c2_4', [2, 4, 7, 2, 0], [1, 1, 2, 1, 3]);
+const QHC_C2_5 = rhPhrase('qhc_c2_5', [0, 2, 4, 7, 9, 7], [1, 1, 1, 1, 1, 3]);
+const QHC_C2_6 = rhPhrase('qhc_c2_6', [4, 7, 4, 7, 4, 2], [1, 1, 1, 1, 1, 3]);
 
-const QHC_INTER_1 = rhPhrase('qhc_inter1', [4, 7, 9, 7, 4, 2, 4], [0.5, 0.5, 1.5, 0.5, 1, 2, 2]);
-const QHC_INTER_2 = rhPhrase('qhc_inter2', [7, 4, 2, 0, -3, 0], [1, 0.5, 0.5, 1, 1, 2]);
+const QHC_INTER_1 = rhPhrase('qhc_inter1', [4, 7, 9, 7, 4, 2, 4], [1, 1, 2, 1, 1, 1, 1]);
+const QHC_INTER_2 = rhPhrase('qhc_inter2', [7, 4, 2, 0, -3, 0], [2, 1, 1, 1, 1, 2]);
 
-const QHC_V3_1 = rhPhrase('qhc_v3_1', [-5, -3, 4, 4, 4, 2, 4], [0.5, 0.5, 1.5, 0.5, 1, 2, 2]);
-const QHC_V3_2 = rhPhrase('qhc_v3_2', [4, 2, 4, 7, 4], [0.5, 0.5, 1, 2, 2]);
-const QHC_V3_3 = rhPhrase('qhc_v3_3', [4, 4, 4, 4, 2, 2, 2], [0.5, 0.5, 1, 0.5, 0.5, 1, 2]);
-const QHC_V3_4 = rhPhrase('qhc_v3_4', [2, 2, 0, 4, 2], [0.5, 0.5, 1, 2, 2]);
-const QHC_V3_5 = rhPhrase('qhc_v3_5', [-5, -3, 4, 7, 7, 4, 7], [0.5, 0.5, 1.5, 0.5, 1, 2, 2]);
-const QHC_V3_6 = rhPhrase('qhc_v3_6', [4, 4, 4, 2, 2, 2, 4, 2, 0, 0], [0.5, 0.5, 1, 0.5, 0.5, 1, 0.5, 0.5, 1, 2]);
+const QHC_V3_1 = rhPhrase('qhc_v3_1', [-5, -3, 4, 4, 4, 2, 4], [1, 1, 1, 1, 1, 1, 2]);
+const QHC_V3_2 = rhPhrase('qhc_v3_2', [4, 2, 4, 7, 4], [1, 1, 2, 2, 2]);
+const QHC_V3_3 = rhPhrase('qhc_v3_3', [4, 4, 4, 4, 2, 2, 2], [1, 1, 1, 1, 1, 1, 2]);
+const QHC_V3_4 = rhPhrase('qhc_v3_4', [2, 2, 0, 4, 2], [1, 1, 2, 2, 2]);
+const QHC_V3_5 = rhPhrase('qhc_v3_5', [-5, -3, 4, 7, 7, 4, 7], [1, 1, 1, 1, 1, 1, 2]);
+const QHC_V3_6 = rhPhrase('qhc_v3_6', [4, 4, 4, 2, 2, 2, 4, 2, 0, 0], [1, 1, 2, 1, 1, 2, 1, 1, 2, 4]);
 
-const QHC_OUTRO_1 = rhPhrase('qhc_outro1', [9, 7, 4, 2, 4, 7, 4], [1, 0.5, 0.5, 1, 1, 2, 2]);
-const QHC_OUTRO_2 = rhPhrase('qhc_outro2', [2, 4, 2, 0, -3, 0], [0.5, 0.5, 1, 1.5, 1.5, 3]);
+const QHC_OUTRO_1 = rhPhrase('qhc_outro1', [9, 7, 4, 2, 4, 7, 4], [2, 1, 1, 1, 1, 1, 1]);
+const QHC_OUTRO_2 = rhPhrase('qhc_outro2', [2, 4, 2, 0, -3, 0], [1, 1, 1, 1, 2, 2]);
 
 const QHC_FULL_RH_PHRASES: readonly string[] = [
   'qhc_intro1',
@@ -291,15 +302,15 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
   qhc_v2_both7: withBass('qhc_v2_both7', QHC_V2_7, { 0: -22, 4: -22 }),
   qhc_v2_both8: withBass('qhc_v2_both8', QHC_V2_8, { 0: -17, 4: -12 }),
 
-  // ── 《青花瓷》副歌右手旋律（严格对齐四分拍网格，句间无缝衔接）──
-  qhc_c1: rhPhrase('qhc_c1', [7, 7, 4, 2, 4, -3], [0.5, 0.5, 1, 1, 1, 2]),
-  qhc_c2: rhPhrase('qhc_c2', [2, 4, 7, 4, 2], [0.5, 0.5, 1.5, 1.5, 2]),
-  qhc_c3: rhPhrase('qhc_c3', [7, 7, 4, 2, 4, -5], [0.5, 0.5, 1, 1, 1, 2]),
-  qhc_c4: rhPhrase('qhc_c4', [2, 4, 7, 2, 0], [0.5, 0.5, 1.5, 1.5, 2]),
-  qhc_c5: rhPhrase('qhc_c5', [0, 2, 4, 7, 9, 7], [0.5, 0.5, 1, 1, 1, 2]),
-  qhc_c6: rhPhrase('qhc_c6', [4, 7, 4, 7, 4, 2], [0.5, 0.5, 1, 0.5, 1.5, 2]),
-  qhc_c7: rhPhrase('qhc_c7', [0, 2, 0, 2, 0, 2, 4, 7, 4], [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 1, 2, 2]),
-  qhc_c8: rhPhrase('qhc_c8', [7, 4, 2, 2, 0], [1, 1, 1, 1, 2]),
+  // ── 《青花瓷》副歌右手旋律（严格 4/4 八分拍流淌，每小节 8 个八分音符，告别碎拍断续）──
+  qhc_c1: rhPhrase('qhc_c1', [7, 7, 4, 2, 4, -3], [1, 1, 1, 1, 1, 3]),
+  qhc_c2: rhPhrase('qhc_c2', [2, 4, 7, 4, 2], [1, 1, 2, 1, 3]),
+  qhc_c3: rhPhrase('qhc_c3', [7, 7, 4, 2, 4, -5], [1, 1, 1, 1, 1, 3]),
+  qhc_c4: rhPhrase('qhc_c4', [2, 4, 7, 2, 0], [1, 1, 2, 1, 3]),
+  qhc_c5: rhPhrase('qhc_c5', [0, 2, 4, 7, 9, 7], [1, 1, 1, 1, 1, 3]),
+  qhc_c6: rhPhrase('qhc_c6', [4, 7, 4, 7, 4, 2], [1, 1, 1, 1, 1, 3]),
+  qhc_c7: rhPhrase('qhc_c7', [0, 2, 0, 2, 0, 2, 4, 7, 4], [1, 1, 1, 1, 1, 1, 2, 4, 4]),
+  qhc_c8: rhPhrase('qhc_c8', [7, 4, 2, 2, 0], [1, 1, 1, 1, 4]),
 
   // ── 《青花瓷》副歌下半段（月色被打捞起…自顾自美丽）──
   qhc_c2_3: QHC_C2_3,
@@ -337,83 +348,83 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
   qhc_outro_both1: withBass('qhc_outro_both1', QHC_OUTRO_1, { 0: -19, 5: -17 }),
   qhc_outro_both2: withBass('qhc_outro_both2', QHC_OUTRO_2, { 0: -22, 3: -17, 5: -12 }),
 
-  // ── 《青花瓷》副歌左手古风五度分解琶音独奏（C 调全白键，同步副歌切分律动）──
+  // ── 《青花瓷》副歌左手古风五度分解琶音独奏（C 调全白键，严格 4/4 八分拍流淌）──
   qhc_arp1: {
     id: 'qhc_arp1',
     steps: [
-      { lh: -19, rh: 7, lhFinger: 5, durBeats: 0.5 },
-      { lh: -12, rh: 7, lhFinger: 1, durBeats: 0.5 },
+      { lh: -19, rh: 7, lhFinger: 5, durBeats: 1 },
+      { lh: -12, rh: 7, lhFinger: 1, durBeats: 1 },
       { rh: 4, durBeats: 1 },
       { lh: -17, rh: 2, lhFinger: 5, durBeats: 1 },
       { lh: -10, rh: 4, lhFinger: 2, durBeats: 1 },
-      { lh: -15, rh: -3, lhFinger: 5, durBeats: 2 },
+      { lh: -15, rh: -3, lhFinger: 5, durBeats: 3 },
     ],
   },
   qhc_arp2: {
     id: 'qhc_arp2',
     steps: [
-      { lh: -8, rh: 2, lhFinger: 1, durBeats: 0.5 },
-      { rh: 4, durBeats: 0.5 },
-      { lh: -22, rh: 7, lhFinger: 5, durBeats: 1.5 },
-      { lh: -15, rh: 4, lhFinger: 1, durBeats: 1.5 },
-      { lh: -17, rh: 2, lhFinger: 4, durBeats: 2 },
+      { lh: -8, rh: 2, lhFinger: 1, durBeats: 1 },
+      { rh: 4, durBeats: 1 },
+      { lh: -22, rh: 7, lhFinger: 5, durBeats: 2 },
+      { lh: -15, rh: 4, lhFinger: 1, durBeats: 1 },
+      { lh: -17, rh: 2, lhFinger: 4, durBeats: 3 },
     ],
   },
   qhc_arp3: {
     id: 'qhc_arp3',
     steps: [
-      { lh: -19, rh: 7, lhFinger: 5, durBeats: 0.5 },
-      { lh: -12, rh: 7, lhFinger: 1, durBeats: 0.5 },
+      { lh: -19, rh: 7, lhFinger: 5, durBeats: 1 },
+      { lh: -12, rh: 7, lhFinger: 1, durBeats: 1 },
       { rh: 4, durBeats: 1 },
       { lh: -17, rh: 2, lhFinger: 5, durBeats: 1 },
       { lh: -10, rh: 4, lhFinger: 2, durBeats: 1 },
-      { lh: -20, rh: -5, lhFinger: 5, durBeats: 2 },
+      { lh: -20, rh: -5, lhFinger: 5, durBeats: 3 },
     ],
   },
   qhc_arp4: {
     id: 'qhc_arp4',
     steps: [
-      { lh: -13 + 1, rh: 2, lhFinger: 1, durBeats: 0.5 }, // -12 (C3) < D4(+2)
-      { rh: 4, durBeats: 0.5 },
-      { lh: -22, rh: 7, lhFinger: 5, durBeats: 1.5 },
-      { lh: -15, rh: 2, lhFinger: 1, durBeats: 1.5 },
-      { lh: -12, rh: 0, lhFinger: 3, durBeats: 2 },
+      { lh: -12, rh: 2, lhFinger: 1, durBeats: 1 },
+      { rh: 4, durBeats: 1 },
+      { lh: -22, rh: 7, lhFinger: 5, durBeats: 2 },
+      { lh: -15, rh: 2, lhFinger: 1, durBeats: 1 },
+      { lh: -12, rh: 0, lhFinger: 3, durBeats: 3 },
     ],
   },
   qhc_arp5: {
     id: 'qhc_arp5',
     steps: [
-      { lh: -19, rh: 0, lhFinger: 5, durBeats: 0.5 },
-      { lh: -12, rh: 2, lhFinger: 1, durBeats: 0.5 },
+      { lh: -19, rh: 0, lhFinger: 5, durBeats: 1 },
+      { lh: -12, rh: 2, lhFinger: 1, durBeats: 1 },
       { lh: -7, rh: 4, lhFinger: 1, durBeats: 1 },
       { lh: -17, rh: 7, lhFinger: 5, durBeats: 1 },
       { lh: -10, rh: 9, lhFinger: 2, durBeats: 1 },
-      { rh: 7, durBeats: 2 },
+      { rh: 7, durBeats: 3 },
     ],
   },
   qhc_arp6: {
     id: 'qhc_arp6',
     steps: [
-      { lh: -20, rh: 4, lhFinger: 5, durBeats: 0.5 },
-      { lh: -12, rh: 7, lhFinger: 1, durBeats: 0.5 },
+      { lh: -20, rh: 4, lhFinger: 5, durBeats: 1 },
+      { lh: -12, rh: 7, lhFinger: 1, durBeats: 1 },
       { lh: -15, rh: 4, lhFinger: 4, durBeats: 1 },
-      { lh: -8, rh: 7, lhFinger: 1, durBeats: 0.5 },
-      { rh: 4, durBeats: 1.5 },
-      { lh: -22, rh: 2, lhFinger: 5, durBeats: 2 },
+      { lh: -8, rh: 7, lhFinger: 1, durBeats: 1 },
+      { rh: 4, durBeats: 1 },
+      { lh: -22, rh: 2, lhFinger: 5, durBeats: 3 },
     ],
   },
   qhc_arp7: {
     id: 'qhc_arp7',
     steps: [
-      { lh: -19, rh: 0, lhFinger: 5, durBeats: 0.5 },
-      { lh: -12, rh: 2, lhFinger: 1, durBeats: 0.5 },
-      { lh: -7, rh: 0, lhFinger: 1, durBeats: 0.5 },
-      { rh: 2, durBeats: 0.5 },
-      { lh: -17, rh: 0, lhFinger: 5, durBeats: 0.5 },
-      { lh: -10, rh: 2, lhFinger: 2, durBeats: 0.5 },
-      { rh: 4, durBeats: 1 },
-      { lh: -20, rh: 7, lhFinger: 5, durBeats: 2 },
-      { lh: -12, rh: 4, lhFinger: 1, durBeats: 2 },
+      { lh: -19, rh: 0, lhFinger: 5, durBeats: 1 },
+      { lh: -12, rh: 2, lhFinger: 1, durBeats: 1 },
+      { lh: -7, rh: 0, lhFinger: 1, durBeats: 1 },
+      { rh: 2, durBeats: 1 },
+      { lh: -17, rh: 0, lhFinger: 5, durBeats: 1 },
+      { lh: -10, rh: 2, lhFinger: 2, durBeats: 1 },
+      { rh: 4, durBeats: 2 },
+      { lh: -20, rh: 7, lhFinger: 5, durBeats: 4 },
+      { lh: -12, rh: 4, lhFinger: 1, durBeats: 4 },
     ],
   },
   qhc_arp8: {
@@ -423,7 +434,7 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
       { lh: -19, rh: 4, lhFinger: 5, durBeats: 1 },
       { lh: -12, rh: 2, lhFinger: 1, durBeats: 1 },
       { lh: -17, rh: 2, lhFinger: 5, durBeats: 1 },
-      { lh: -12, rh: 0, lhFinger: 1, durBeats: 2 },
+      { lh: -12, rh: 0, lhFinger: 1, durBeats: 4 },
     ],
   },
 
@@ -482,83 +493,83 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
     ],
   },
 
-  // ── 《青花瓷》副歌双手齐奏（严格对齐四分拍网格，句间无缝衔接）──
+  // ── 《青花瓷》副歌双手齐奏（严格 4/4 八分拍流淌，句间无缝衔接）──
   qhc_both1: {
     id: 'qhc_both1',
     steps: [
-      { rh: 7, durBeats: 0.5 },
-      { rh: 7, durBeats: 0.5 },
+      { lh: -19, rh: 7, durBeats: 1 },
+      { rh: 7, durBeats: 1 },
       { rh: 4, durBeats: 1 },
-      { lh: -19, rh: 2, durBeats: 1 },
+      { lh: -17, rh: 2, durBeats: 1 },
       { rh: 4, durBeats: 1 },
-      { lh: -15, rh: -3, durBeats: 2 },
+      { lh: -15, rh: -3, durBeats: 3 },
     ],
   },
   qhc_both2: {
     id: 'qhc_both2',
     steps: [
-      { rh: 2, durBeats: 0.5 },
-      { rh: 4, durBeats: 0.5 },
-      { lh: -22, rh: 7, durBeats: 1.5 },
-      { rh: 4, durBeats: 1.5 },
-      { lh: -17, rh: 2, durBeats: 2 },
+      { rh: 2, durBeats: 1 },
+      { rh: 4, durBeats: 1 },
+      { lh: -22, rh: 7, durBeats: 2 },
+      { rh: 4, durBeats: 1 },
+      { lh: -17, rh: 2, durBeats: 3 },
     ],
   },
   qhc_both3: {
     id: 'qhc_both3',
     steps: [
-      { rh: 7, durBeats: 0.5 },
-      { rh: 7, durBeats: 0.5 },
+      { lh: -19, rh: 7, durBeats: 1 },
+      { rh: 7, durBeats: 1 },
       { rh: 4, durBeats: 1 },
-      { lh: -19, rh: 2, durBeats: 1 },
+      { lh: -17, rh: 2, durBeats: 1 },
       { rh: 4, durBeats: 1 },
-      { lh: -20, rh: -5, durBeats: 2 },
+      { lh: -20, rh: -5, durBeats: 3 },
     ],
   },
   qhc_both4: {
     id: 'qhc_both4',
     steps: [
-      { rh: 2, durBeats: 0.5 },
-      { rh: 4, durBeats: 0.5 },
-      { lh: -22, rh: 7, durBeats: 1.5 },
-      { rh: 2, durBeats: 1.5 },
-      { lh: -12, rh: 0, durBeats: 2 },
+      { rh: 2, durBeats: 1 },
+      { rh: 4, durBeats: 1 },
+      { lh: -22, rh: 7, durBeats: 2 },
+      { rh: 2, durBeats: 1 },
+      { lh: -12, rh: 0, durBeats: 3 },
     ],
   },
   qhc_both5: {
     id: 'qhc_both5',
     steps: [
-      { lh: -19, rh: 0, durBeats: 0.5 },
-      { rh: 2, durBeats: 0.5 },
+      { lh: -19, rh: 0, durBeats: 1 },
+      { rh: 2, durBeats: 1 },
       { rh: 4, durBeats: 1 },
       { lh: -17, rh: 7, durBeats: 1 },
       { rh: 9, durBeats: 1 },
-      { rh: 7, durBeats: 2 },
+      { rh: 7, durBeats: 3 },
     ],
   },
   qhc_both6: {
     id: 'qhc_both6',
     steps: [
-      { lh: -20, rh: 4, durBeats: 0.5 },
-      { rh: 7, durBeats: 0.5 },
+      { lh: -20, rh: 4, durBeats: 1 },
+      { rh: 7, durBeats: 1 },
       { lh: -15, rh: 4, durBeats: 1 },
-      { rh: 7, durBeats: 0.5 },
-      { rh: 4, durBeats: 1.5 },
-      { lh: -22, rh: 2, durBeats: 2 },
+      { rh: 7, durBeats: 1 },
+      { rh: 4, durBeats: 1 },
+      { lh: -22, rh: 2, durBeats: 3 },
     ],
   },
   qhc_both7: {
     id: 'qhc_both7',
     steps: [
-      { lh: -19, rh: 0, durBeats: 0.5 },
-      { rh: 2, durBeats: 0.5 },
-      { rh: 0, durBeats: 0.5 },
-      { rh: 2, durBeats: 0.5 },
-      { lh: -17, rh: 0, durBeats: 0.5 },
-      { rh: 2, durBeats: 0.5 },
-      { rh: 4, durBeats: 1 },
-      { lh: -20, rh: 7, durBeats: 2 },
+      { lh: -19, rh: 0, durBeats: 1 },
+      { rh: 2, durBeats: 1 },
+      { rh: 0, durBeats: 1 },
+      { rh: 2, durBeats: 1 },
+      { lh: -17, rh: 0, durBeats: 1 },
+      { rh: 2, durBeats: 1 },
       { rh: 4, durBeats: 2 },
+      { lh: -20, rh: 7, durBeats: 4 },
+      { rh: 4, durBeats: 4 },
     ],
   },
   qhc_both8: {
@@ -568,7 +579,7 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
       { lh: -19, rh: 4, durBeats: 1 },
       { rh: 2, durBeats: 1 },
       { lh: -17, rh: 2, durBeats: 1 },
-      { lh: -12, rh: 0, durBeats: 2 },
+      { lh: -12, rh: 0, durBeats: 4 },
     ],
   },
 
@@ -1032,6 +1043,102 @@ export const SONG_PHRASES: Record<string, SongPhraseContent> = {
       { lh: -12, rh: 0, durBeats: 2 },
     ],
   },
+
+  // ── GitHub POP909 #516：周杰伦《晴天》（G 大调 keyRoot=67，原谱分轨校准） ──
+  qt_1: withBass('qt_1', rhPhrase('qt_1', [7, 7, 0, 0, 2, 4], [1, 1, 1, 2, 1, 2]), { 0: -15, 3: -19 }),
+  qt_2: withBass('qt_2', rhPhrase('qt_2', [7, 7, 0, 0, 2, 4, 2, 0, -5], [1, 1, 1, 1, 0.5, 0.5, 0.5, 0.5, 2]), { 0: -12, 8: -17 }),
+  qt_3: withBass('qt_3', rhPhrase('qt_3', [7, 7, 0, 0, 2, 4], [1, 1, 1, 2, 1, 2]), { 0: -15, 3: -19 }),
+  qt_4: withBass('qt_4', rhPhrase('qt_4', [4, 2, 4, 5, 4, 2, 5, 4, 2, 0], [2, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 2]), { 0: -12, 9: -17 }),
+  qt_5: withBass('qt_5', rhPhrase('qt_5', [4, 2, 5, 4, 0, 7, 11, 12, 11, 7, 0, 0], [1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 3, 2]), { 0: -17, 3: -12, 7: -15 }),
+  qt_6: withBass('qt_6', rhPhrase('qt_6', [9, 9, 9, 7, 7, 7, 5, 4, 2, 4, 5, 4], [1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 3]), { 0: -19, 4: -17, 11: -12 }),
+  qt_7: withBass('qt_7', rhPhrase('qt_7', [4, 6, 8, 4, 6, 8, 11, 14, 11, 12, 12], [1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 4]), { 0: -15, 9: -22 }),
+  qt_8: withBass('qt_8', rhPhrase('qt_8', [12, 12, 7, 7, 9, 7, 5, 2, 4, 5, 7, 9, 0, 9, 7], [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2]), { 0: -19, 7: -17, 14: -12 }),
+
+  // ── GitHub POP909 #074：周杰伦《东风破》（G 大调 keyRoot=67，原谱五声国风校准） ──
+  dfp_1: withBass('dfp_1', rhPhrase('dfp_1', [2, 0, 2, 4, 2, 0, 2, 0, 0, -3, 2], [1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 4]), { 0: -12, 5: -15, 10: -19 }),
+  dfp_2: withBass('dfp_2', rhPhrase('dfp_2', [2, 0, 2, 4, 2, 0, 2, 0, 0, -3, -5], [1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 4]), { 0: -22, 5: -17, 10: -12 }),
+  dfp_3: withBass('dfp_3', rhPhrase('dfp_3', [7, 7, 7, 4, 4, 4, 5, 7, 5, 5], [1, 1, 1, 1, 1, 1, 1, 2, 3, 4]), { 0: -15, 6: -22, 9: -19 }),
+  dfp_4: withBass('dfp_4', rhPhrase('dfp_4', [2, 2, 4, 2, 0, -3, 0, 9, 9, 9, 7, 7], [1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 4]), { 0: -19, 7: -17 }),
+  dfp_5: withBass('dfp_5', rhPhrase('dfp_5', [7, 7, 7, 9, 11, 9, 7, 4, 4, 4, 2, 2], [1, 1, 1, 1.5, 0.5, 1, 1, 1, 1, 1, 2, 4]), { 0: -12, 6: -13, 10: -19 }),
+  dfp_6: withBass('dfp_6', rhPhrase('dfp_6', [7, 7, 7, 4, 2, 2, 0, 2, 0, 2, 4, 4], [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 4]), { 0: -22, 6: -17, 10: -12 }),
+  dfp_7: withBass('dfp_7', rhPhrase('dfp_7', [-1, 0, 2, 4, 2, 4, 7, 4, 2, 0, 2, -3], [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 4]), { 0: -15, 6: -20, 11: -22 }),
+  dfp_8: withBass('dfp_8', rhPhrase('dfp_8', [0, 0, 2, 4, 2, 4, 7, 9, 7, 7, 4, 7], [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 4]), { 0: -19, 6: -17, 11: -12 }),
+
+  // ── GitHub POP909 #757：周杰伦《菊花台》（移置 C 大调 keyRoot=60 中央黄金音区） ──
+  jht_1: withBass('jht_1', rhPhrase('jht_1', [4, 4, 2, 4, 4, 7, 4, 2, 4], [2, 1, 1, 4, 1, 1, 1, 1, 4]), { 0: -12, 4: -15 }),
+  jht_2: withBass('jht_2', rhPhrase('jht_2', [0, 0, 2, 4, 7, 4, 2, 2, 2, 0, 2], [2, 1, 1, 1, 1, 2, 2, 1, 1, 1, 3]), { 0: -19, 6: -17 }),
+  jht_3: withBass('jht_3', rhPhrase('jht_3', [4, 7, 4, 9, 7, 9, 7, 7, 4, 7], [3, 0.5, 0.5, 1, 3, 1, 1, 1, 1, 4]), { 0: -15, 5: -20 }),
+  jht_4: withBass('jht_4', rhPhrase('jht_4', [4, 2, 4, 7, 4, 2, 2, 0], [2, 1, 1, 2, 2, 2, 2, 4]), { 0: -19, 5: -17, 7: -12 }),
+  jht_5: withBass('jht_5', rhPhrase('jht_5', [0, 2, 4, 4, 7, 9, 9, 16, 14, 12, 12, 9, 7], [1, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 2]), { 2: -12, 6: -15, 12: -20 }),
+  jht_6: withBass('jht_6', rhPhrase('jht_6', [9, 7, 4, 2, 0, -3, 0, 0, 2, 2, 0, 2], [1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 4]), { 0: -19, 6: -22, 11: -17 }),
+  jht_7: withBass('jht_7', rhPhrase('jht_7', [0, 2, 4, 4, 7, 9, 9, 16, 14, 12, 12, 14, 12], [1, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 2]), { 2: -12, 6: -15, 12: -19 }),
+  jht_8: withBass('jht_8', rhPhrase('jht_8', [7, 7, 4, 11, 12, 0, 2, 4, 2, 0], [2, 1, 1, 1, 3, 1, 1, 2, 2, 2]), { 0: -17, 4: -15, 7: -19, 9: -12 }),
+
+  // ── GitHub POP909 #526：《月亮代表我的心》（C 大调 keyRoot=60 抒情双手版） ──
+  yl_1: withBass('yl_1', rhPhrase('yl_1', [-5, 0, 4, 7, 0, -1, 4, 7], [2, 3, 1, 2, 2, 3, 1, 2]), { 1: -12, 5: -15 }),
+  yl_2: withBass('yl_2', rhPhrase('yl_2', [7, 9, 11, 12, 9, 7, 4, 2, 0], [1, 2, 1, 2, 1, 3, 2, 2, 2]), { 1: -19, 5: -12, 7: -17 }),
+  yl_3: withBass('yl_3', rhPhrase('yl_3', [4, 2, 0, 0, 2, 4, 2, -1, -5, 2, 0], [2, 1, 1, 2, 1, 1, 2, 1, 1, 2, 2]), { 0: -12, 3: -15, 6: -22, 10: -12 }),
+  yl_4: withBass('yl_4', rhPhrase('yl_4', [7, 4, 2, 0, 7, -1, -3, -1, -3, -5, 4], [2, 2, 1, 1, 2, 2, 1, 1, 1, 1, 2]), { 0: -12, 5: -15, 10: -19 }),
+  yl_5: withBass('yl_5', rhPhrase('yl_5', [7, 4, 2, 0, 7, -1, -3, -1, 0, 0, 4, 2], [2, 2, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1]), { 0: -12, 5: -20, 11: -17 }),
+  yl_6: withBass('yl_6', rhPhrase('yl_6', [-5, 0, 4, 7, 0, -1, 4, 7, 9, 11, 12, 9, 7, 2, 4, 0], [1, 2, 1, 2, 1, 1, 2, 2, 1, 1, 2, 1, 3, 1, 1, 2]), { 1: -12, 6: -15, 10: -19, 13: -17, 15: -12 }),
+
+  // ── GitHub POP909 #640：邓丽君《甜蜜蜜》（C 大调 keyRoot=60 轻快五声双手版） ──
+  tmm_1: withBass('tmm_1', rhPhrase('tmm_1', [4, 7, 9, 4, 0, 2, 0, 2, 7, 4], [2, 1, 1, 4, 1, 1.5, 0.5, 1, 1, 3]), { 0: -12, 4: -12, 9: -15 }),
+  tmm_2: withBass('tmm_2', rhPhrase('tmm_2', [2, 4, 2, 4, 2, 0, -3, -5, 0, 2, 4, 2, 4, 7, 2], [1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1]), { 0: -22, 8: -12, 14: -17 }),
+  tmm_3: withBass('tmm_3', rhPhrase('tmm_3', [4, 7, 9, 4, 0, 2, 0, 2, 7, 4], [2, 1, 1, 4, 1, 1.5, 0.5, 1, 1, 3]), { 0: -12, 4: -12, 9: -15 }),
+  tmm_4: withBass('tmm_4', rhPhrase('tmm_4', [2, 4, 2, 4, 2, 0, -3, -5, 0, 4, 2, 0, -3, -5, 0], [1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1]), { 0: -22, 8: -17, 14: -12 }),
+  tmm_5: withBass('tmm_5', rhPhrase('tmm_5', [4, -5, -3, -5, -3, 0, -3, 0, -3, 0, -3, -5, 4], [4, 2, 1, 0.5, 0.5, 2, 1, 1, 1, 1, 0.5, 0.5, 1]), { 0: -15, 5: -12, 12: -19 }),
+  tmm_6: withBass('tmm_6', rhPhrase('tmm_6', [9, 7, 9, 7, 4, 7, 4, 2, 0, 2, 4, 0], [1, 3, 1, 3, 1, 1, 1, 1, 1, 1, 1, 1]), { 0: -19, 2: -17, 8: -17, 11: -12 }),
+
+  // ── GitHub POP909 #220：陈奕迅《十年》（C 大调 keyRoot=60 叙事双手版） ──
+  sn_1: withBass('sn_1', rhPhrase('sn_1', [0, 2, 4, 4, 2, 4, 2, 0, 0, -3], [1, 1, 2, 2, 2, 2, 1, 1, 1, 3]), { 2: -12, 6: -15 }),
+  sn_2: withBass('sn_2', rhPhrase('sn_2', [-8, -3, -5, -3, -1, -3, -5, -3, 0, -1, -3, -1, -3], [1, 1, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2]), { 2: -19, 8: -17 }),
+  sn_3: withBass('sn_3', rhPhrase('sn_3', [0, 2, 7, 4, 4, 5, 7, 9, 2, 2, 5, 4, 2, 0], [1, 1, 3, 3, 2, 1, 1, 1, 3, 2, 1, 1, 1, 3]), { 2: -12, 4: -13, 8: -22, 13: -15 }),
+  sn_4: withBass('sn_4', rhPhrase('sn_4', [-8, 2, 0, -1, -1, -3, 0, -1, -3, -1, 5, 4, 2, -1, 0], [2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 2, 2, 6]), { 1: -19, 6: -17, 14: -12 }),
+  sn_5: withBass('sn_5', rhPhrase('sn_5', [0, 2, 4, 9, 4, 5, 7, 4, 2], [1, 1, 1, 3, 2, 2, 1, 2, 3]), { 3: -19, 6: -17 }),
+  sn_6: withBass('sn_6', rhPhrase('sn_6', [0, 2, 7, 4, 4, 5, 7, 9, 2, 2, 5, 4, 2, 0], [1, 1, 3, 3, 2, 1, 1, 1, 3, 2, 1, 1, 1, 3]), { 2: -12, 4: -13, 8: -22, 13: -15 }),
+  sn_7: withBass('sn_7', rhPhrase('sn_7', [-8, 2, 0, -1, 0, -3, 0, -1, -3, -1, 5, 4, 2, 4, 2, 0], [1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 2, 1, 2, 5]), { 1: -19, 6: -17, 15: -15 }),
+  sn_8: withBass('sn_8', rhPhrase('sn_8', [0, 2, 4, 9, 7, 4, 0, 2, 0, -1, 0], [1, 1, 1, 3, 2, 2, 1, 2, 1, 1, 1]), { 3: -19, 7: -17, 10: -12 }),
+
+  // ── GitHub impishian/80s_chinese_songs：《上海滩》（C 大调 keyRoot=60 磅礴双手版） ──
+  sht_1: withBass('sht_1', rhPhrase('sht_1', [4, 7, 9, 4, 7, 2], [1, 1, 6, 1, 1, 6]), { 2: -15, 5: -22 }),
+  sht_2: withBass('sht_2', rhPhrase('sht_2', [4, 7, 9, 12, 9, 7, 0, 4, 2], [1, 1, 1, 2, 1, 2, 1, 1, 6]), { 2: -15, 5: -12, 8: -17 }),
+  sht_3: withBass('sht_3', rhPhrase('sht_3', [2, 4, 7, 2, 4, -3], [1, 1, 6, 1, 1, 6]), { 2: -17, 5: -15 }),
+  sht_4: withBass('sht_4', rhPhrase('sht_4', [-3, 0, 2, 4, 2, -1, -3, -5, 0], [1, 1, 3, 1, 1, 1, 1, 1, 6]), { 2: -22, 5: -17, 8: -12 }),
+  sht_5: withBass('sht_5', rhPhrase('sht_5', [12, 12, 9, 12, 9, 12, 9, 7], [1, 1, 1, 5, 1, 1, 1, 5]), { 3: -15, 7: -20 }),
+  sht_6: withBass('sht_6', rhPhrase('sht_6', [7, 4, 9, 7, 0, 2, 2, 4], [1, 1, 3, 1, 2, 1, 1, 6]), { 2: -19, 7: -20 }),
+  sht_7: withBass('sht_7', rhPhrase('sht_7', [4, 2, 4, 12, 12, 11, 9], [1, 1, 5, 1, 1, 1, 6]), { 2: -20, 6: -15 }),
+  sht_8: withBass('sht_8', rhPhrase('sht_8', [4, 4, 2, 4, 2, -1, -3, -5, 0], [1, 1, 3, 1, 1, 1, 1, 1, 6]), { 2: -22, 5: -17, 8: -12 }),
+
+  // ── GitHub impishian/80s_chinese_songs：《一剪梅》（C 大调 / A 羽五声 keyRoot=60） ──
+  yjm_1: withBass('yjm_1', rhPhrase('yjm_1', [4, 7, 9, 12, 11, 9, 7, 4, 7, 4], [1, 1, 5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 6]), { 2: -15, 9: -20 }),
+  yjm_2: withBass('yjm_2', rhPhrase('yjm_2', [-3, 0, 2, 4, 2, 0, 2, 0, -1, -3], [1, 1, 5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 6]), { 2: -22, 9: -15 }),
+  yjm_3: withBass('yjm_3', rhPhrase('yjm_3', [-3, 4, 2, 0, -1, 0, -1, -3, -5, -3], [1, 2, 0.5, 0.5, 1, 1, 1, 0.5, 0.5, 8]), { 1: -20, 4: -17, 9: -15 }),
+  yjm_4: withBass('yjm_4', rhPhrase('yjm_4', [0, -3, 0, 2, 2, 4, 5, 4, 2, 4], [3, 0.5, 0.5, 1, 1, 0.5, 0.5, 0.5, 0.5, 8]), { 0: -19, 3: -17, 9: -20 }),
+  yjm_5: withBass('yjm_5', rhPhrase('yjm_5', [-3, 9, 7, 4, 7, 4, 7, 9, 7, 2, 2, 4, 7, 4], [1, 2, 1, 0.5, 0.5, 0.5, 0.5, 2, 1, 1, 1, 0.5, 0.5, 4]), { 1: -15, 8: -17, 13: -20 }),
+  yjm_6: withBass('yjm_6', rhPhrase('yjm_6', [-1, -3, -3, -1, -3, -3, 7, 9, 4, 2, 4], [0.5, 0.5, 3, 0.5, 0.5, 2, 0.5, 0.5, 0.5, 0.5, 7]), { 2: -15, 10: -20 }),
+  yjm_7: withBass('yjm_7', rhPhrase('yjm_7', [-3, 9, 7, 4, 7, 4, 7, 9, 7, 2, 2, 4, 7, 4], [1, 2, 1, 0.5, 0.5, 0.5, 0.5, 2, 1, 1, 1, 0.5, 0.5, 4]), { 1: -15, 8: -17, 13: -20 }),
+  yjm_8: withBass('yjm_8', rhPhrase('yjm_8', [0, -3, -3, 4, 2, 4, 7, 4, -3], [0.5, 0.5, 3, 0.5, 0.5, 2, 1, 2, 6]), { 2: -15, 6: -17, 8: -15 }),
+
+  // ── 经典侠客五声：《沧海一声笑》（C 宫五声 keyRoot=60，双手古风低音） ──
+  ch_1: withBass('ch_1', rhPhrase('ch_1', [9, 7, 4, 2, 0], [3, 1, 2, 2, 8]), { 0: -19, 3: -17, 4: -12 }),
+  ch_2: withBass('ch_2', rhPhrase('ch_2', [4, 2, 0, -3, -5], [3, 1, 2, 2, 8]), { 0: -15, 3: -20, 4: -17 }),
+  ch_3: withBass('ch_3', rhPhrase('ch_3', [-5, -3, -5, -3, 0, 2, 4, 7], [2, 2, 2, 2, 2, 2, 2, 2]), { 0: -17, 4: -12 }),
+  ch_4: withBass('ch_4', rhPhrase('ch_4', [9, 7, 4, 2, 0], [3, 1, 2, 2, 8]), { 0: -19, 2: -17, 4: -12 }),
+
+  // ── 公版学堂乐歌：《送别 · 长亭外古道边》（C 大调 keyRoot=60，双手温润和声） ──
+  sb_1: withBass('sb_1', rhPhrase('sb_1', [7, 4, 7, 12, 9, 12, 7], [2, 1, 1, 4, 2, 2, 4]), { 0: -12, 4: -19, 6: -12 }),
+  sb_2: withBass('sb_2', rhPhrase('sb_2', [7, 0, 2, 4, 2, 0, 2], [2, 1, 1, 2, 1, 1, 8]), { 0: -12, 3: -15, 6: -17 }),
+  sb_3: withBass('sb_3', rhPhrase('sb_3', [7, 4, 7, 12, 11, 9, 12, 7], [2, 1, 1, 3, 1, 2, 2, 4]), { 0: -12, 5: -19, 7: -12 }),
+  sb_4: withBass('sb_4', rhPhrase('sb_4', [7, 2, 4, 5, -1, 0], [2, 1, 1, 3, 1, 8]), { 0: -22, 3: -17, 5: -12 }),
+
+  // ── 16 世纪英国公版经典：《绿袖子 Greensleeves》（A 小调 keyRoot=69，6/8 拍每句严格 12 个八分拍） ──
+  gs_1: withBass('gs_1', rhPhrase('gs_1', [3, 5, 7, 8, 7, 5, 2, -2, 0, 2], [2, 1, 1.5, 0.5, 1, 2, 1, 1.5, 0.5, 1]), { 0: -12, 5: -14 }),
+  gs_2: withBass('gs_2', rhPhrase('gs_2', [3, 0, 0, -1, 0, 2, -1, -5, 0], [2, 1, 1.5, 0.5, 1, 2, 1, 2, 1]), { 0: -12, 5: -17 }),
+  gs_3: withBass('gs_3', rhPhrase('gs_3', [3, 5, 7, 8, 7, 5, 2, -2, 0, 2], [2, 1, 1.5, 0.5, 1, 2, 1, 1.5, 0.5, 1]), { 0: -12, 5: -14 }),
+  gs_4: withBass('gs_4', rhPhrase('gs_4', [3, 2, 0, -1, -3, -1, 0, 0], [1.5, 0.5, 1, 1.5, 0.5, 1, 3, 3]), { 0: -12, 3: -17, 6: -12 }),
+  gs_5: withBass('gs_5', rhPhrase('gs_5', [10, 10, 8, 7, 5, 2, -2, 0, 2], [3, 1.5, 0.5, 1, 2, 1, 1.5, 0.5, 1]), { 0: -9, 4: -14 }),
+  gs_6: withBass('gs_6', rhPhrase('gs_6', [3, 2, 0, -1, -3, -1, 0], [1.5, 0.5, 1, 1.5, 0.5, 1, 6]), { 0: -12, 3: -17, 6: -12 }),
 };
 
 export const BLIND_PIECES: Record<string, BlindPieceContent> = {
@@ -1239,6 +1346,83 @@ export const BLIND_PIECES: Record<string, BlindPieceContent> = {
       'molihua_7',
       'molihua_8',
     ],
+  },
+  'qingtian-both-g': {
+    id: 'qingtian-both-g',
+    songId: 'qingtian',
+    keyRoot: 67,
+    hands: 'both',
+    phraseIds: ['qt_1', 'qt_2', 'qt_3', 'qt_4', 'qt_5', 'qt_6', 'qt_7', 'qt_8'],
+  },
+  'dongfengpo-both-g': {
+    id: 'dongfengpo-both-g',
+    songId: 'dongfengpo',
+    keyRoot: 67,
+    hands: 'both',
+    phraseIds: ['dfp_1', 'dfp_2', 'dfp_3', 'dfp_4', 'dfp_5', 'dfp_6', 'dfp_7', 'dfp_8'],
+  },
+  'juhuatai-both-c': {
+    id: 'juhuatai-both-c',
+    songId: 'juhuatai',
+    keyRoot: 60,
+    hands: 'both',
+    phraseIds: ['jht_1', 'jht_2', 'jht_3', 'jht_4', 'jht_5', 'jht_6', 'jht_7', 'jht_8'],
+  },
+  'yueliang-both-c': {
+    id: 'yueliang-both-c',
+    songId: 'yueliang',
+    keyRoot: 60,
+    hands: 'both',
+    phraseIds: ['yl_1', 'yl_2', 'yl_3', 'yl_4', 'yl_5', 'yl_6'],
+  },
+  'tianmimi-both-c': {
+    id: 'tianmimi-both-c',
+    songId: 'tianmimi',
+    keyRoot: 60,
+    hands: 'both',
+    phraseIds: ['tmm_1', 'tmm_2', 'tmm_3', 'tmm_4', 'tmm_5', 'tmm_6'],
+  },
+  'shinian-both-c': {
+    id: 'shinian-both-c',
+    songId: 'shinian',
+    keyRoot: 60,
+    hands: 'both',
+    phraseIds: ['sn_1', 'sn_2', 'sn_3', 'sn_4', 'sn_5', 'sn_6', 'sn_7', 'sn_8'],
+  },
+  'shanghaitan-both-c': {
+    id: 'shanghaitan-both-c',
+    songId: 'shanghaitan',
+    keyRoot: 60,
+    hands: 'both',
+    phraseIds: ['sht_1', 'sht_2', 'sht_3', 'sht_4', 'sht_5', 'sht_6', 'sht_7', 'sht_8'],
+  },
+  'yijianmei-both-c': {
+    id: 'yijianmei-both-c',
+    songId: 'yijianmei',
+    keyRoot: 60,
+    hands: 'both',
+    phraseIds: ['yjm_1', 'yjm_2', 'yjm_3', 'yjm_4', 'yjm_5', 'yjm_6', 'yjm_7', 'yjm_8'],
+  },
+  'canghai-both-c': {
+    id: 'canghai-both-c',
+    songId: 'canghai',
+    keyRoot: 60,
+    hands: 'both',
+    phraseIds: ['ch_1', 'ch_2', 'ch_3', 'ch_4'],
+  },
+  'songbie-both-c': {
+    id: 'songbie-both-c',
+    songId: 'songbie',
+    keyRoot: 60,
+    hands: 'both',
+    phraseIds: ['sb_1', 'sb_2', 'sb_3', 'sb_4'],
+  },
+  'greensleeves-both-am': {
+    id: 'greensleeves-both-am',
+    songId: 'greensleeves',
+    keyRoot: 69,
+    hands: 'both',
+    phraseIds: ['gs_1', 'gs_2', 'gs_3', 'gs_4', 'gs_5', 'gs_6'],
   },
 };
 

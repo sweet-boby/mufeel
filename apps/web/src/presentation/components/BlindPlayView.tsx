@@ -271,22 +271,22 @@ export function BlindPlayAnswer({
         hwElapsed !== null ? hwElapsed : performance.now() - win.startedAtPerfMs;
       const songRelMs = elapsedSincePlay - win.phraseStartOffsetMs + win.baseStartMs;
       if (songRelMs < 0) {
-        setIfChanged(null);
+        // 基准前导音期间提前将双手平滑就位到起播步，避免 0ms 处突然瞬移
+        setIfChanged(win.fromStep < question.stepTimingsMs.length ? win.fromStep : null);
       } else {
+        // 二分查找最后一个 startMs <= songRelMs 的步，即便经过休止符间隙也不掉回 null，彻底杜绝双手闪回第 0 步
         let lo = win.fromStep;
         let hi = Math.min(win.toStepExclusive, question.stepTimingsMs.length) - 1;
-        let active: number | null = null;
+        let active: number | null = lo <= hi ? lo : null;
         while (lo <= hi) {
           const mid = (lo + hi) >> 1;
           const timing = question.stepTimingsMs[mid];
           if (timing === undefined) break;
-          if (songRelMs < timing.startMs) {
-            hi = mid - 1;
-          } else if (songRelMs >= timing.startMs + timing.durMs) {
+          if (timing.startMs <= songRelMs) {
+            active = mid;
             lo = mid + 1;
           } else {
-            active = mid;
-            break;
+            hi = mid - 1;
           }
         }
         setIfChanged(active);
@@ -513,6 +513,19 @@ export function BlindPlayAnswer({
       pedalCtrl.dispose();
     };
   }, []);
+
+  const handleCanvasPress = useCallback(
+    (midi: number) => handleKeyInputRef.current(midi, false),
+    [],
+  );
+
+  const segmentCueMap = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const seg of question.segments) {
+      m.set(seg.phraseIndex, seg.cue);
+    }
+    return m;
+  }, [question.segments]);
 
   const currentStep =
     stream !== null && !stream.completed
@@ -1020,7 +1033,7 @@ export function BlindPlayAnswer({
               if (mastery === 1) cls.push('is-clean');
               else if (mastery === 0) cls.push('is-missed');
               const cue =
-                question.segments.find((s) => s.phraseIndex === idx)?.cue ??
+                segmentCueMap.get(idx) ??
                 t('blindplay.phraseCounter', { n: idx + 1, total: question.totalPhrases });
               return (
                 <button
@@ -1147,7 +1160,7 @@ export function BlindPlayAnswer({
           stageZoom={settings.stageZoom}
           blindNextPreview={settings.blindNextPreview}
           revealTarget={revealAnchorTarget}
-          onPressKey={(midi) => handleKeyInput(midi, false)}
+          onPressKey={handleCanvasPress}
         />
       ) : null}
 

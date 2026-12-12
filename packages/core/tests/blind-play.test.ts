@@ -361,7 +361,7 @@ describe('真实曲谱库（《青花瓷》全部 10 套编配：分句与全曲
       expect(hasBlack).toBe(piece.keyRoot % 12 !== 0);
     }
 
-    expect(Object.keys(BLIND_PIECES)).toHaveLength(19);
+    expect(Object.keys(BLIND_PIECES)).toHaveLength(30);
   });
 
   it('跨句全局指法保持同音同指、人工指法优先、12 调移调全合法且支持 A-B 区间切片', () => {
@@ -471,7 +471,7 @@ describe('真实曲谱库（《青花瓷》全部 10 套编配：分句与全曲
     expect(() => parseMidiBytesToPiece(new Uint8Array([1, 2, 3]))).toThrow(/MIDI/);
   });
 
-  it('全部 19 套曲谱在分手伴奏（rh/lh）与黑键地形路标下都满足不变量', () => {
+  it('全部 30 套曲谱在分手伴奏（rh/lh）与黑键地形路标下都满足不变量', () => {
     for (const [pieceId, piece] of Object.entries(BLIND_PIECES)) {
       if (piece.hands === 'both') {
         for (const focus of ['rh', 'lh'] as const) {
@@ -652,7 +652,7 @@ describe('人体工学指法引擎 v2（10 对解剖跨度、短指避黑、二�
     expect(new Set(slow.map((r) => r.finger)).size).toBe(1);
   });
 
-  it('全部 19 套内置曲谱在 v2 引擎下零刚穿指即折返，且所有指法合法', () => {
+  it('全部 30 套内置曲谱在 v2 引擎下零刚穿指即折返，且所有指法合法', () => {
     for (const pieceId of Object.keys(BLIND_PIECES)) {
       const full = planFullSong(pieceId);
       const segStarts = new Set(full.segments.map((s) => s.startStep));
@@ -682,7 +682,7 @@ describe('人体工学指法引擎 v2（10 对解剖跨度、短指避黑、二�
     }
   });
 
-  it('全部 19 套内置曲谱的乐句总拍数均严格对齐整数拍网格，杜绝全曲连播小节间异常停顿', () => {
+  it('全部 30 套内置曲谱的乐句总拍数均严格对齐整数拍网格，杜绝全曲连播小节间异常停顿', () => {
     for (const [pieceId, piece] of Object.entries(BLIND_PIECES)) {
       const isTripleEighth = piece.songId === 'fur_elise';
       for (let idx = 0; idx < piece.phraseIds.length; idx += 1) {
