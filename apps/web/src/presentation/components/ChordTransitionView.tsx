@@ -119,8 +119,8 @@ type ShortcutAction = 'hearNote' | 'hearPhrase' | 'nextPhrase' | 'resetPhrase';
 
 function mapMasteryToDiagramTier(tier: Progress.ChordTransitionMasteryTier): BlindGuidanceTier {
   if (tier === 'learn') return 'guided';
-  if (tier === 'symbol') return 'anchor';
-  return 'blind';
+  // L2 与 L3 均保持 'anchor' 交互键盘底板挂载（L3 通过 revealTarget=false + isDemoPlaying=false 零剧透隐藏亮键），确保切档零高度跳变且琴键始终可点击
+  return 'anchor';
 }
 
 function formatDegreeLabel(node: PlannedChordNode): string {
@@ -519,22 +519,39 @@ export function ChordTransitionAnswer({
   ]);
 
   const cursorMistakes = stream?.mistakesByStep[cursorStep]?.length ?? 0;
+  // L2 看名盲按切忌随示范音频播停而反复展开/折叠指法行；仅在 L1 或 L2 同一处连错 >= 2 次救济时揭晓完整指法
   const showFullAnatomy =
     masteryTier === 'learn' ||
-    (masteryTier === 'symbol' && (isDemoPlaying || cursorMistakes >= 2));
+    (masteryTier === 'symbol' && cursorMistakes >= 2);
   const revealDiagramTarget =
     masteryTier === 'learn' ||
-    (masteryTier === 'symbol' && (isDemoPlaying || cursorMistakes >= 2));
+    (masteryTier === 'symbol' && cursorMistakes >= 2);
+  const diagramDemoPlaying = masteryTier === 'learn' ? isDemoPlaying : false;
 
   const matchedSet = useMemo(
     () => new Set<number>(stream?.currentMatchedMidis ?? []),
     [stream?.currentMatchedMidis],
   );
 
-  const stageHeaderNode = useMemo(() => {
-    if (answered || masteryTier === 'ear' || activeNode === null) {
+  const inlineMissText = useMemo(() => {
+    if (
+      answered ||
+      stream === null ||
+      stream.lastOutcome !== 'miss' ||
+      stream.lastMissHint === null
+    ) {
       return null;
     }
+    return `${formatMissDirection(stream.lastMissHint, t)} · ${t('blindplay.metricMistakes', {
+      n: stream.totalMistakes,
+    })}`;
+  }, [answered, stream, t]);
+
+  const stageHeaderNode = useMemo(() => {
+    if (answered || activeNode === null) {
+      return null;
+    }
+    const isEarMode = masteryTier === 'ear';
     const sym = formatChordNodeSymbol(activeNode, question.keyRoot);
     const rootLabel = pitchClassLabel(activeNode.rootPc, question.keyRoot);
     const qualityFull = t(`chordtransition.qualityFull.${activeNode.quality}`);
@@ -542,39 +559,14 @@ export function ChordTransitionAnswer({
     const degLabel = formatDegreeLabel(activeNode);
     const fnLabel = t(`blindplay.coach.fn.${activeNode.functionTag}`);
 
-    if (!showFullAnatomy) {
-      // L2 看名盲按：给和弦记号、级数与转位要求，不泄构成音字母与亮键，锻炼看谱找手型
-      return (
-        <div className="chord-anatomy-card is-symbol-only" role="region" aria-label={t('chordtransition.anatomyAria')}>
-          <div className="cac-top-row">
-            <div className="cac-identity">
-              <span className="cac-symbol">{sym}</span>
-              <span className="cac-fullname">
-                {t('chordtransition.fullTitle', {
-                  root: rootLabel,
-                  quality: qualityFull,
-                  inv: invLabel,
-                })}
-              </span>
-              <span className="cac-degree-pill">
-                {t('chordtransition.degreeBadge', {
-                  deg: degLabel,
-                  numeral: activeNode.numeral,
-                  fn: fnLabel,
-                })}
-              </span>
-            </div>
-            <span className="cac-symbol-tip">{t('chordtransition.symbolBlindTip')}</span>
-          </div>
-        </div>
-      );
-    }
-
     const allAssignments = [...activeNode.lhAssignments, ...activeNode.rhAssignments];
-    const constituentMidis =
+    const constituentRawMidis =
       activeNode.rhAssignments.length > 0
-        ? activeNode.rhAssignments.map((a) => midiName(a.midi))
-        : activeNode.shapeMidis.map((m) => midiName(m));
+        ? activeNode.rhAssignments.map((a) => a.midi)
+        : [...activeNode.shapeMidis];
+    const constituentDisplay = constituentRawMidis.map((midi) =>
+      showFullAnatomy || (!isDemoPlaying && matchedSet.has(midi)) ? midiName(midi) : '?',
+    );
 
     const rhRule: FingeringRuleTag | undefined = activeNode.fingeringRules.find(
       (r) => r.hand === 'R',
@@ -595,22 +587,23 @@ export function ChordTransitionAnswer({
         a.hand === 'L' ? t('blindplay.handLeftShort') : t('blindplay.handRightShort');
       const roleShort = t(`chordtransition.toneRole.${a.chordToneRole}`);
       const isHit = !isDemoPlaying && matchedSet.has(a.midi);
+      const revealThisNote = showFullAnatomy || isHit;
       const cls = ['cac-finger-pill', a.hand === 'L' ? 'is-lh' : 'is-rh'];
-      if (a.isCommonTone && activeChordIdx > 0) cls.push('is-anchor');
+      if (!revealThisNote) cls.push('is-masked');
+      if (showFullAnatomy && a.isCommonTone && activeChordIdx > 0) cls.push('is-anchor');
       if (isHit) cls.push('is-hit');
       return (
         <span key={`${a.hand}-${a.finger}-${a.midi}`} className={cls.join(' ')}>
           <strong>
             {handShort}
-            {a.finger}
+            {isEarMode && !isHit ? '?' : a.finger}
           </strong>
           <span className="cac-fp-arrow">→</span>
           <span className="cac-fp-note">
-            {midiName(a.midi)}
-            {a.isBlack ? '▲' : ''}
+            {revealThisNote ? `${midiName(a.midi)}${a.isBlack ? '▲' : ''}` : '?'}
           </span>
-          <span className="cac-fp-role">({roleShort})</span>
-          {a.isCommonTone && activeChordIdx > 0 ? (
+          {revealThisNote ? <span className="cac-fp-role">({roleShort})</span> : null}
+          {showFullAnatomy && a.isCommonTone && activeChordIdx > 0 ? (
             <span className="cac-fp-anchor" title={t('chordtransition.anchorTitle')}>
               ⚓
             </span>
@@ -624,28 +617,43 @@ export function ChordTransitionAnswer({
 
     return (
       <div className="chord-anatomy-card" role="region" aria-label={t('chordtransition.anatomyAria')}>
+        {/* 第 1 行（恒定单行高度）：和弦身份/级数 + 内联错音方向徽章 + 构成音（L2/L3 遮罩为 ?） */}
         <div className="cac-top-row">
           <div className="cac-identity">
-            <span className="cac-symbol">{sym}</span>
+            <span className="cac-symbol">
+              {isEarMode ? `? #${activeChordIdx + 1}` : sym}
+            </span>
             <span className="cac-fullname">
-              {t('chordtransition.fullTitle', {
-                root: rootLabel,
-                quality: qualityFull,
-                inv: invLabel,
-              })}
+              {isEarMode
+                ? t('chordtransition.earMaskedTitle', {
+                    n: activeChordIdx + 1,
+                    total: question.plan.chords.length,
+                  })
+                : t('chordtransition.fullTitle', {
+                    root: rootLabel,
+                    quality: qualityFull,
+                    inv: invLabel,
+                  })}
             </span>
             <span className="cac-degree-pill">
-              {t('chordtransition.degreeBadge', {
-                deg: degLabel,
-                numeral: activeNode.numeral,
-                fn: fnLabel,
-              })}
+              {isEarMode
+                ? t('chordtransition.earBadge')
+                : t('chordtransition.degreeBadge', {
+                    deg: degLabel,
+                    numeral: activeNode.numeral,
+                    fn: fnLabel,
+                  })}
             </span>
           </div>
 
           <div className="cac-notes-summary">
+            {inlineMissText !== null ? (
+              <span className="cac-inline-miss" role="status" aria-live="polite">
+                {inlineMissText}
+              </span>
+            ) : null}
             <span className="cac-notes-label">{t('chordtransition.constituentNotes')}</span>
-            <strong className="cac-notes-list">{constituentMidis.join(' · ')}</strong>
+            <strong className="cac-notes-list">{constituentDisplay.join(' · ')}</strong>
             {question.handsMode === 'arpeggio' ? (
               <span className="cac-step-progress">
                 {t('chordtransition.arpStepProgress', {
@@ -664,6 +672,7 @@ export function ChordTransitionAnswer({
           </div>
         </div>
 
+        {/* 第 2 行（恒定单行高度）：逐指落键胶囊（L2/L3 原地遮罩为 ?，按中即亮） + 指法口诀/盲按提示 */}
         <div className="cac-fingers-row">
           {activeNode.lhAssignments.length > 0 ? (
             <div className="cac-hand-group">
@@ -683,58 +692,84 @@ export function ChordTransitionAnswer({
             </div>
           ) : null}
 
-          {primaryRule !== undefined ? (
-            <div className="cac-rule-badge">
-              💡 {t(`chordtransition.rule.${primaryRule.reasonTag}`)}
-            </div>
-          ) : null}
+          <div className="cac-rule-badge">
+            {showFullAnatomy && primaryRule !== undefined
+              ? `💡 ${t(`chordtransition.rule.${primaryRule.reasonTag}`)}`
+              : isEarMode
+                ? `🎧 ${t('chordtransition.earBlindTipShort')}`
+                : `💡 ${t('chordtransition.symbolBlindTip')}`}
+          </div>
         </div>
 
-        {activeChordIdx > 0 && prevSym !== null ? (
-          <div className="cac-transition-row">
-            <span className="cac-trans-title">
-              🔄 {t('chordtransition.transitionFromTo', { from: prevSym, to: sym })}
+        {/* 第 3 行（恒定单行高度）：首和弦定位提示 / 相邻和弦共同音锚点与移动秘诀（绝不卸载跳高） */}
+        <div className="cac-transition-row">
+          {activeChordIdx === 0 || prevSym === null ? (
+            <span className="cac-trans-opening">
+              🎯 {t('chordtransition.openingAnchorTip')}
             </span>
-            {commonFingers.length > 0 ? (
-              <span className="cac-trans-anchor">
-                ⚓{' '}
-                {t('chordtransition.keepAnchors', {
-                  list: commonFingers
-                    .map((a) => {
-                      const h =
-                        a.hand === 'L'
-                          ? t('blindplay.handLeftShort')
-                          : t('blindplay.handRightShort');
-                      return t('chordtransition.anchorItem', {
-                        hand: h,
-                        finger: a.finger,
-                        note: midiName(a.midi),
-                      });
-                    })
-                    .join(' · '),
-                })}
+          ) : showFullAnatomy ? (
+            <>
+              <span className="cac-trans-title">
+                🔄 {t('chordtransition.transitionFromTo', { from: prevSym, to: sym })}
               </span>
-            ) : (
-              <span className="cac-trans-no-anchor">
-                ⇄ {t('chordtransition.noCommonTone')}
-              </span>
-            )}
-            {movingFingers.length > 0 ? (
-              <span className="cac-trans-move">
-                ➜{' '}
-                {movingFingers
-                  .map((a) => formatMovingFingerSummary(a, t))
-                  .join(' · ')}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
+              {commonFingers.length > 0 ? (
+                <span className="cac-trans-anchor">
+                  ⚓{' '}
+                  {t('chordtransition.keepAnchors', {
+                    list: commonFingers
+                      .map((a) => {
+                        const h =
+                          a.hand === 'L'
+                            ? t('blindplay.handLeftShort')
+                            : t('blindplay.handRightShort');
+                        return t('chordtransition.anchorItem', {
+                          hand: h,
+                          finger: a.finger,
+                          note: midiName(a.midi),
+                        });
+                      })
+                      .join(' · '),
+                  })}
+                </span>
+              ) : (
+                <span className="cac-trans-no-anchor">
+                  ⇄ {t('chordtransition.noCommonTone')}
+                </span>
+              )}
+              {movingFingers.length > 0 ? (
+                <span className="cac-trans-move">
+                  ➜{' '}
+                  {movingFingers
+                    .map((a) => formatMovingFingerSummary(a, t))
+                    .join(' · ')}
+                </span>
+              ) : null}
+            </>
+          ) : isEarMode ? (
+            <span className="cac-trans-opening">
+              🔄{' '}
+              {t('chordtransition.maskedSwitchEar', {
+                from: activeChordIdx,
+                to: activeChordIdx + 1,
+              })}
+            </span>
+          ) : (
+            <span className="cac-trans-opening">
+              🔄{' '}
+              {t('chordtransition.maskedSwitchSymbol', {
+                from: prevSym,
+                to: sym,
+              })}
+            </span>
+          )}
+        </div>
       </div>
     );
   }, [
     activeChordIdx,
     activeNode,
     answered,
+    inlineMissText,
     isDemoPlaying,
     masteryTier,
     matchedSet,
@@ -742,6 +777,7 @@ export function ChordTransitionAnswer({
     question.hands,
     question.handsMode,
     question.keyRoot,
+    question.plan.chords.length,
     showFullAnatomy,
     stream?.currentMatchedMidis.length,
     t,
@@ -931,20 +967,7 @@ export function ChordTransitionAnswer({
         </div>
       </div>
 
-      {/* 错键方向轻提示条 */}
-      {!answered &&
-      stream !== null &&
-      stream.lastOutcome === 'miss' &&
-      stream.lastMissHint !== null ? (
-        <div className="chord-miss-banner" role="status" aria-live="polite">
-          <span>{formatMissDirection(stream.lastMissHint, t)}</span>
-          <span className="muted">
-            · {t('blindplay.metricMistakes', { n: stream.totalMistakes })}
-          </span>
-        </div>
-      ) : null}
-
-      {/* 3D 骨骼逆运动学双手钢琴舞台（带共同音琥珀金 ⚓ 锚点光环） */}
+      {/* 3D 骨骼逆运动学双手钢琴舞台（带共同音琥珀金 ⚓ 锚点光环，全梯度恒定高度无跳变） */}
       {!answered ? (
         <HandFingeringDiagram
           anchors={activeAnchors}
@@ -953,7 +976,7 @@ export function ChordTransitionAnswer({
           activeStep={visualStep}
           phraseSteps={question.plan.steps}
           activeStepIndex={visualStepIndex}
-          isDemoPlaying={isDemoPlaying}
+          isDemoPlaying={diagramDemoPlaying}
           matchedMidis={stream?.currentMatchedMidis ?? []}
           flashKey={flashKey}
           tier={diagramTier}

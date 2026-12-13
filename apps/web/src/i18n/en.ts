@@ -1278,6 +1278,9 @@ export const en: Dict = {
   'blindplay.coach.stretch': 'Stretch ↔: widen hand {dir} {n} keys · {target}',
   'blindplay.coach.handShift': 'Shift hand ⇒: move hand {dir} {n} keys to {target}',
   'blindplay.coach.practicePhraseChords': 'Drill phrase chords',
+  'blindplay.coach.anchorMaskedBadge': 'L1+ First-Note Anchor',
+  'blindplay.coach.anchorMaskedTip': 'Continue by ear & hand inertia (2 misses auto-reveals cues)',
+  'blindplay.coach.anchorMaskedHand': 'Keep palm steady and follow melodic contour by ear',
 
   // ── Chord Fingering & Voice-Leading Transition Trainer ───────────────────────
   'module.chordtransitions.title': 'Chords & Transitions',
@@ -1405,6 +1408,15 @@ export const en: Dict = {
   'chordtransition.degreeBadge': 'Deg {deg} ({numeral}) · {fn}',
   'chordtransition.symbolBlindTip':
     'Play this chord from its symbol & inversion by memory (2 misses auto-reveals keys)',
+  'chordtransition.earMaskedTitle': 'Play Chord {n}/{total} by Ear',
+  'chordtransition.earBadge': 'L3 Pure Ear',
+  'chordtransition.earBlindTipShort': 'Find chord shape by ear · misses show pitch direction',
+  'chordtransition.openingAnchorTip':
+    'Opening chord placement: set your starting hand shape steadily and watch for ⚓ common-tone anchors next',
+  'chordtransition.maskedSwitchSymbol':
+    '{from} → {to} smooth switch: keep shared common-tone fingers ⚓ planted and step remaining fingers closely',
+  'chordtransition.maskedSwitchEar':
+    'Chord #{from} → #{to} ear transition: listen for held common tones and bass motion',
   'chordtransition.constituentNotes': 'Notes:',
   'chordtransition.arpStepProgress': 'Arp {cur}/{total}',
   'chordtransition.anchorTitle': 'Common tone shared with previous chord — keep finger planted',

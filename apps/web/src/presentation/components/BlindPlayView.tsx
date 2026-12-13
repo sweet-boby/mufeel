@@ -776,7 +776,6 @@ export function BlindPlayAnswer({
     if (
       answered ||
       (tier !== 'guided' && tier !== 'anchor') ||
-      !revealAnchorTarget ||
       question.plan.steps.length === 0
     ) {
       return null;
@@ -805,7 +804,6 @@ export function BlindPlayAnswer({
     question.rawKeyRoot,
     question.stepChords,
     question.transposeSemitones,
-    revealAnchorTarget,
     tier,
     visibleEndStep,
     visibleStartStep,
@@ -870,8 +868,12 @@ export function BlindPlayAnswer({
       return null;
     }
     const chordDeg = formatDegreeToken(activeCoaching.chord);
-    const chordBadge = formatChordBadgeText(activeCoaching.chord, t);
-    const chordFn = t(`blindplay.coach.fn.${activeCoaching.chord.functionTag}`);
+    const chordBadge = revealAnchorTarget
+      ? formatChordBadgeText(activeCoaching.chord, t)
+      : t('blindplay.coach.anchorMaskedBadge');
+    const chordFn = revealAnchorTarget
+      ? t(`blindplay.coach.fn.${activeCoaching.chord.functionTag}`)
+      : t('blindplay.coach.anchorMaskedTip');
     const showLh = question.hands === 'both' || question.hands === 'lh';
     const showRh = question.hands === 'both' || question.hands === 'rh';
     return (
@@ -881,7 +883,7 @@ export function BlindPlayAnswer({
             <span className="bcb-chord-badge">🎵 {chordBadge}</span>
             <span className="bcb-chord-fn">{chordFn}</span>
           </div>
-          {activeCoaching.phraseProgression.length > 1 ? (
+          {revealAnchorTarget && activeCoaching.phraseProgression.length > 1 ? (
             <div className="bcb-prog-strip">
               {activeCoaching.phraseProgression.slice(0, 8).map((item, idx) => (
                 <span key={`${idx}-${item.numeral}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.22rem' }}>
@@ -916,35 +918,46 @@ export function BlindPlayAnswer({
           {showLh ? (
             <div
               className={
-                activeCoaching.leftHand.active
+                !revealAnchorTarget || activeCoaching.leftHand.active
                   ? 'bcb-hand is-lh'
                   : 'bcb-hand is-lh is-resting'
               }
             >
               <span className="bcb-hand-tag">{t('blindplay.handLeft')}</span>
               <span className="bcb-hand-text">
-                {formatHandCoachText(activeCoaching.leftHand, chordDeg, t)}
+                {revealAnchorTarget
+                  ? formatHandCoachText(activeCoaching.leftHand, chordDeg, t)
+                  : t('blindplay.coach.anchorMaskedHand')}
               </span>
             </div>
           ) : null}
           {showRh ? (
             <div
               className={
-                activeCoaching.rightHand.active
+                !revealAnchorTarget || activeCoaching.rightHand.active
                   ? 'bcb-hand is-rh'
                   : 'bcb-hand is-rh is-resting'
               }
             >
               <span className="bcb-hand-tag">{t('blindplay.handRight')}</span>
               <span className="bcb-hand-text">
-                {formatHandCoachText(activeCoaching.rightHand, chordDeg, t)}
+                {revealAnchorTarget
+                  ? formatHandCoachText(activeCoaching.rightHand, chordDeg, t)
+                  : t('blindplay.coach.anchorMaskedHand')}
               </span>
             </div>
           ) : null}
         </div>
       </div>
     );
-  }, [activeCoaching, launchPhraseChordDrill, phraseBridgeSpec.chords.length, question.hands, t]);
+  }, [
+    activeCoaching,
+    launchPhraseChordDrill,
+    phraseBridgeSpec.chords.length,
+    question.hands,
+    revealAnchorTarget,
+    t,
+  ]);
 
   // 电脑键盘快捷键与（未接电钢琴时的）双排虚拟琴键盲打映射
   useEffect(() => {
@@ -1233,10 +1246,14 @@ export function BlindPlayAnswer({
                   {rangeLabel} ▾
                 </button>
               ) : null}
-              {cursorStep === visibleStartStep && activeAnchors.length > 0 ? (
+              {!answered && activeAnchors.length > 0 ? (
                 <button
                   type="button"
-                  className="blind-topo-pill"
+                  className={
+                    cursorStep === visibleStartStep
+                      ? 'blind-topo-pill'
+                      : 'blind-topo-pill is-dim'
+                  }
                   title={t('blindplay.topoTooltip')}
                   onClick={() => void question.playAnchorOnly()}
                 >

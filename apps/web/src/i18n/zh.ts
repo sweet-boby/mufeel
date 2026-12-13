@@ -1239,6 +1239,9 @@ export const zh: Dict = {
   'blindplay.coach.stretch': '扩指张开 ↔：虎口微张{dir}跨 {n} 键 · {target}',
   'blindplay.coach.handShift': '手位平移 ⇒：整只手{dir}移 {n} 键，落 {target}',
   'blindplay.coach.practicePhraseChords': '练本句和弦',
+  'blindplay.coach.anchorMaskedBadge': 'L1+ 首音定调跟弹',
+  'blindplay.coach.anchorMaskedTip': '凭听觉与手位惯性继续跟弹（连错 2 次自动亮键提示）',
+  'blindplay.coach.anchorMaskedHand': '手掌保持稳定，听旋律高低起伏顺指盲摸触键',
 
   // ── 和弦与转换专项模块（认识和弦构成 + 原位/转位标准指法 + 保留共同音平滑连接） ─────────
   'module.chordtransitions.title': '和弦与转换',
@@ -1355,6 +1358,15 @@ export const zh: Dict = {
   'chordtransition.fullTitle': '{root}{quality} · {inv}',
   'chordtransition.degreeBadge': '{deg}级 ({numeral}) · {fn}',
   'chordtransition.symbolBlindTip': '看着和弦名与转位凭记忆按出和弦（同一处连错 2 次自动亮键提示）',
+  'chordtransition.earMaskedTitle': '纯听盲按第 {n}/{total} 个和弦',
+  'chordtransition.earBadge': 'L3 听辨盲按',
+  'chordtransition.earBlindTipShort': '纯凭听觉找和弦手位 · 错键实时提示高低方向',
+  'chordtransition.openingAnchorTip':
+    '起始和弦定位：先稳稳落好首和弦手型，留意下一和弦保留不动的共同音锚点 ⚓',
+  'chordtransition.maskedSwitchSymbol':
+    '{from} → {to} 就近连接：先留住与上一和弦相同的共同音手指 ⚓，其余手指就近微移',
+  'chordtransition.maskedSwitchEar':
+    '第 {from} → 第 {to} 和弦听辨连接：仔细听保留不动的共同音与低音走向',
   'chordtransition.constituentNotes': '和弦构成音：',
   'chordtransition.arpStepProgress': '琶音第 {cur}/{total} 音',
   'chordtransition.anchorTitle': '与上一和弦共享的共同音，保留手指在原键即可',
