@@ -140,6 +140,8 @@ export interface RepertoirePracticeSession {
   readonly allSlicesMeta: readonly Omit<RepertoireBarPhraseSlice, 'startStep' | 'endStep'>[];
   readonly plan: FullSongPlan;
   readonly stepTimings: readonly RepertoireStepTiming[];
+  /** 与 `plan.steps` 等长的逐拍原谱未移调和弦标签（如 `'C:maj'` / `'F#:maj/3'`），无标注时为 `null`。 */
+  readonly stepChords: readonly (string | null)[];
   sliceRawAudioForSteps(fromStep: number, toStepExclusive: number): readonly RepertoireAudioSliceEvent[];
   sliceRawAudioForPhrase(phraseIndex: number): readonly RepertoireAudioSliceEvent[];
   sliceDemoFramesForSteps(fromStep: number, toStepExclusive: number): readonly RepertoireDemoFrame[];
@@ -1707,6 +1709,42 @@ function collectChordsForWindow(
   return result;
 }
 
+function lookupChordAtRawSec(
+  chords: OpenRepertoireAnnotation['chords'],
+  rawSec: number,
+  barStartSec: number,
+  barEndSec: number,
+): string | null {
+  if (chords === undefined || chords.length === 0) return null;
+
+  let activeHit: string | null = null;
+  let activeHitStart = -Infinity;
+  let nearestHit: string | null = null;
+  let nearestDist = Infinity;
+
+  for (const entry of chords) {
+    const cStart = entry[0];
+    const cEnd = entry[1];
+    const label = entry[2].trim();
+    if (label.length === 0 || label === 'N' || label === 'X') continue;
+
+    if (rawSec >= cStart - 0.045 && rawSec < cEnd + 0.02) {
+      if (cStart >= activeHitStart) {
+        activeHitStart = cStart;
+        activeHit = label;
+      }
+    } else if (cEnd >= barStartSec - 0.05 && cStart <= barEndSec + 0.05) {
+      const dist = rawSec < cStart ? cStart - rawSec : rawSec - cEnd;
+      if (dist < nearestDist) {
+        nearestDist = dist;
+        nearestHit = label;
+      }
+    }
+  }
+
+  return activeHit ?? nearestHit;
+}
+
 interface OnsetCluster {
   readonly startSec: number;
   readonly topNote: RawMidiNoteEvent;
@@ -2908,6 +2946,16 @@ export function buildRepertoirePracticeSession(
     durMs: Math.max(40, Math.round((ref.rawStep.rawDurSec / tempoScale) * 1000)),
   }));
 
+  const stepChords: readonly (string | null)[] = flatRefs.map((ref) => {
+    const sl = selectedBuilt[ref.sliceOrd]!;
+    return lookupChordAtRawSec(
+      annotation?.chords,
+      ref.rawStep.rawStartSec,
+      sl.startSec,
+      sl.endSec,
+    );
+  });
+
   const anchors: HandAnchor[] = [];
   if (allLhFlat.length > 0) {
     const minLh = Math.min(...allLhFlat);
@@ -3118,6 +3166,7 @@ export function buildRepertoirePracticeSession(
     allSlicesMeta,
     plan,
     stepTimings,
+    stepChords,
     sliceRawAudioForSteps,
     sliceRawAudioForPhrase,
     sliceDemoFramesForSteps,

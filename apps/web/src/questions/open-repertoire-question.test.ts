@@ -7,7 +7,11 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { decodeRawMidiPerformance, type OpenRepertoireAnnotation } from '@yuegan/core';
+import {
+  decodeRawMidiPerformance,
+  describeBlindStepCoaching,
+  type OpenRepertoireAnnotation,
+} from '@yuegan/core';
 import { MODULES, moduleById } from '../course/curriculum';
 import { translator } from '../i18n/translate';
 import * as Progress from '../infrastructure/progress';
@@ -18,6 +22,7 @@ import {
   setBlindLevelHandFocus,
   setBlindLevelScope,
   setBlindLevelTextureMode,
+  setBlindLevelTranspose,
 } from './blindplay';
 import type { PlaybackEvent } from './playback';
 import type { GenerateContext } from './types';
@@ -234,6 +239,45 @@ describe('盲弹课程与开源曲库适配层', () => {
     expect(q2.segments[0]?.cue).toContain('C → G/3');
     expect(q2.segments[1]?.cue).toContain('第 3–4 小节');
     expect(q2.segments[1]?.cue).toContain('Am → Fmaj7');
+    expect(q2.stepChords?.length).toBe(q2.plan.steps.length);
+    expect(q2.rawKeyRoot).toBe(60);
+    expect(q2.keySignature).toBe('C:maj');
+
+    // 第 1–2 小节切片中 MELODY 首音位于 t=2.0s（第 2 小节起点，对应和弦 G:maj/3 -> C 大调 5级转位 V）
+    const coach0 = describeBlindStepCoaching({
+      steps: q2.plan.steps,
+      stepIndex: 0,
+      effectiveKeyRoot: q2.effectiveKeyRoot,
+      rawKeyRoot: q2.rawKeyRoot,
+      transposeSemitones: q2.transposeSemitones,
+      keySignature: q2.keySignature,
+      stepChords: q2.stepChords,
+    });
+    expect(coach0.chord.degree).toBe(5);
+    expect(coach0.chord.numeral).toBe('V');
+    expect(coach0.chord.isInversion).toBe(true);
+    expect(coach0.phraseProgression.length).toBeGreaterThanOrEqual(2);
+
+    // 移调 +4 半音至 E 大调后，功能级数仍严格保持 5级转位 (V) 不变
+    setBlindLevelTranspose('test-236', 4);
+    const q2Transposed = generateOpenRepertoireBlindPlay(
+      mod,
+      loaded,
+      { levelId: 'test-236', defaultBarsPerPhrase: 2 },
+      makeFakeContext('zh', capturedZh),
+    );
+    const coach0Transposed = describeBlindStepCoaching({
+      steps: q2Transposed.plan.steps,
+      stepIndex: 0,
+      effectiveKeyRoot: q2Transposed.effectiveKeyRoot,
+      rawKeyRoot: q2Transposed.rawKeyRoot,
+      transposeSemitones: q2Transposed.transposeSemitones,
+      keySignature: q2Transposed.keySignature,
+      stepChords: q2Transposed.stepChords,
+    });
+    expect(coach0Transposed.chord.degree).toBe(5);
+    expect(coach0Transposed.chord.numeral).toBe('V');
+    setBlindLevelTranspose('test-236', 0);
 
     // 播放首句与全曲连播：必须输出包含 PIANO 低音伴奏与 MELODY 在内的完整原始多轨事件 + 示范帧
     await q2.playCurrentSegmentOnly(0);

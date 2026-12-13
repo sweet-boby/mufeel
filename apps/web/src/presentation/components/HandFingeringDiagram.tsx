@@ -21,6 +21,7 @@ import {
   useState,
   type JSX,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from 'react';
 import {
   isBlackMidi,
@@ -74,6 +75,7 @@ export interface HandFingeringDiagramProps {
   stageZoom?: StageZoomMode | undefined;
   blindNextPreview?: boolean | undefined;
   revealTarget?: boolean | undefined;
+  stageHeader?: ReactNode | undefined;
 }
 
 const WHITE_W = 48;
@@ -2812,6 +2814,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
   stageZoom = Progress.DEFAULT_SETTINGS.stageZoom,
   blindNextPreview = Progress.DEFAULT_SETTINGS.blindNextPreview,
   revealTarget = true,
+  stageHeader,
 }: HandFingeringDiagramProps): JSX.Element | null {
   const t = useT();
 
@@ -3713,12 +3716,19 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     return null;
   }
 
+  const fallbackGestureNotes =
+    stageHeader === undefined && showDetails
+      ? activeNotes.filter((n) => n.gesture !== 'home')
+      : [];
+
   return (
     <div className="blind-stage-card">
-      {showDetails && activeNotes.length > 0 ? (
+      {stageHeader !== undefined ? (
+        stageHeader
+      ) : fallbackGestureNotes.length > 0 ? (
         <div className="blind-stage-head">
           <div className="blind-gesture-legend">
-            {activeNotes.map((note, idx) => (
+            {fallbackGestureNotes.map((note, idx) => (
               <span key={`${note.hand}-${note.finger}-${idx}`} className="bg-badge">
                 <strong>
                   {note.hand === 'L' ? t('blindplay.handLeftShort') : t('blindplay.handRightShort')}

@@ -291,6 +291,52 @@ describe('课程表与乐理数据的 key', () => {
         missing.push(`blindplay.texture.${tex}`);
       }
     }
+    for (const q of [
+      'maj',
+      'domMaj',
+      'min',
+      'dom7',
+      'maj7',
+      'min7',
+      'dim',
+      'aug',
+      'sus2',
+      'sus4',
+      'power',
+    ]) {
+      if (zh[`blindplay.coach.quality.${q}`] === undefined) {
+        missing.push(`blindplay.coach.quality.${q}`);
+      }
+    }
+    for (const fn of [
+      'tonic',
+      'supertonic',
+      'mediant',
+      'subdominant',
+      'dominant',
+      'submediant',
+      'leading',
+    ]) {
+      if (zh[`blindplay.coach.fn.${fn}`] === undefined) {
+        missing.push(`blindplay.coach.fn.${fn}`);
+      }
+    }
+    for (const sh of [
+      'second',
+      'third',
+      'fourth',
+      'fifth',
+      'lhFifth',
+      'sixth',
+      'seventh',
+      'octave',
+      'triad',
+      'four-plus-chord',
+    ]) {
+      if (zh[`blindplay.coach.shape.${sh}`] === undefined) {
+        missing.push(`blindplay.coach.shape.${sh}`);
+      }
+    }
 
     expect([...new Set(missing)]).toEqual([]);
   });

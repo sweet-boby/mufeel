@@ -187,6 +187,12 @@ export interface BlindPlayQuestion extends QuestionCommon {
   /** 相对原编配的移调半音数（-5..+6）及移调后实际生效主音 MIDI。 */
   readonly transposeSemitones: number;
   readonly effectiveKeyRoot: number;
+  /** 原曲未移调主音 MIDI（默认等于 `effectiveKeyRoot - transposeSemitones`）。 */
+  readonly rawKeyRoot?: number;
+  /** 原曲调号标记（如 `'C:maj'` / `'A:min'`），供小调关系首调级数对齐。 */
+  readonly keySignature?: string;
+  /** 开源曲库每一步对应的原谱和弦标注（如 `'C:maj'`、`'A:min'`、`'D:maj/3'`），供实时和弦级数教练解析。 */
+  readonly stepChords?: readonly (string | null)[];
   readonly phraseRange: BlindPhraseRange | null;
   readonly isSubsetDrill: boolean;
   /** 开源曲库（POP909）当前动态小节切分粒度（1 / 2 / 4 / 8 小节）；传统固定分句曲目为 undefined。 */

@@ -20,6 +20,7 @@ import {
 import {
   analyzePhraseHarmony,
   describeAnchorTopography,
+  describeBlindStepCoaching,
   dominantMissedInterval,
   effectiveBlindErrorMode,
   voiceNumeral,
@@ -28,10 +29,13 @@ import {
   type BlindHandFocus,
   type BlindMissHint,
   type BlindStep,
+  type BlindStepCoaching,
   type BlindTimingTag,
   type BlindVoicingBalance,
+  type HandStepActionInfo,
   type RepertoireBarsPerPhrase,
   type RepertoireTextureMode,
+  type StepChordDegreeInfo,
 } from '@yuegan/core';
 import { moduleById } from '../../course/curriculum';
 import { useT } from '../../i18n';
@@ -168,6 +172,118 @@ function stepLabel(step: BlindStep, handLeftShort: string, handRightShort: strin
   return step.notes
     .map((n) => `${n.hand === 'L' ? handLeftShort : handRightShort}${n.finger}`)
     .join('+');
+}
+
+function formatDegreeToken(chord: StepChordDegreeInfo): string {
+  const acc = chord.accidental === 'b' ? '♭' : chord.accidental === '#' ? '♯' : '';
+  return `${acc}${chord.degree}`;
+}
+
+function formatChordBadgeText(
+  chord: StepChordDegreeInfo,
+  t: ReturnType<typeof useT>,
+): string {
+  const deg = formatDegreeToken(chord);
+  const qualKey =
+    chord.quality === 'maj' && chord.functionTag === 'dominant'
+      ? 'blindplay.coach.quality.domMaj'
+      : `blindplay.coach.quality.${chord.quality}`;
+  const quality = t(qualKey);
+  return t(
+    chord.isInversion ? 'blindplay.coach.chordBadgeInv' : 'blindplay.coach.chordBadge',
+    { deg, quality, numeral: chord.numeral },
+  );
+}
+
+function formatHandCoachText(
+  info: HandStepActionInfo,
+  chordDeg: string,
+  t: ReturnType<typeof useT>,
+): string {
+  if (!info.active || info.fingers.length === 0) {
+    return t(info.hand === 'L' ? 'blindplay.coach.lhHold' : 'blindplay.coach.rhHold');
+  }
+
+  // 多指双音 / 柱式和弦
+  if (info.fingers.length >= 2) {
+    const fingersStr = info.fingers
+      .map((f) => t('blindplay.coach.fingerUnit', { f }))
+      .join(' + ');
+    let surfaceText: string;
+    if (info.blackFingers.length === 0) {
+      surfaceText = t('blindplay.coach.surfaceAllWhite', { fingers: fingersStr });
+    } else if (info.whiteFingers.length === 0) {
+      surfaceText = t('blindplay.coach.surfaceAllBlack', { fingers: fingersStr });
+    } else {
+      const blackStr = info.blackFingers
+        .map((f) => t('blindplay.coach.fingerUnit', { f }))
+        .join('+');
+      surfaceText = t('blindplay.coach.surfaceMixed', {
+        fingers: fingersStr,
+        black: blackStr,
+      });
+    }
+
+    const shapeKey =
+      info.shape === 'fifth' && info.hand === 'L'
+        ? 'blindplay.coach.shape.lhFifth'
+        : info.shape !== 'none' && info.shape !== 'single'
+          ? `blindplay.coach.shape.${info.shape}`
+          : null;
+    const detailParts: string[] = [];
+    if (shapeKey !== null) {
+      detailParts.push(t(shapeKey));
+    }
+    if (info.whiteKeySpan >= 2) {
+      detailParts.push(t('blindplay.coach.keySpan', { n: info.whiteKeySpan }));
+    }
+    if (info.motion === 'chord-same-shape') {
+      if (info.direction === 'up') detailParts.push(t('blindplay.coach.chordShiftRight'));
+      else if (info.direction === 'down') detailParts.push(t('blindplay.coach.chordShiftLeft'));
+      else if (info.direction === 'same') detailParts.push(t('blindplay.coach.chordRepeatSame'));
+    }
+    const rolePrefix =
+      info.hand === 'L'
+        ? t('blindplay.coach.lhChordRole', { deg: chordDeg })
+        : t('blindplay.coach.rhChordRole');
+    const paren = detailParts.length > 0 ? `（${detailParts.join(' · ')}）` : '';
+    return `${rolePrefix}${surfaceText}${paren}`;
+  }
+
+  // 单指触键：给出具体指号 + 白键/黑键 + 相对上一拍的手部动作
+  const f = info.fingers[0]!;
+  const isBlack = info.blackFingers.length > 0;
+  const target = t(isBlack ? 'blindplay.coach.singleBlack' : 'blindplay.coach.singleWhite', {
+    f,
+  });
+  const dir =
+    info.direction === 'down' ? t('blindplay.coach.dirDown') : t('blindplay.coach.dirUp');
+  const absKeys = Math.max(2, Math.abs(info.whiteKeyDelta));
+
+  switch (info.motion) {
+    case 'opening':
+      return info.hand === 'L'
+        ? t('blindplay.coach.lhOpeningSingle', { deg: chordDeg, target })
+        : t('blindplay.coach.rhOpeningSingle', { target });
+    case 'repeat-same-finger':
+      return t('blindplay.coach.repeatSameFinger', { target });
+    case 'repeat-swap-finger':
+      return t('blindplay.coach.repeatSwapFinger', { target });
+    case 'step-in-hand':
+      return t('blindplay.coach.stepInHand', { dir, target });
+    case 'skip-in-hand':
+      return t('blindplay.coach.skipInHand', { dir, n: absKeys, target });
+    case 'thumb-under':
+      return t('blindplay.coach.thumbUnder', { dir, target });
+    case 'finger-over':
+      return t('blindplay.coach.fingerOver', { dir, target });
+    case 'stretch':
+      return t('blindplay.coach.stretch', { dir, n: Math.max(3, absKeys), target });
+    case 'hand-shift':
+      return t('blindplay.coach.handShift', { dir, n: absKeys, target });
+    default:
+      return target;
+  }
 }
 
 export function BlindPlayAnswer({
@@ -579,11 +695,165 @@ export function BlindPlayAnswer({
     [question.plan.steps, visibleEndStep, visibleStartStep],
   );
 
+  // 单行滑动盲盒窗口：即使 4/8 小节有 50+ 个音步，答题期也恒定锁定为 1 行最多 14 格，绝不折成多行把 3D 钢琴挤出屏幕
+  const MAX_STREAM_SLOTS = 14;
+  const streamWindow = useMemo(() => {
+    const total = visibleSteps.length;
+    if (answered || total <= MAX_STREAM_SLOTS) {
+      return {
+        localStart: 0,
+        localEnd: total,
+        hiddenBefore: 0,
+        hiddenAfter: 0,
+        steps: visibleSteps,
+      };
+    }
+    const focusGlobal =
+      isDemoPlaying && demoStepIdx !== null ? demoStepIdx : (stream?.cursor ?? visibleStartStep);
+    const activeLocal = Math.max(0, Math.min(total - 1, focusGlobal - visibleStartStep));
+    const leadContext = 4;
+    let localStart = Math.max(0, activeLocal - leadContext);
+    let localEnd = localStart + MAX_STREAM_SLOTS;
+    if (localEnd > total) {
+      localEnd = total;
+      localStart = Math.max(0, localEnd - MAX_STREAM_SLOTS);
+    }
+    return {
+      localStart,
+      localEnd,
+      hiddenBefore: localStart,
+      hiddenAfter: total - localEnd,
+      steps: visibleSteps.slice(localStart, localEnd),
+    };
+  }, [answered, demoStepIdx, isDemoPlaying, stream?.cursor, visibleStartStep, visibleSteps]);
+
+  const activeAnchors = useMemo(
+    () =>
+      question.plan.anchors.filter(
+        (a) =>
+          question.hands === 'both' ||
+          (question.hands === 'rh' ? a.hand === 'R' : a.hand === 'L'),
+      ),
+    [question.hands, question.plan.anchors],
+  );
+
   const cursorStep = stream?.cursor ?? 0;
   const cursorMistakes = stream?.mistakesByStep[cursorStep]?.length ?? 0;
   const isSegmentStartStep = cursorStep === visibleStartStep;
   const revealAnchorTarget =
     tier !== 'anchor' || isDemoPlaying || isSegmentStartStep || cursorMistakes >= 2;
+
+  const activeCoaching = useMemo((): BlindStepCoaching | null => {
+    if (
+      answered ||
+      (tier !== 'guided' && tier !== 'anchor') ||
+      !revealAnchorTarget ||
+      question.plan.steps.length === 0
+    ) {
+      return null;
+    }
+    const targetIdx =
+      visualStepIndex !== null
+        ? Math.max(0, Math.min(question.plan.steps.length - 1, visualStepIndex))
+        : Math.max(0, Math.min(question.plan.steps.length - 1, cursorStep));
+    return describeBlindStepCoaching({
+      steps: question.plan.steps,
+      stepIndex: targetIdx,
+      effectiveKeyRoot: question.effectiveKeyRoot,
+      rawKeyRoot: question.rawKeyRoot ?? question.effectiveKeyRoot - question.transposeSemitones,
+      transposeSemitones: question.transposeSemitones,
+      keySignature: question.keySignature,
+      stepChords: question.stepChords,
+      phraseStartStep: visibleStartStep,
+      phraseEndStep: visibleEndStep,
+    });
+  }, [
+    answered,
+    cursorStep,
+    question.effectiveKeyRoot,
+    question.keySignature,
+    question.plan.steps,
+    question.rawKeyRoot,
+    question.stepChords,
+    question.transposeSemitones,
+    revealAnchorTarget,
+    tier,
+    visibleEndStep,
+    visibleStartStep,
+    visualStepIndex,
+  ]);
+
+  const stageCoachingNode = useMemo(() => {
+    if (activeCoaching === null) {
+      return null;
+    }
+    const chordDeg = formatDegreeToken(activeCoaching.chord);
+    const chordBadge = formatChordBadgeText(activeCoaching.chord, t);
+    const chordFn = t(`blindplay.coach.fn.${activeCoaching.chord.functionTag}`);
+    const showLh = question.hands === 'both' || question.hands === 'lh';
+    const showRh = question.hands === 'both' || question.hands === 'rh';
+    return (
+      <div className="blind-coach-bar" role="region" aria-label={t('blindplay.coach.aria')}>
+        <div className="bcb-harmony-row">
+          <div className="bcb-chord-main">
+            <span className="bcb-chord-badge">🎵 {chordBadge}</span>
+            <span className="bcb-chord-fn">{chordFn}</span>
+          </div>
+          {activeCoaching.phraseProgression.length > 1 ? (
+            <div className="bcb-prog-strip">
+              {activeCoaching.phraseProgression.slice(0, 8).map((item, idx) => (
+                <span key={`${idx}-${item.numeral}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.22rem' }}>
+                  {idx > 0 ? <span className="bcb-prog-arrow">→</span> : null}
+                  <span
+                    className={
+                      idx === activeCoaching.activeProgressionIndex
+                        ? 'bcb-prog-pill is-active'
+                        : 'bcb-prog-pill'
+                    }
+                  >
+                    {t('blindplay.coach.progChip', {
+                      deg: formatDegreeToken(item),
+                      numeral: item.numeral,
+                    })}
+                  </span>
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <div className="bcb-hands-grid">
+          {showLh ? (
+            <div
+              className={
+                activeCoaching.leftHand.active
+                  ? 'bcb-hand is-lh'
+                  : 'bcb-hand is-lh is-resting'
+              }
+            >
+              <span className="bcb-hand-tag">{t('blindplay.handLeft')}</span>
+              <span className="bcb-hand-text">
+                {formatHandCoachText(activeCoaching.leftHand, chordDeg, t)}
+              </span>
+            </div>
+          ) : null}
+          {showRh ? (
+            <div
+              className={
+                activeCoaching.rightHand.active
+                  ? 'bcb-hand is-rh'
+                  : 'bcb-hand is-rh is-resting'
+              }
+            >
+              <span className="bcb-hand-tag">{t('blindplay.handRight')}</span>
+              <span className="bcb-hand-text">
+                {formatHandCoachText(activeCoaching.rightHand, chordDeg, t)}
+              </span>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    );
+  }, [activeCoaching, question.hands, t]);
 
   // 电脑键盘快捷键与（未接电钢琴时的）双排虚拟琴键盲打映射
   useEffect(() => {
@@ -872,23 +1142,34 @@ export function BlindPlayAnswer({
                   {rangeLabel} ▾
                 </button>
               ) : null}
-              {cursorStep === visibleStartStep && question.plan.anchors.length > 0 ? (
-                <span className="blind-topo-pill">
-                  {question.plan.anchors
-                    .map((anchor) => {
-                      const topo = describeAnchorTopography(anchor);
-                      const handShort =
-                        topo.hand === 'L' ? t('blindplay.handLeftShort') : t('blindplay.handRightShort');
-                      return topo.rootIsBlack
-                        ? t('blindplay.topoBlack', { hand: handShort, group: topo.blackGroup })
-                        : t('blindplay.topoWhite', {
-                            hand: handShort,
-                            group: topo.blackGroup,
-                            pos: topo.groupOffset + 1,
-                          });
-                    })
-                    .join(' · ')}
-                </span>
+              {cursorStep === visibleStartStep && activeAnchors.length > 0 ? (
+                <button
+                  type="button"
+                  className="blind-topo-pill"
+                  title={t('blindplay.topoTooltip')}
+                  onClick={() => void question.playAnchorOnly()}
+                >
+                  <span>🖐 {t('blindplay.topoPrefix')}</span>
+                  <span>
+                    {activeAnchors
+                      .map((anchor) => {
+                        const topo = describeAnchorTopography(anchor);
+                        const handName =
+                          topo.hand === 'L' ? t('blindplay.handLeft') : t('blindplay.handRight');
+                        return topo.rootIsBlack
+                          ? t('blindplay.topoBlackHuman', {
+                              hand: handName,
+                              group: topo.blackGroup,
+                            })
+                          : t('blindplay.topoWhiteHuman', {
+                              hand: handName,
+                              group: topo.blackGroup,
+                              pos: topo.groupOffset + 1,
+                            });
+                      })
+                      .join(' · ')}
+                  </span>
+                </button>
               ) : null}
               {isFullStream && nextSegment !== null ? (
                 <span className="blind-hud-next">
@@ -1203,11 +1484,17 @@ export function BlindPlayAnswer({
         )}
       </div>
 
-      {/* dazidazi 风格流式音符盲盒行（窗口化渲染当前句 + 内联进度统计） */}
+      {/* dazidazi 风格流式音符盲盒行（单行滑动窗口化渲染当前句 + 内联进度统计） */}
       {!(isFullStream && answered) ? (
         <div className="blind-stream-row">
-          <div className="blind-stream">
-            {visibleSteps.map((step, localIdx) => {
+          <div className={answered ? 'blind-stream is-answered' : 'blind-stream'}>
+            {streamWindow.hiddenBefore > 0 ? (
+              <span className="blind-window-pill" aria-hidden="true">
+                ‹ {streamWindow.hiddenBefore}
+              </span>
+            ) : null}
+            {streamWindow.steps.map((step, winOffset) => {
+              const localIdx = streamWindow.localStart + winOffset;
               const index = visibleStartStep + localIdx;
               const isDemoHere = isDemoPlaying && demoStepIdx === index;
               const isCurrent = !answered && !isDemoPlaying && stream?.cursor === index;
@@ -1268,6 +1555,11 @@ export function BlindPlayAnswer({
                 </div>
               );
             })}
+            {streamWindow.hiddenAfter > 0 ? (
+              <span className="blind-window-pill" aria-hidden="true">
+                +{streamWindow.hiddenAfter} ›
+              </span>
+            ) : null}
           </div>
 
           {liveStats !== null ? (
@@ -1309,6 +1601,7 @@ export function BlindPlayAnswer({
           stageZoom={settings.stageZoom}
           blindNextPreview={settings.blindNextPreview}
           revealTarget={revealAnchorTarget}
+          stageHeader={stageCoachingNode}
           demoFrames={question.getDemoFrames?.()}
           getDemoTimeMs={question.getDemoElapsedMs}
           onPressKey={handleCanvasPress}
