@@ -63,13 +63,6 @@ export function HomeScreen(): JSX.Element {
       </section>
 
       <section className="hero-row">
-        <a className="card continue-card" href="#/studio" style={moduleColor('teal')}>
-          <div className="cc-icon" aria-hidden="true">♬</div>
-          <div className="cc-text">
-            <div className="cc-title">{t('studio.title')}</div>
-            <div className="cc-sub">{t('studio.sub')}</div>
-          </div>
-        </a>
         <a className="card continue-card" href="#/module/pitch"><div className="cc-icon">♫</div><div className="cc-text"><div className="cc-title">{t('home.pitchCourse')}</div><div className="cc-sub">{t('home.pitchCourseSub')}</div></div></a>
       </section>
       <section className="module-grid">

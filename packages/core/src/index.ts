@@ -46,7 +46,6 @@ export * from './domain/services/accompaniment';
 export * from './domain/services/open-repertoire';
 export * from './domain/services/step-coach';
 export * from './domain/services/chord-transitions';
-export * from './domain/services/piano-study';
 
 export * from './domain/ports/audio-player';
 export * from './domain/ports/drill-record-repository';

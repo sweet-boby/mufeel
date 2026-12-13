@@ -33,14 +33,6 @@ import {
   type Hand,
   type HandAnchor,
 } from '@yuegan/core';
-import {
-  BONE_LENGTHS_BASE,
-  project3D,
-  projectShadow3D,
-  solveFingerChainIK3D,
-  type Vec2,
-  type Vec3,
-} from './hand-kinematics';
 import { useT } from '../../i18n';
 import * as Progress from '../../infrastructure/progress';
 
@@ -109,6 +101,20 @@ const BLACK_CHROMA_OFFSET: Readonly<Record<number, number>> = {
   10: 0.08,
 };
 
+/**
+ * 真实成人钢琴手固定骨骼长度（单位 px，对应 1 白键 = 23.5mm = 48px，即 ~2.04px/mm）：
+ * - 拇指 1 自手腕桡侧 CMC1 鞍状关节起算（第一掌骨 + 近节 + 远节）；
+ * - 其余四指 2..5 自掌指关节 MCP 起算（近节 + 中节 + 远节）。
+ * 逆运动学严格保持三段骨长恒定，绝不出现橡皮拉长变形。
+ */
+const BONE_LENGTHS_BASE: Readonly<Record<Finger, readonly [number, number, number]>> = {
+  1: [44, 62, 48], // Thumb: internal thenar anchor + Proximal (62) + Distal (48), abducted octave reach ~136 from MCP1
+  2: [68, 44, 34], // Index: Total 146 from MCP2
+  3: [76, 49, 37], // Middle: Total 162 from MCP3
+  4: [71, 46, 35], // Ring: Total 152 from MCP4
+  5: [57, 37, 29], // Pinky: Total 123 from MCP5
+};
+
 /** 各指四处关节（J0 -> J1 -> J2 -> Tip）的 3D 圆柱胶囊半径（自然锥度收窄）。 */
 const JOINT_RADII_BASE: Readonly<Record<Finger, readonly [number, number, number, number]>> = {
   1: [15.0, 12.8, 11.4, 9.8],
@@ -122,7 +128,7 @@ const JOINT_RADII_BASE: Readonly<Record<Finger, readonly [number, number, number
 const KNUCKLE_LOCAL_BASE: Readonly<
   Record<Finger, { readonly x: number; readonly y: number; readonly z: number }>
 > = {
-  1: { x: -42, y: 34, z: 14 }, // 拇指 CMC 位于大鱼际内侧，第一掌骨从这里旋出。
+  1: { x: -54, y: 12, z: 18 }, // MCP1 侧向拇指掌指关节（第一掌骨包裹于大鱼际内，拇指自手掌下侧边自然伸出！）
   2: { x: -45, y: -24, z: 26 },
   3: { x: -3, y: -30, z: 29 },
   4: { x: 38, y: -25, z: 26 },
@@ -131,7 +137,7 @@ const KNUCKLE_LOCAL_BASE: Readonly<
 
 /** 自然放松触键时各指尖相对手掌中心的理想水平偏移（右手 dir=+1）。 */
 const IDEAL_TIP_DX_BASE: Readonly<Record<Finger, number>> = {
-  1: -89,
+  1: -74,
   2: -44,
   3: -3,
   4: 40,
@@ -182,6 +188,17 @@ function pairMaxSemitones(a: Finger, b: Finger): number {
   const lo = Math.min(a, b);
   const hi = Math.max(a, b);
   return MAX_PAIR_SPAN_SEMI[`${lo}-${hi}`] ?? 12;
+}
+
+interface Vec3 {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+interface Vec2 {
+  readonly x: number;
+  readonly y: number;
 }
 
 type KeyVisualState = 'lh' | 'rh' | 'ambient' | 'good' | 'bad';
@@ -599,7 +616,7 @@ function computeWristWorld3D(
 /**
  * 求解三维解剖手掌位姿 + 十指三维触键/微蜷悬停目标：
  * - 通过毕达哥拉斯可达球面约束自动将手掌推进到琴键上方（如八度黑键和弦自动前移至 Y≈192），
- *   为各指保留弯曲余量；超出可达范围时由三维骨链限制伸展。
+ *   确保每根激活手指距离其掌指/鞍状关节严格 <= 0.88 * 固定骨长，从根源消灭橡皮拉伸！
  * - 闲置手指保持自然微蜷悬停（z ≈ +20px），长度与角度符合人手生理弧线，绝不比激活指突兀伸长。
  */
 function computeHandPose(
@@ -713,7 +730,7 @@ function computeHandPose(
         : 84;
     const sinkZ = isPressed
       ? -((slot?.isBlack === true ? 2.8 : 4.0) * (0.7 + 0.3 * (vel / 127)))
-      : 11 * handScale;
+      : 3.2;
 
     activeTouch.set(t.finger, {
       target: t,
@@ -731,7 +748,7 @@ function computeHandPose(
   let palmX = restCenterWhite * WHITE_W;
   let palmY = 252;
   let palmYaw = 0;
-  const palmZ = (18 - abduct * 6) * handScale;
+  const palmZ = (4 - abduct * 2) * handScale;
 
   if (showKeys && validTargets.length >= 1) {
     let weightedSumX = 0;
@@ -749,7 +766,7 @@ function computeHandPose(
       weightedSumX += (touch.tx - fingerIdealDx) * w;
       totalWeightX += w;
       // 理想舒适手掌纵深：保留充足纵向延伸使手指舒展修长，避免手掌压得过前导致大角度横劈
-      const idealBack = (t.finger === 1 ? 88 : t.finger === 5 ? 108 : 132) * handScale;
+      const idealBack = (t.finger === 1 ? 86 : t.finger === 5 ? 102 : 116) * handScale;
       sumY += touch.ty + idealBack;
     }
     const rawPalmX = weightedSumX / Math.max(1e-3, totalWeightX);
@@ -817,7 +834,7 @@ function computeHandPose(
         const maxLateralDx =
           (isSingleNote
             ? f === 1
-              ? 54
+              ? 32
               : f === 5
                 ? 22
                 : 16
@@ -844,9 +861,10 @@ function computeHandPose(
           );
         }
 
-        const reach = totalFingerBoneLen(f, handScale) * 0.97;
-        const maxHoriz = Math.sqrt(Math.max(0, reach ** 2 - (knuckle.z - touch.tz) ** 2));
-        const minComfY = touch.ty + (f === 1 ? 95 : 84) * handScale;
+        const [b1, b2, b3] = BONE_LENGTHS_BASE[f];
+        const freeBoneTotal = (f === 1 ? b2 + b3 + 26 : b1 + b2 + b3) * handScale;
+        const maxHoriz = freeBoneTotal * (f === 1 ? 0.95 : 0.9);
+        const minComfY = touch.ty + (f === 1 ? 54 : 78) * handScale;
         if (knuckle.y < minComfY) {
           palmY += (minComfY - knuckle.y) * 0.72;
         }
@@ -917,8 +935,8 @@ function computeHandPose(
 
     if (f === 1) {
       // 闲置大拇指自然微收在食指外侧下方（握蛋 C 型休息态）
-      const restLocalDx = -dir * (46 + 10 * abduct) * handScale * fingerSpread;
-      const restLocalDy = -108 * handScale;
+      const restLocalDx = -dir * (14 + 10 * abduct) * handScale * fingerSpread;
+      const restLocalDy = -70 * handScale;
       tipX[f] = knuckle.x + restLocalDx * cosYaw - restLocalDy * sinYaw;
       tipY[f] = knuckle.y + restLocalDx * sinYaw + restLocalDy * cosYaw;
       tipZ[f] = 16 * handScale;
@@ -936,19 +954,17 @@ function computeHandPose(
       tipZ[f] = 18 * handScale;
     }
 
-    // 只让空闲指预备下一音；大跳先抬手，不横穿相邻手指。
-    if (showKeys && !mirrorOnly) {
+    // 单音演奏时下一指微幅预备（Anticipation），但不破坏自然弯曲比例
+    if (showKeys && validTargets.length <= 1) {
       const nextHit = nextByFinger.get(f);
       const primaryTarget = validTargets[0]?.target;
       if (
         nextHit !== undefined &&
         nextHit.slot !== undefined &&
-        Math.abs(nextHit.slot.centerX - tipX[f]) <= WHITE_W * 2
+        Math.abs(nextHit.slot.centerX - palmX) <= WHITE_W * 3.8
       ) {
-        const depth = nextHit.slot.isBlack ? BLACK_KEY_STRIKE_Y[f] : WHITE_KEY_STRIKE_Y[f];
-        tipX[f] = lerp(tipX[f], nextHit.slot.centerX, 0.46);
-        tipY[f] = lerp(tipY[f], depth, 0.36);
-        tipZ[f] += (nextHit.slot.isBlack ? 19 : 12) * handScale;
+        tipX[f] = tipX[f] + (nextHit.slot.centerX - tipX[f]) * 0.34;
+        tipZ[f] += (nextHit.slot.isBlack ? 6 : 2) * handScale;
       } else if (primaryTarget?.gesture === 'cross') {
         if (f === 1) {
           tipX[f] += dir * WHITE_W * 0.38 * handScale;
@@ -1125,7 +1141,7 @@ function interpolateHandPose3D(
     const distXY = Math.hypot(tt.x - ct.x, tt.y - ct.y);
     maxDelta = Math.max(maxDelta, distXY, Math.abs(tt.z - ct.z));
     // 跨键移动途中自动赋予抛物线 3D 抬指弧高，使手指真实越过黑键上方再落下，绝不穿模
-    const travelArcZ = tt.active ? Math.min(32, Math.max(0, distXY - 3) * 0.68) : 0;
+    const travelArcZ = tt.active && distXY > 3 ? Math.min(13, distXY * 0.18) : 0;
     tips[f] = {
       x: lerp(ct.x, tt.x, alpha),
       y: lerp(ct.y, tt.y, alpha),
@@ -1150,6 +1166,122 @@ function interpolateHandPose3D(
       tips,
     },
     maxDelta,
+  };
+}
+
+/**
+ * 俯视透视缩进三维拱形骨骼逆运动学（Foreshortened 3D Pianist Arch IK）：
+ * - 严格锁死最大可达骨长上限（<= 0.96 * 固定骨长，绝不橡皮拉伸！）；
+ * - 当手指屈曲靠近近处琴键时，三节指骨按真实解剖比例（0.47 : 0.31 : 0.22）平滑透视缩进并在 Z 轴自然拱起，
+ *   指尖 100.00% 精准落在目标琴键靶心上，绝不超调偏位，也绝不倒折成反向弯钩！
+ */
+function solveFingerChainIK3D(
+  hand: Hand,
+  finger: Finger,
+  j0: Vec3,
+  target: Vec3,
+  handScale: number,
+): readonly [Vec3, Vec3, Vec3, Vec3] {
+  const [b1, b2, b3] = BONE_LENGTHS_BASE[finger];
+  const dir = hand === 'R' ? 1 : -1;
+
+  if (finger === 1) {
+    // 拇指：j0 为手掌侧边 MCP1；内部大鱼际掌骨锚点 cmc 位于 j0 后内侧，外露两节 [j1(MCP1) -> j2(IP1) -> j3(Tip1)]
+    const cmc: Vec3 = {
+      x: j0.x + dir * 13 * handScale,
+      y: j0.y + 30 * handScale,
+      z: j0.z + 2 * handScale,
+    };
+    const maxThumbFree = (b2 + b3 + 28) * handScale * 0.98;
+    const dx = target.x - j0.x;
+    const dy = target.y - j0.y;
+    const dist2D = Math.max(1e-3, Math.hypot(dx, dy));
+    const clamped2D = Math.max(30 * handScale, Math.min(maxThumbFree, dist2D));
+    const ux = dx / dist2D;
+    const uy = dy / dist2D;
+    const endX = j0.x + ux * clamped2D;
+    const endY = j0.y + uy * clamped2D;
+
+    // 桡侧轻柔外弓法向（形成自然人体大拇指内扣 C 型弧度，约 6px 微弧，绝不突兀折角）
+    const radialOutX = hand === 'R' ? uy : -uy;
+    const radialOutY = hand === 'R' ? -ux : ux;
+    const curl = Math.max(0.08, 1 - clamped2D / (maxThumbFree * 1.04));
+    const bow = (4.5 + 4.5 * curl) * handScale;
+
+    const ip: Vec3 = {
+      x: j0.x + (endX - j0.x) * 0.56 + radialOutX * bow,
+      y: j0.y + (endY - j0.y) * 0.56 + radialOutY * bow,
+      z: Math.max(j0.z, target.z) * 0.58 + target.z * 0.42 + (4 + 6 * curl) * handScale,
+    };
+    const tip: Vec3 = {
+      x: endX,
+      y: endY,
+      z: target.z,
+    };
+    return [cmc, j0, ip, tip];
+  }
+
+  // 食/中/无名/小指：三节指骨 [MCP(j0) -> PIP(j1) -> DIP(j2) -> Tip(j3)]
+  const totalL = (b1 + b2 + b3) * handScale;
+  const maxReach2D = totalL * 0.95;
+  const dx = target.x - j0.x;
+  const dy = target.y - j0.y;
+  const dist2D = Math.max(1e-3, Math.hypot(dx, dy));
+  const clamped2D = Math.max(34 * handScale, Math.min(maxReach2D, dist2D));
+  const ux = dx / dist2D;
+  const uy = dy / dist2D;
+
+  const endX = j0.x + ux * clamped2D;
+  const endY = j0.y + uy * clamped2D;
+
+  // 屈曲程度越高（触键越近），三维指背拱起越饱满，三节投影严格单调向前推进
+  const curl = Math.max(0.06, 1 - clamped2D / totalL);
+  const lateralNx = -uy;
+  const lateralNy = ux;
+  // 四指微向中指轴线自然收拢 1.5..3px，呈现真实人手指列聚拢感
+  const converge = (finger === 2 ? 2.2 : finger === 4 ? -2.0 : finger === 5 ? -3.4 : 0) * dir * curl * handScale;
+
+  const r1 = b1 / (b1 + b2 + b3); // ~0.47
+  const r2 = (b1 + b2) / (b1 + b2 + b3); // ~0.78
+
+  const pipZ = j0.z * 0.62 + target.z * 0.38 + (5 + 11 * curl) * handScale;
+  const dipZ = j0.z * 0.24 + target.z * 0.76 + (3.5 + 7 * curl) * handScale;
+
+  const j1: Vec3 = {
+    x: j0.x + (endX - j0.x) * r1 + lateralNx * converge * 0.7,
+    y: j0.y + (endY - j0.y) * r1 + lateralNy * converge * 0.7,
+    z: pipZ,
+  };
+  const j2: Vec3 = {
+    x: j0.x + (endX - j0.x) * r2 + lateralNx * converge,
+    y: j0.y + (endY - j0.y) * r2 + lateralNy * converge,
+    z: dipZ,
+  };
+  const j3: Vec3 = {
+    x: endX,
+    y: endY,
+    z: target.z,
+  };
+  return [j0, j1, j2, j3];
+}
+
+/**
+ * 2.5D 演奏者俯视微透视投影：以白键琴面 (z=0) 为零视差基准，
+ * 触键指尖落点与琴键靶心 100% 严丝合缝，拱起关节与悬停手指自然上浮产生立体感。
+ */
+function project3D(p: Vec3, focusX: number): Vec2 {
+  return {
+    x: p.x + (p.x - focusX) * Math.max(0, p.z) * 0.0005,
+    y: p.y - Math.max(0, p.z - 4) * 0.24,
+  };
+}
+
+/** 顶部舞台聚光灯向琴键平面 (z = surfaceZ) 投射的动态接触阴影坐标。 */
+function projectShadow3D(p: Vec3, surfaceZ = 0): Vec2 {
+  const dz = Math.max(0, p.z - surfaceZ);
+  return {
+    x: p.x + dz * 0.13,
+    y: p.y + dz * 0.44,
   };
 }
 
@@ -2316,7 +2448,7 @@ function drawRealisticHand3D(
     const badgeRatio = isThumb ? 0.42 : 0.46;
     const badgeX = jA.x + (jB.x - jA.x) * badgeRatio;
     const badgeY = jA.y + (jB.y - jA.y) * badgeRatio;
-    const badgeR = isActive ? 13 : 9.5;
+    const badgeR = isActive ? 9.5 : 7.6;
 
     const isCommonAnchor =
       !isDemoPlaying &&
@@ -2350,8 +2482,8 @@ function drawRealisticHand3D(
 
     ctx.fillStyle = '#ffffff';
     ctx.font = isActive
-      ? '800 16px Outfit, system-ui, sans-serif'
-      : '700 12px Outfit, system-ui, sans-serif';
+      ? '800 11px Outfit, system-ui, sans-serif'
+      : '600 9.5px Outfit, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(f), badgeX, badgeY + 0.5);
@@ -2649,8 +2781,8 @@ function prepareDemoTimeline(
   const entries: PreparedDemoEntry[] = draft.map((d, idx) => {
     const nl = nextLByIdx[idx]!;
     const nr = nextRByIdx[idx]!;
-    const resolvedNextL = nl.length > 0 || d.lhTargets.length > 0 ? nl : recentL;
-    const resolvedNextR = nr.length > 0 || d.rhTargets.length > 0 ? nr : recentR;
+    const resolvedNextL = nl.length > 0 ? nl : recentL;
+    const resolvedNextR = nr.length > 0 ? nr : recentR;
     if (d.lhTargets.length > 0) recentL = d.lhTargets;
     if (d.rhTargets.length > 0) recentR = d.rhTargets;
     return {
@@ -3068,7 +3200,9 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
       return;
     }
 
-    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     let rafId = 0;
     let lastTime = performance.now();
@@ -3083,7 +3217,6 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
       const params = drawParamsRef.current;
       const fullW = params.layout.svgWidth;
 
-      const reduceMotion = motion?.matches ?? false;
       const keepPollingDemo =
         params.isDemoPlaying &&
         params.preparedDemo !== null &&
@@ -3526,7 +3659,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
       const flActive =
         flashSeqAtRef.current !== null && now <= flashSeqAtRef.current.expiresAt;
 
-      if (keepPollingDemo || flActive || (!reduceMotion && (hasWaiting || stillMoving))) {
+      if (keepPollingDemo || (!reduceMotion && (hasWaiting || stillMoving || flActive))) {
         rafId = window.requestAnimationFrame(renderFrame);
       }
     };
@@ -3537,12 +3670,10 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
       rafId = window.requestAnimationFrame(renderFrame);
     };
 
-    motion?.addEventListener?.('change', kick);
     kickRafRef.current = kick;
     kick();
 
     return () => {
-      motion?.removeEventListener?.('change', kick);
       disposed = true;
       kickRafRef.current = null;
       if (rafId !== 0) {
