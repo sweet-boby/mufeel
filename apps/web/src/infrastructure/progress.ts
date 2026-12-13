@@ -9,6 +9,7 @@
  * 这样答题热路径上不需要深拷贝整棵状态树。
  */
 
+import { saveBook } from './study-progress';
 import { MODULES, levelRule, moduleById } from '../course/curriculum';
 import type {
   BlindErrorMode,
@@ -405,6 +406,7 @@ export function save(): void {
 }
 
 export function resetAll(): void {
+  saveBook(null);
   state = blank();
   save();
   emit();

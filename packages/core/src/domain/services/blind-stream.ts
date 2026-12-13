@@ -152,6 +152,49 @@ function sameMidiSet(a: readonly number[], b: readonly number[]): boolean {
   return true;
 }
 
+/**
+ * flow 到末步立即结算，不能等句外输入。仅在最近两音原位都错、平移一步
+ * 后唯一吻合时，先归位上一音，再让当前音走正常落键流程。单个替换音、
+ * 证据不足的句尾、含和弦的整段均不猜。漏音留空，多弹并入随后命中的步。
+ */
+function alignFlowMelody(state: BlindStreamState, midi: number): BlindStreamState {
+  const { cursor, steps, playedByStep } = state;
+  const prev = cursor - 1;
+  const target = (i: number) => steps[i]?.notes[0]?.midi;
+  const last = playedByStep[prev];
+  if (!last || last.length !== 1 || last[0] === target(prev) || midi === target(cursor)) {
+    return state;
+  }
+
+  const extra = playedByStep[prev - 1];
+  const inserted = extra?.length === 1 && extra[0] !== target(prev - 1) &&
+    last[0] === target(prev - 1) && midi === target(prev);
+  const omitted = last[0] === target(cursor) && midi === target(cursor + 1);
+  if (inserted === omitted || !steps.every((s) => s.notes.length === 1)) return state;
+
+  const dest = inserted ? prev - 1 : cursor;
+  const move = <T>(values: readonly T[], empty: T, moved: T = values[prev]!): T[] => {
+    const result = values.slice();
+    result[prev] = empty;
+    result[dest] = moved;
+    return result;
+  };
+  const hand = steps[dest]!.notes[0]!.hand;
+  const velocities = state.velocitiesByStep[prev]!.map((v) => ({ ...v, hand }));
+  return {
+    ...state,
+    cursor: dest + 1,
+    playedByStep: move(playedByStep, [], inserted ? [...extra, ...last] : last),
+    onsetMsByStep: move(state.onsetMsByStep, null),
+    heldMsByStep: move(state.heldMsByStep, null),
+    velocitiesByStep: move(state.velocitiesByStep, [],
+      inserted ? [...state.velocitiesByStep[dest]!, ...velocities] : velocities),
+    activePresses: state.activePresses
+      .filter((p) => p.stepIndex !== dest)
+      .map((p) => p.stepIndex === prev ? { ...p, stepIndex: dest } : p),
+  };
+}
+
 /** 处理一次琴键按下，返回下一帧不可变状态（须在 reducer 内调用以防双手同时按下丢状态）。 */
 export function advanceBlindStream(
   state: BlindStreamState,
@@ -163,6 +206,9 @@ export function advanceBlindStream(
     return { ...state, lastOutcome: 'ignored', lastMidi: midi };
   }
 
+  if (state.errorMode === 'flow') {
+    state = alignFlowMelody(state, midi);
+  }
   const step = state.steps[state.cursor];
   if (step === undefined) {
     return { ...state, lastOutcome: 'ignored', lastMidi: midi };

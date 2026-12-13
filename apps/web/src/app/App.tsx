@@ -15,6 +15,7 @@ import { OnboardingOverlay } from '../presentation/components/OnboardingOverlay'
 import { useHashRoute, useProgressVersion } from '../presentation/hooks';
 import { DailyScreen, PracticeScreen } from '../presentation/screens/PracticeScreen';
 import { GuideScreen } from '../presentation/screens/GuideScreen';
+import { StudyScreen } from '../presentation/screens/StudyScreen';
 import { HomeScreen } from '../presentation/screens/HomeScreen';
 import { ModuleScreen } from '../presentation/screens/ModuleScreen';
 import { SettingsScreen } from '../presentation/screens/SettingsScreen';
@@ -38,6 +39,9 @@ export function App(): JSX.Element {
 
   let screen: JSX.Element;
   switch (route.view) {
+    case 'studio':
+      screen = <StudyScreen />;
+      break;
     case 'module':
       screen = <ModuleScreen moduleId={route.a ?? ''} />;
       break;
