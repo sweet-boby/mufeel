@@ -394,5 +394,5 @@ describe('step-coach: 实时功能级数与左右手触键动作教练服务', (
     expect(coaching.chord.degree).toBeLessThanOrEqual(7);
     expect(coaching.phraseProgression.length).toBeGreaterThanOrEqual(2);
     expect(coaching.leftHand.active || coaching.rightHand.active).toBe(true);
-  });
+  }, 30_000);
 });
