@@ -2832,3 +2832,424 @@ button.blind-midi-pill:hover {
 .bbc-ok {
   font-weight: 800;
 }
+
+/* ── 盲弹教练栏「练本句和弦」一键跳转按钮 ─────────────────────────────────────── */
+.bcb-drill-chords-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.22rem 0.62rem;
+  border-radius: 999px;
+  border: 1px solid rgba(167, 139, 250, 0.55);
+  background: rgba(139, 92, 246, 0.18);
+  color: #ddd6fe;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s, border-color 0.14s, transform 0.1s;
+}
+.bcb-drill-chords-btn:hover {
+  background: rgba(139, 92, 246, 0.32);
+  border-color: rgba(196, 181, 253, 0.85);
+  color: #ffffff;
+}
+.bcb-drill-chords-btn:active {
+  transform: translateY(1px);
+}
+
+/* ── 和弦与转换模块页：自选和弦进行拆解台 ─────────────────────────────────────── */
+.chord-custom-launcher {
+  margin-bottom: 1.15rem;
+  padding: 0.95rem 1.05rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.68rem;
+}
+.ccl-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.ccl-title {
+  margin: 0;
+  font-size: 1rem;
+}
+.ccl-sub {
+  margin: 0.18rem 0 0;
+}
+.ccl-input-row {
+  display: flex;
+  gap: 0.55rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ccl-input {
+  flex: 1 1 240px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.ccl-examples {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  flex-wrap: wrap;
+}
+
+/* ── 和弦与转换练习台（ChordTransitionView） ──────────────────────────────────── */
+.chord-hud-card {
+  gap: 0.65rem;
+}
+.chord-back-song-btn {
+  border-color: rgba(167, 139, 250, 0.5);
+  color: #ddd6fe;
+}
+.chord-savings-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.58rem;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.chord-rootonly-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.56rem;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  color: #fcd34d;
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.chord-flow-ribbon {
+  display: flex;
+  align-items: center;
+  gap: 0.32rem;
+  overflow-x: auto;
+  padding: 0.2rem 0.1rem 0.3rem;
+  scrollbar-width: thin;
+}
+.chord-flow-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  flex: 0 0 auto;
+}
+.chord-flow-arrow {
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  opacity: 0.7;
+}
+.chord-flow-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.18rem;
+  min-width: 96px;
+  padding: 0.38rem 0.62rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s, background 0.14s, transform 0.1s;
+}
+.chord-flow-card:hover {
+  border-color: var(--mc, #a78bfa);
+}
+.chord-flow-card.is-done:not(.is-active) {
+  border-color: rgba(16, 185, 129, 0.48);
+  background: rgba(16, 185, 129, 0.09);
+}
+.chord-flow-card.is-active {
+  border-color: var(--mc, #a78bfa);
+  background: rgba(139, 92, 246, 0.22);
+  box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.38);
+}
+.chord-flow-card.is-demo {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.5);
+}
+.cfc-top {
+  display: flex;
+  align-items: baseline;
+  gap: 0.36rem;
+  width: 100%;
+}
+.cfc-idx {
+  font-size: 0.7rem;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.cfc-sym {
+  font-size: 0.96rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+.cfc-check {
+  margin-left: auto;
+  color: #34d399;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+.cfc-sub {
+  display: flex;
+  align-items: center;
+  gap: 0.32rem;
+  font-size: 0.7rem;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.cfc-inv {
+  padding: 0.05rem 0.32rem;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+}
+.cfc-anchor-count {
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+/* ── 舞台顶部：当前和弦解剖与转换秘诀卡（chord-anatomy-card） ──────────────────── */
+.chord-anatomy-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.46rem;
+  padding: 0.62rem 0.85rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.92), rgba(15, 23, 42, 0.76));
+}
+.cac-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.cac-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.52rem;
+  flex-wrap: wrap;
+}
+.cac-symbol {
+  font-size: 1.28rem;
+  font-weight: 900;
+  color: #f8fafc;
+  padding: 0.1rem 0.52rem;
+  border-radius: 8px;
+  background: rgba(139, 92, 246, 0.28);
+  border: 1px solid rgba(167, 139, 250, 0.55);
+  letter-spacing: 0.01em;
+}
+.cac-fullname {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+.cac-degree-pill {
+  font-size: 0.75rem;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #bae6fd;
+  font-weight: 600;
+}
+.cac-symbol-tip {
+  font-size: 0.78rem;
+  color: #cbd5e1;
+}
+.cac-notes-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  font-size: 0.82rem;
+}
+.cac-notes-label {
+  color: #94a3b8;
+}
+.cac-notes-list {
+  color: #fef08a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88rem;
+}
+.cac-step-progress {
+  padding: 0.1rem 0.44rem;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+  font-size: 0.73rem;
+  font-weight: 700;
+}
+
+.cac-fingers-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.cac-hand-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  flex-wrap: wrap;
+}
+.cac-hand-tag {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.1rem 0.4rem;
+  border-radius: 5px;
+}
+.cac-hand-tag.is-lh {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+.cac-hand-tag.is-rh {
+  background: rgba(45, 212, 191, 0.18);
+  color: #5eead4;
+}
+.cac-pill-list {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+.cac-finger-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.14rem 0.46rem;
+  border-radius: 7px;
+  font-size: 0.76rem;
+  background: rgba(30, 41, 59, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #f1f5f9;
+}
+.cac-finger-pill.is-lh {
+  border-color: rgba(56, 189, 248, 0.42);
+}
+.cac-finger-pill.is-rh {
+  border-color: rgba(45, 212, 191, 0.42);
+}
+.cac-finger-pill.is-anchor {
+  border-color: rgba(251, 191, 36, 0.78);
+  background: rgba(120, 53, 15, 0.36);
+}
+.cac-finger-pill.is-hit {
+  border-color: rgba(16, 185, 129, 0.85);
+  background: rgba(6, 95, 70, 0.52);
+  color: #a7f3d0;
+}
+.cac-fp-arrow {
+  opacity: 0.6;
+}
+.cac-fp-note {
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.cac-fp-role {
+  font-size: 0.68rem;
+  color: #94a3b8;
+}
+.cac-fp-anchor {
+  font-size: 0.74rem;
+}
+.cac-rule-badge {
+  margin-left: auto;
+  font-size: 0.76rem;
+  color: #e9d5ff;
+  background: rgba(139, 92, 246, 0.15);
+  border: 1px solid rgba(167, 139, 250, 0.32);
+  padding: 0.18rem 0.56rem;
+  border-radius: 7px;
+}
+
+.cac-transition-row {
+  display: flex;
+  align-items: center;
+  gap: 0.62rem;
+  flex-wrap: wrap;
+  font-size: 0.76rem;
+  padding-top: 0.24rem;
+  border-top: 1px dashed rgba(148, 163, 184, 0.18);
+}
+.cac-trans-title {
+  font-weight: 700;
+  color: #cbd5e1;
+}
+.cac-trans-anchor {
+  color: #fde68a;
+  font-weight: 700;
+  padding: 0.1rem 0.46rem;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+}
+.cac-trans-no-anchor {
+  color: #94a3b8;
+}
+.cac-trans-move {
+  color: #bae6fd;
+}
+
+.chord-miss-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.32rem 0.75rem;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.38);
+  color: #fca5a5;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+/* ── 和弦与转换结算复盘卡片组 ───────────────────────────────────────────────── */
+.chord-feedback-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+.chord-recap-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.42rem;
+  justify-content: center;
+}
+.chord-recap-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.14rem;
+  padding: 0.38rem 0.62rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+}
+.chord-recap-chip:hover {
+  border-color: var(--mc, #a78bfa);
+}
+.crc-notes {
+  font-size: 0.72rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--text-dim);
+}

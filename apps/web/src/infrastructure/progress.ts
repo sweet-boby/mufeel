@@ -34,6 +34,8 @@ export interface LevelStats extends ItemStats {
 
 export type BlindPedalMode = 'smart' | 'phrase-first' | 'sustain-only';
 
+export type ChordTransitionMasteryTier = 'learn' | 'symbol' | 'ear';
+
 export interface Settings {
   volume: number;
   autoAdvance: boolean;
@@ -84,6 +86,8 @@ export interface Settings {
   blindRepertoireScope: 'phrase' | 'follow';
   /** 迁移标记：确保旧版默认 'follow' 自动平滑升级为分散小节精练 'phrase'。 */
   repertoireScopeV2?: boolean;
+  /** 和弦转换练习默认掌握阶段：L1 识弦跟按 ('learn') / L2 看名盲按 ('symbol') / L3 纯听盲按 ('ear')。 */
+  chordTransitionTier: ChordTransitionMasteryTier;
 }
 
 export type BlindTempoScale = 0.6 | 0.75 | 0.9 | 1 | 1.15;
@@ -151,6 +155,7 @@ export const DEFAULT_SETTINGS: Settings = {
   blindBarsPerPhrase: 2,
   blindRepertoireScope: 'phrase',
   repertoireScopeV2: true,
+  chordTransitionTier: 'learn',
 };
 
 function blank(): ProgressState {
@@ -281,6 +286,12 @@ function normalizeSettings(raw: unknown): Settings {
         ? input.blindRepertoireScope
         : DEFAULT_SETTINGS.blindRepertoireScope,
     repertoireScopeV2: true,
+    chordTransitionTier:
+      input.chordTransitionTier === 'learn' ||
+      input.chordTransitionTier === 'symbol' ||
+      input.chordTransitionTier === 'ear'
+        ? input.chordTransitionTier
+        : DEFAULT_SETTINGS.chordTransitionTier,
   };
 }
 
@@ -572,7 +583,7 @@ export function isLevelComplete(moduleId: string, idx: number): boolean {
 }
 
 export function isLevelUnlocked(moduleId: string, idx: number): boolean {
-  if (state.settings.freeRoam || moduleId === 'blindplay') {
+  if (state.settings.freeRoam || moduleId === 'blindplay' || moduleId === 'chordtransitions') {
     return true;
   }
   if (idx === 0) {

@@ -20,6 +20,7 @@ import {
   matchMidiToScale,
 } from '@yuegan/core';
 import { moduleById } from '../../course/curriculum';
+import { getSongChordDrillBridge } from '../../questions';
 import type { RankQuestion } from '../../questions/types';
 import { midiName } from '../../i18n/domain-labels';
 import { useT } from '../../i18n';
@@ -33,6 +34,10 @@ import {
 } from '../../infrastructure/repertoire/open-repertoire-store';
 import { moduleColor } from '../components/Chrome';
 import { BlindPlayAnswer, BlindPlayFeedback } from '../components/BlindPlayView';
+import {
+  ChordTransitionAnswer,
+  ChordTransitionFeedback,
+} from '../components/ChordTransitionView';
 import { ContourChart } from '../components/ContourChart';
 import { HarmonizeAnswer, HarmonizeFeedback } from '../components/HarmonizeView';
 import { NoteTicker } from '../components/NoteTicker';
@@ -58,6 +63,29 @@ export function PracticeScreen({
 
   if (moduleId === 'blindplay' && levelParam.startsWith('pop909-')) {
     return <Pop909PracticeRoute levelParam={levelParam} />;
+  }
+
+  if (moduleId === 'chordtransitions' && levelParam === 'song-drill' && mod !== undefined) {
+    const bridge = getSongChordDrillBridge();
+    const sub =
+      bridge !== null
+        ? bridge.isCustomProgression
+          ? t('chordtransition.customSub')
+          : t('chordtransition.songBridgeSub', { title: bridge.songTitle })
+        : t('module.chordtransitions.level.pop1564.name');
+    const backTo =
+      bridge !== null && !bridge.isCustomProgression && bridge.backHash.length > 0
+        ? bridge.backHash
+        : '#/module/chordtransitions';
+    return (
+      <SessionView
+        cfg={{ mode: 'level', moduleId, songChordBridge: true }}
+        title={t(mod.titleKey)}
+        subtitle={sub}
+        color={mod.color}
+        backTo={backTo}
+      />
+    );
   }
 
   if (moduleId === 'blindplay' && levelParam.startsWith('custom-')) {
@@ -191,13 +219,17 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
       if (state.overlay !== 'none') {
         return;
       }
-      if (q?.kind === 'blindplay' && session.started && session.audioReady) {
+      if (
+        (q?.kind === 'blindplay' || q?.kind === 'chordtransition') &&
+        session.started &&
+        session.audioReady
+      ) {
         return;
       }
       // 测试与模唱使用原生按钮键盘操作，不让全局空格/回车吞掉焦点按钮的点击。
       if (q?.kind === 'test' || q?.kind === 'sing') return;
       if (event.key === 'r' || event.key === 'R') {
-        if (q?.kind === 'blindplay' && !answered) {
+        if ((q?.kind === 'blindplay' || q?.kind === 'chordtransition') && !answered) {
           return;
         }
         session.play();
@@ -362,7 +394,7 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
       ? `${state.dailyDone}/${cfg.dailyTotal ?? DAILY_TOTAL} · ✓ ${state.correctCount}`
       : `${q.kind === 'sing' ? t('sing.selfLabel') : t('practice.score')} ${state.correctCount}/${state.answeredCount}`;
 
-  const isBlindPlay = q.kind === 'blindplay';
+  const isBlindPlay = q.kind === 'blindplay' || q.kind === 'chordtransition';
 
   return (
     <div
@@ -418,6 +450,8 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
             <MelodyAnswer session={session} pianoRef={pianoRef} />
           ) : q.kind === 'blindplay' ? (
             <BlindPlayAnswer session={session} question={q} />
+          ) : q.kind === 'chordtransition' ? (
+            <ChordTransitionAnswer session={session} question={q} />
           ) : q.kind === 'test' ? (
             <TestRound key={state.questionSerial} session={session} question={q} />
           ) : q.kind === 'sing' ? (
@@ -443,6 +477,9 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
               {q.kind === 'sequence' ? <SequenceFeedback session={session} /> : null}
               {q.kind === 'melody' ? <MelodyFeedback session={session} pianoRef={pianoRef} /> : null}
               {q.kind === 'blindplay' ? <BlindPlayFeedback session={session} question={q} /> : null}
+              {q.kind === 'chordtransition' ? (
+                <ChordTransitionFeedback session={session} question={q} />
+              ) : null}
               {q.kind === 'rhythm' ? <RhythmFeedback session={session} /> : null}
               {q.kind === 'harmonize' ? <HarmonizeFeedback session={session} question={q} /> : null}
               {q.kind === 'rank' ? <RankFeedback session={session} question={q} /> : null}

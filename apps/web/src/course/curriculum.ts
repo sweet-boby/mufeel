@@ -18,6 +18,9 @@ import type {
   AccompanimentDistance,
   AccompanimentSide,
   AccompanimentTexture,
+  ChordPracticeHandsMode,
+  ChordTransitionPresetId,
+  ChordVoicingStyle,
   DifficultyTier,
   HarmonizeTier,
   ProgressionStyle,
@@ -34,12 +37,14 @@ export type ModuleId =
   | 'progressions'
   | 'melodies'
   | 'blindplay'
+  | 'chordtransitions'
   | 'rhythm'
   | 'harmonize';
 
 /**
  * 题型：三种沿袭 earpath，`rank` 是 yuegan 的排序题，`test` 是六组连续测试，
- * `sing` 是示范后自唱自评，`blindplay` 是电钢琴盲听盲弹，`rhythm` 是节奏拍感，`harmonize` 是听旋律配伴奏。
+ * `sing` 是示范后自唱自评，`blindplay` 是电钢琴盲听盲弹，`chordtransition` 是和弦指法与平滑转换，
+ * `rhythm` 是节奏拍感，`harmonize` 是听旋律配伴奏。
  */
 export type QuestionKind =
   | 'choice'
@@ -49,6 +54,7 @@ export type QuestionKind =
   | 'test'
   | 'sing'
   | 'blindplay'
+  | 'chordtransition'
   | 'rhythm'
   | 'harmonize';
 
@@ -186,6 +192,15 @@ export interface BlindPlayLevel extends LevelCommon {
   readonly barsPerPhrase?: RepertoireBarsPerPhrase;
 }
 
+/** 和弦指法与平滑转换关卡：原位/一转/二转指法口诀、共同音锚点与华语流行黄金和弦连接。 */
+export interface ChordTransitionLevel extends LevelCommon {
+  readonly kind: 'chordtransition';
+  readonly presetId: ChordTransitionPresetId;
+  readonly defaultHandsMode?: ChordPracticeHandsMode;
+  readonly defaultVoicingStyle?: ChordVoicingStyle;
+  readonly defaultKeyRoot?: number;
+}
+
 /** 节奏与拍感关卡：按节拍器预备拍听节奏型并敲回。 */
 export interface RhythmLevel extends LevelCommon {
   readonly kind: 'rhythm';
@@ -210,6 +225,7 @@ export type LevelDef =
   | TestLevel
   | SingLevel
   | BlindPlayLevel
+  | ChordTransitionLevel
   | RhythmLevel
   | HarmonizeLevel;
 
@@ -574,6 +590,118 @@ export const MODULES: readonly ModuleDef[] = [
     ],
   },
   {
+    id: 'chordtransitions',
+    icon: '❖',
+    color: 'violet',
+    kind: 'chordtransition',
+    titleKey: 'module.chordtransitions.title',
+    promptKey: 'module.chordtransitions.prompt',
+    howToKey: 'module.chordtransitions.howTo',
+    blurbKey: 'module.chordtransitions.blurb',
+    tipKey: 'module.chordtransitions.tip',
+    window: 6,
+    need: 5,
+    levels: [
+      {
+        kind: 'chordtransition',
+        id: 'triadsRoot',
+        sectionKey: 'module.chordtransitions.section.basics',
+        sectionTipKey: 'module.chordtransitions.section.basics.tip',
+        nameKey: 'module.chordtransitions.level.triadsRoot.name',
+        hintKey: 'module.chordtransitions.level.triadsRoot.hint',
+        presetId: 'triads-root',
+        defaultHandsMode: 'rh-triad',
+        defaultVoicingStyle: 'root-only',
+      },
+      {
+        kind: 'chordtransition',
+        id: 'inversionsCycle',
+        nameKey: 'module.chordtransitions.level.inversionsCycle.name',
+        hintKey: 'module.chordtransitions.level.inversionsCycle.hint',
+        presetId: 'inversions-cycle',
+        defaultHandsMode: 'rh-triad',
+        defaultVoicingStyle: 'smooth',
+      },
+      {
+        kind: 'chordtransition',
+        id: 'tonicSubdominant',
+        sectionKey: 'module.chordtransitions.section.voiceLeading',
+        sectionTipKey: 'module.chordtransitions.section.voiceLeading.tip',
+        nameKey: 'module.chordtransitions.level.tonicSubdominant.name',
+        hintKey: 'module.chordtransitions.level.tonicSubdominant.hint',
+        presetId: 'tonic-subdominant',
+        defaultHandsMode: 'rh-triad',
+        defaultVoicingStyle: 'smooth',
+      },
+      {
+        kind: 'chordtransition',
+        id: 'tonicDominant',
+        nameKey: 'module.chordtransitions.level.tonicDominant.name',
+        hintKey: 'module.chordtransitions.level.tonicDominant.hint',
+        presetId: 'tonic-dominant',
+        defaultHandsMode: 'rh-triad',
+        defaultVoicingStyle: 'smooth',
+      },
+      {
+        kind: 'chordtransition',
+        id: 'neighborSwitches',
+        nameKey: 'module.chordtransitions.level.neighborSwitches.name',
+        hintKey: 'module.chordtransitions.level.neighborSwitches.hint',
+        presetId: 'neighbor-switches',
+        defaultHandsMode: 'both-pop',
+        defaultVoicingStyle: 'smooth',
+      },
+      {
+        kind: 'chordtransition',
+        id: 'pop1564',
+        sectionKey: 'module.chordtransitions.section.popLoops',
+        sectionTipKey: 'module.chordtransitions.section.popLoops.tip',
+        nameKey: 'module.chordtransitions.level.pop1564.name',
+        hintKey: 'module.chordtransitions.level.pop1564.hint',
+        presetId: 'pop-1564',
+        defaultHandsMode: 'both-pop',
+        defaultVoicingStyle: 'smooth',
+      },
+      {
+        kind: 'chordtransition',
+        id: 'canonLoop',
+        nameKey: 'module.chordtransitions.level.canonLoop.name',
+        hintKey: 'module.chordtransitions.level.canonLoop.hint',
+        presetId: 'canon-loop',
+        defaultHandsMode: 'both-pop',
+        defaultVoicingStyle: 'smooth',
+      },
+      {
+        kind: 'chordtransition',
+        id: 'mandopop4536',
+        nameKey: 'module.chordtransitions.level.mandopop4536.name',
+        hintKey: 'module.chordtransitions.level.mandopop4536.hint',
+        presetId: 'mandopop-4536251',
+        defaultHandsMode: 'both-pop',
+        defaultVoicingStyle: 'smooth',
+      },
+      {
+        kind: 'chordtransition',
+        id: 'blackKeyTonalities',
+        nameKey: 'module.chordtransitions.level.blackKeyTonalities.name',
+        hintKey: 'module.chordtransitions.level.blackKeyTonalities.hint',
+        presetId: 'black-key-tonalities',
+        defaultHandsMode: 'both-pop',
+        defaultVoicingStyle: 'smooth',
+        defaultKeyRoot: 67,
+      },
+      {
+        kind: 'chordtransition',
+        id: 'seventhsAndSus',
+        nameKey: 'module.chordtransitions.level.seventhsAndSus.name',
+        hintKey: 'module.chordtransitions.level.seventhsAndSus.hint',
+        presetId: 'sevenths-and-sus',
+        defaultHandsMode: 'both-pop',
+        defaultVoicingStyle: 'smooth',
+      },
+    ],
+  },
+  {
     id: 'rhythm',
     icon: '🥁',
     color: 'amber',
@@ -635,12 +763,12 @@ export const ONBOARDING_PATHS = {
   basics: {
     labelKey: 'onboarding.path.basics.label',
     descKey: 'onboarding.path.basics.desc',
-    unlocks: { pitch: 4, intervals: 4, chords: 3, scales: 1, degrees: 1, progressions: 1, melodies: 1, blindplay: 2 },
+    unlocks: { pitch: 4, intervals: 4, chords: 3, scales: 1, degrees: 1, progressions: 1, melodies: 1, blindplay: 2, chordtransitions: 3 },
   },
   experienced: {
     labelKey: 'onboarding.path.experienced.label',
     descKey: 'onboarding.path.experienced.desc',
-    unlocks: { pitch: 8, intervals: 9, chords: 7, scales: 4, degrees: 3, progressions: 3, melodies: 3, blindplay: 5 },
+    unlocks: { pitch: 8, intervals: 9, chords: 7, scales: 4, degrees: 3, progressions: 3, melodies: 3, blindplay: 5, chordtransitions: 6 },
   },
 } as const;
 

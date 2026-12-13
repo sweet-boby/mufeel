@@ -11,6 +11,10 @@ import type {
   BlindPhrasePlan,
   BlindStreamState,
   BlindStreamSummary,
+  ChordPracticeHandsMode,
+  ChordTransitionDrillPlan,
+  ChordTransitionPresetId,
+  ChordVoicingStyle,
   DrillSpec,
   Exercise,
   HarmonizeExercise,
@@ -286,12 +290,42 @@ export interface HarmonizeQuestion extends QuestionCommon {
   };
 }
 
+/** 和弦与转换专项训练：认识和弦构成音、掌握原位与转位标准指法（1-3-5 / 1-2-5 / 5-2-1）与保留共同音平滑连接。 */
+export interface ChordTransitionQuestion extends QuestionCommon {
+  readonly kind: 'chordtransition';
+  readonly levelId: string;
+  readonly presetId?: ChordTransitionPresetId;
+  readonly plan: ChordTransitionDrillPlan;
+  readonly hands: 'rh' | 'lh' | 'both';
+  readonly handsMode: ChordPracticeHandsMode;
+  readonly voicingStyle: ChordVoicingStyle;
+  readonly keyRoot: number;
+  readonly stepTimingsMs: readonly BlindStepTiming[];
+  readonly phraseStartOffsetMs: number;
+  readonly backBridge?: {
+    readonly songTitle: string;
+    readonly backHash: string;
+  };
+  getPlayWindow(): BlindPlayWindow | null;
+  getDemoFrames(): readonly RepertoireDemoFrame[];
+  getDemoElapsedMs(): number | null;
+  playCurrentChord(chordIndex: number): Promise<void>;
+  playFullProgression(fromStep?: number): Promise<void>;
+  playAnchorOnly(): Promise<void>;
+  playStepAudio(stepIndex: number): Promise<void>;
+  grade(
+    stream: BlindStreamState,
+    elapsedMs?: number,
+  ): { result: QuestionResult; summary: BlindStreamSummary };
+}
+
 export type Question =
   | ChoiceQuestion
   | SequenceQuestion
   | MelodyQuestion
   | RankQuestion
   | BlindPlayQuestion
+  | ChordTransitionQuestion
   | TestQuestion
   | SingQuestion
   | RhythmQuestion

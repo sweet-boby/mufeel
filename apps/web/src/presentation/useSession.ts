@@ -27,20 +27,29 @@ import {
   type BlindHandFocus,
   type BlindStreamState,
   type BlindStreamSummary,
+  type ChordPracticeHandsMode,
+  type ChordVoicingStyle,
   type HarmonizeGradeSummary,
   type Judgment,
   type RankSequence,
   type RepertoireBarsPerPhrase,
   type RepertoireTextureMode,
   type RhythmSummary,
+  chordIndexForDrillStep,
 } from '@yuegan/core';
 import { MODULES, levelRule, moduleById } from '../course/curriculum';
 import {
   clearBlindLevelScopes,
+  clearChordDrillOverrides,
   generate,
   generateCustomMidiBlindPlay,
   generateOpenRepertoireBlindPlay,
+  generateSongBridgeChordTransition,
+  getSongChordDrillBridge,
   resetPickState,
+  setChordDrillHandsMode,
+  setChordDrillKeyRoot,
+  setChordDrillVoicingStyle,
   type Question,
 } from '../questions';
 import {
@@ -76,6 +85,7 @@ export interface SessionConfig {
   levelIdx?: number;
   customMidiId?: string;
   pop909Id?: string;
+  songChordBridge?: boolean;
   dailyTotal?: number;
 }
 
@@ -223,7 +233,9 @@ function reducer(state: SessionState, action: Action): SessionState {
                 }
                 return stream;
               })()
-            : null,
+            : action.q.kind === 'chordtransition'
+              ? createBlindStreamState(action.q.plan.steps, 'gate')
+              : null,
       };
     case 'playing':
       return {
@@ -303,12 +315,19 @@ function reducer(state: SessionState, action: Action): SessionState {
         blindEventSeq: state.blindEventSeq + 1,
       };
     case 'blind-reset':
-      if (state.q === null || state.q.kind !== 'blindplay' || state.answered) {
+      if (
+        state.q === null ||
+        (state.q.kind !== 'blindplay' && state.q.kind !== 'chordtransition') ||
+        state.answered
+      ) {
         return state;
       }
       return {
         ...state,
-        blindStream: createBlindStreamState(state.q.plan.steps, action.errorMode),
+        blindStream: createBlindStreamState(
+          state.q.plan.steps,
+          state.q.kind === 'chordtransition' ? 'gate' : action.errorMode,
+        ),
         blindFirstPressAt: null,
         blindLastPressAt: null,
         blindEventSeq: state.blindEventSeq + 1,
@@ -401,6 +420,13 @@ export interface Session {
   selectBlindPhrase: (phraseIndex: number) => void;
   drillBlindPhrase: (phraseIndex: number) => void;
   playFullBlindDemo: (fromStep?: number) => void;
+  setChordVoicingStyle: (style: ChordVoicingStyle) => void;
+  setChordHandsMode: (mode: ChordPracticeHandsMode) => void;
+  setChordKeyRoot: (keyRoot: number) => void;
+  setChordMasteryTier: (tier: Progress.ChordTransitionMasteryTier) => void;
+  hearCurrentChord: (chordIdx?: number) => void;
+  playFullChordDemo: (fromStep?: number) => void;
+  jumpToChordIndex: (chordIdx: number) => void;
   stopPlayback: () => void;
   repeatBlindPhrase: () => void;
   next: () => void;
@@ -510,7 +536,17 @@ export function useSession(cfg: SessionConfig): Session {
     };
 
     let question: Question | null = null;
-    if (cfg.pop909Id !== undefined) {
+    if (cfg.songChordBridge === true) {
+      const mod = moduleById('chordtransitions');
+      const bridge = getSongChordDrillBridge();
+      setRepertoireLoading(false);
+      setRepertoireError(null);
+      if (mod !== undefined && bridge !== null && bridge.rawChordSymbols.length > 0) {
+        question = generateSongBridgeChordTransition(mod, bridge, ctx);
+      } else {
+        question = generate('chordtransitions', 5, ctx);
+      }
+    } else if (cfg.pop909Id !== undefined) {
       const mod = moduleById('blindplay');
       const loaded = getLoadedPop909Song(cfg.pop909Id);
       if (loaded === undefined) {
@@ -566,7 +602,17 @@ export function useSession(cfg: SessionConfig): Session {
       settings.blindL3ErrorMode,
     );
     dispatch({ type: 'question', q: question, blindErrorMode });
-  }, [cfg.customMidiId, cfg.levelIdx, cfg.mode, cfg.moduleId, cfg.pop909Id, clearAuto, ctx, stopPlayback]);
+  }, [
+    cfg.customMidiId,
+    cfg.levelIdx,
+    cfg.mode,
+    cfg.moduleId,
+    cfg.pop909Id,
+    cfg.songChordBridge,
+    clearAuto,
+    ctx,
+    stopPlayback,
+  ]);
 
   const play = useCallback(() => {
     const question = state.q;
@@ -665,6 +711,7 @@ export function useSession(cfg: SessionConfig): Session {
     if (started && audioReady && state.q === null && !repertoireLoading && repertoireError === null) {
       resetPickState();
       clearBlindLevelScopes();
+      clearChordDrillOverrides();
       resetSingKeys();
       nextQuestion();
     }
@@ -706,7 +753,10 @@ export function useSession(cfg: SessionConfig): Session {
       }
       submittedQuestion.current = question;
       const { justCompleted } =
-        cfg.customMidiId !== undefined || cfg.pop909Id !== undefined || question.levelIdx < 0
+        cfg.customMidiId !== undefined ||
+        cfg.pop909Id !== undefined ||
+        cfg.songChordBridge === true ||
+        question.levelIdx < 0
           ? { justCompleted: false }
           : Progress.recordAnswer(
               question.moduleId,
@@ -717,7 +767,7 @@ export function useSession(cfg: SessionConfig): Session {
             );
       dispatch({ type: 'answered', result, judgment, justCompleted, ...extra });
     },
-    [cfg.customMidiId, cfg.pop909Id, state.q],
+    [cfg.customMidiId, cfg.pop909Id, cfg.songChordBridge, state.q],
   );
 
   /** 连续测试交卷：一轮一次判分，只有整轮通过才算这一「题」答对。 */
@@ -909,7 +959,11 @@ export function useSession(cfg: SessionConfig): Session {
   const pressBlindNote = useCallback(
     (midi: number, velocity?: number) => {
       const current = state.q;
-      if (current === null || current.kind !== 'blindplay' || state.answered) {
+      if (
+        current === null ||
+        (current.kind !== 'blindplay' && current.kind !== 'chordtransition') ||
+        state.answered
+      ) {
         return;
       }
       if (autoLeadTimerRef.current !== null) {
@@ -932,7 +986,11 @@ export function useSession(cfg: SessionConfig): Session {
   const releaseBlindNote = useCallback(
     (midi: number, pedalHeld = false) => {
       const current = state.q;
-      if (current === null || current.kind !== 'blindplay' || state.answered) {
+      if (
+        current === null ||
+        (current.kind !== 'blindplay' && current.kind !== 'chordtransition') ||
+        state.answered
+      ) {
         return;
       }
       dispatch({ type: 'blind-release', midi, now: performance.now(), pedalHeld });
@@ -941,14 +999,20 @@ export function useSession(cfg: SessionConfig): Session {
   );
 
   const undoBlindNote = useCallback(() => {
-    if (state.answered || state.q?.kind !== 'blindplay') {
+    if (
+      state.answered ||
+      (state.q?.kind !== 'blindplay' && state.q?.kind !== 'chordtransition')
+    ) {
       return;
     }
     dispatch({ type: 'blind-undo' });
   }, [state.answered, state.q]);
 
   const resetBlindPhrase = useCallback(() => {
-    if (state.answered || state.q?.kind !== 'blindplay') {
+    if (
+      state.answered ||
+      (state.q?.kind !== 'blindplay' && state.q?.kind !== 'chordtransition')
+    ) {
       return;
     }
     stopPlayback();
@@ -982,7 +1046,10 @@ export function useSession(cfg: SessionConfig): Session {
 
   const hearBlindCurrentNote = useCallback(() => {
     const current = state.q;
-    if (current === null || current.kind !== 'blindplay') {
+    if (
+      current === null ||
+      (current.kind !== 'blindplay' && current.kind !== 'chordtransition')
+    ) {
       return;
     }
     stopPlayback();
@@ -1398,6 +1465,124 @@ export function useSession(cfg: SessionConfig): Session {
     [clearAuto, nextQuestion, state.q],
   );
 
+  const setChordVoicingStyle = useCallback(
+    (style: ChordVoicingStyle) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'chordtransition') {
+        return;
+      }
+      setChordDrillVoicingStyle(current.levelId, style);
+      nextQuestion();
+    },
+    [nextQuestion, state.q],
+  );
+
+  const setChordHandsMode = useCallback(
+    (mode: ChordPracticeHandsMode) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'chordtransition') {
+        return;
+      }
+      setChordDrillHandsMode(current.levelId, mode);
+      nextQuestion();
+    },
+    [nextQuestion, state.q],
+  );
+
+  const setChordKeyRoot = useCallback(
+    (keyRoot: number) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'chordtransition') {
+        return;
+      }
+      setChordDrillKeyRoot(current.levelId, keyRoot);
+      nextQuestion();
+    },
+    [nextQuestion, state.q],
+  );
+
+  const setChordMasteryTier = useCallback(
+    (tier: Progress.ChordTransitionMasteryTier) => {
+      Progress.updateSettings({ chordTransitionTier: tier });
+      if (state.q?.kind === 'chordtransition' && !state.answered) {
+        dispatch({ type: 'blind-reset', errorMode: 'gate' });
+      }
+    },
+    [state.answered, state.q],
+  );
+
+  const hearCurrentChord = useCallback(
+    (explicitChordIdx?: number) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'chordtransition') {
+        return;
+      }
+      stopPlayback();
+      const cursor =
+        state.answered || state.blindStream === null
+          ? 0
+          : Math.min(state.blindStream.cursor, Math.max(0, current.plan.steps.length - 1));
+      const chordIdx =
+        explicitChordIdx ?? chordIndexForDrillStep(current.plan, cursor);
+      const token = playTokenRef.current + 1;
+      playTokenRef.current = token;
+      dispatch({ type: 'playing', value: true });
+      dispatch({ type: 'played' });
+      void current
+        .playCurrentChord(chordIdx)
+        .catch((error: unknown) => console.warn('yuegan: 和弦重听失败', error))
+        .finally(() => {
+          if (playTokenRef.current === token) {
+            dispatch({ type: 'playing', value: false });
+          }
+        });
+    },
+    [state.answered, state.blindStream, state.q, stopPlayback],
+  );
+
+  const playFullChordDemo = useCallback(
+    (fromStep = 0) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'chordtransition') {
+        return;
+      }
+      if (state.playing) {
+        stopPlayback();
+        return;
+      }
+      stopPlayback();
+      const token = playTokenRef.current + 1;
+      playTokenRef.current = token;
+      dispatch({ type: 'playing', value: true, fullDemo: true });
+      dispatch({ type: 'played' });
+      void current
+        .playFullProgression(fromStep)
+        .catch((error: unknown) => console.warn('yuegan: 和弦连接示范失败', error))
+        .finally(() => {
+          if (playTokenRef.current === token) {
+            dispatch({ type: 'playing', value: false });
+          }
+        });
+    },
+    [state.playing, state.q, stopPlayback],
+  );
+
+  const jumpToChordIndex = useCallback(
+    (chordIdx: number) => {
+      const current = state.q;
+      if (current === null || current.kind !== 'chordtransition') {
+        return;
+      }
+      const node = current.plan.chords[chordIdx];
+      if (node === undefined) return;
+      if (!state.answered) {
+        dispatch({ type: 'blind-jump', cursor: node.startStep });
+      }
+      hearCurrentChord(chordIdx);
+    },
+    [hearCurrentChord, state.answered, state.q],
+  );
+
   // 分手伴奏模式：主手推进每一步时柔和叠加对侧伴奏音，并保存全曲实时断点句号
   useEffect(() => {
     const current = state.q;
@@ -1468,12 +1653,12 @@ export function useSession(cfg: SessionConfig): Session {
     }
   }, [replayBlindSegmentAt, state.answered, state.blindStream, state.q]);
 
-  // 盲听盲弹完成最后一步时自动判分结算
+  // 盲听盲弹与和弦转换完成最后一步时自动判分结算
   useEffect(() => {
     const current = state.q;
     if (
       current === null ||
-      current.kind !== 'blindplay' ||
+      (current.kind !== 'blindplay' && current.kind !== 'chordtransition') ||
       state.answered ||
       state.blindStream === null ||
       !state.blindStream.completed
@@ -1514,6 +1699,7 @@ export function useSession(cfg: SessionConfig): Session {
       // 排序题与盲听盲弹不自动强跳：弹完一句留在当前句复盘，方便用踏板/Tab 重弹本句或单踩下一句
       state.q?.kind !== 'rank' &&
       state.q?.kind !== 'blindplay' &&
+      state.q?.kind !== 'chordtransition' &&
       state.q?.kind !== 'test' &&
       state.q?.kind !== 'sing' &&
       !state.pendingCelebration &&
@@ -1570,6 +1756,13 @@ export function useSession(cfg: SessionConfig): Session {
         if (current.kind === 'blindplay') {
           return { anchors: current.plan.anchors, steps: current.plan.steps };
         }
+        if (current.kind === 'chordtransition') {
+          return {
+            anchors: current.plan.anchors,
+            steps: current.plan.steps,
+            chords: current.plan.chords,
+          };
+        }
         return null;
       },
     };
@@ -1589,6 +1782,7 @@ export function useSession(cfg: SessionConfig): Session {
       cfg.mode === 'daily' ||
       cfg.customMidiId !== undefined ||
       cfg.pop909Id !== undefined ||
+      cfg.songChordBridge === true ||
       cfg.moduleId === undefined ||
       cfg.levelIdx === undefined
     ) {
@@ -1666,6 +1860,13 @@ export function useSession(cfg: SessionConfig): Session {
     selectBlindPhrase,
     drillBlindPhrase,
     playFullBlindDemo,
+    setChordVoicingStyle,
+    setChordHandsMode,
+    setChordKeyRoot,
+    setChordMasteryTier,
+    hearCurrentChord,
+    playFullChordDemo,
+    jumpToChordIndex,
     stopPlayback,
     repeatBlindPhrase,
     next,

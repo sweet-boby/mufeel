@@ -12,6 +12,7 @@ import { generateDegree, generateProgression } from './functional-modules';
 import { generateMelody } from './melodies';
 import { generateRank } from './rank';
 import { generateBlindPlay } from './blindplay';
+import { generateChordTransition } from './chord-transitions';
 import { generateHarmonize } from './harmonize';
 import { generateRhythm } from './rhythm';
 import { generateSing } from './sing';
@@ -24,6 +25,20 @@ export {
   generateCustomMidiBlindPlay,
   generateOpenRepertoireBlindPlay,
 } from './blindplay';
+export {
+  clearChordDrillOverrides,
+  formatChordNodeSymbol,
+  generateSongBridgeChordTransition,
+  getSongChordDrillBridge,
+  normalizeKeyRootMidi,
+  pitchClassLabel,
+  setChordDrillHandsMode,
+  setChordDrillKeyRoot,
+  setChordDrillVoicingStyle,
+  setSongChordDrillBridge,
+  transposeRawChordSymbol,
+  type SongChordDrillBridge,
+} from './chord-transitions';
 export type { GenerateContext, Question } from './types';
 
 function dispatch(
@@ -55,6 +70,8 @@ function dispatch(
       return generateMelody(mod, level, levelIdx, ctx);
     case 'blindplay':
       return generateBlindPlay(mod, level, levelIdx, ctx);
+    case 'chordtransition':
+      return generateChordTransition(mod, level, levelIdx, ctx);
     case 'rhythm':
       return generateRhythm(mod, level, levelIdx, ctx);
     case 'harmonize':

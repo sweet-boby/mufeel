@@ -49,6 +49,10 @@ import {
   formatChordProgressionShort,
   setBlindPieceCursor,
 } from '../../questions/blindplay';
+import {
+  pitchClassLabel,
+  setSongChordDrillBridge,
+} from '../../questions';
 import { Ring, TopBar, formatPct, moduleColor } from '../components/Chrome';
 import { go, useProgressVersion } from '../hooks';
 
@@ -93,6 +97,101 @@ const ARTIST_FILTERS: readonly {
 
 const REPERTOIRE_BAR_OPTIONS: readonly RepertoireBarsPerPhrase[] = [1, 2, 4, 8];
 const REPERTOIRE_PAGE_STEP = 36;
+const CHORD_KEY_ROOTS: readonly number[] = [60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71];
+const CUSTOM_CHORD_EXAMPLES: readonly string[] = [
+  'C G Am Em F C Dm7 G7',
+  'F G Em Am Dm7 G7 C',
+  'C Gsus4 G Am7 F C/E Dm7 G7',
+];
+
+function CustomChordDrillPanel(): JSX.Element {
+  const t = useT();
+  const [rawInput, setRawInput] = useState<string>(CUSTOM_CHORD_EXAMPLES[0]!);
+  const [keyRoot, setKeyRoot] = useState<number>(60);
+
+  const parsedChords = useMemo(
+    () =>
+      rawInput
+        .split(/[\s,，→\-|]+/)
+        .map((token) => token.trim())
+        .filter((token) => token.length > 0),
+    [rawInput],
+  );
+
+  const handleLaunch = (): void => {
+    if (parsedChords.length === 0) return;
+    setSongChordDrillBridge({
+      songTitle: parsedChords.join(' → '),
+      backHash: '#/module/chordtransitions',
+      keyRoot,
+      rawChordSymbols: parsedChords,
+      isCustomProgression: true,
+    });
+    go('#/practice/chordtransitions/song-drill');
+  };
+
+  return (
+    <section className="card chord-custom-launcher" aria-label={t('module.chordtransitions.customTitle')}>
+      <div className="ccl-head">
+        <div>
+          <h2 className="ccl-title">🎹 {t('module.chordtransitions.customTitle')}</h2>
+          <p className="tiny muted ccl-sub">{t('module.chordtransitions.customSub')}</p>
+        </div>
+        <select
+          className="blind-select"
+          value={keyRoot}
+          aria-label={t('chordtransition.keySelectAria')}
+          onChange={(ev) => setKeyRoot(Number(ev.target.value))}
+        >
+          {CHORD_KEY_ROOTS.map((midi) => (
+            <option key={midi} value={midi}>
+              {t('chordtransition.keyOption', { key: pitchClassLabel(midi % 12, midi) })}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="ccl-input-row">
+        <input
+          type="text"
+          className="pop909-search ccl-input"
+          value={rawInput}
+          placeholder={t('module.chordtransitions.customPlaceholder')}
+          aria-label={t('module.chordtransitions.customTitle')}
+          onChange={(ev) => setRawInput(ev.target.value)}
+          onKeyDown={(ev) => {
+            if (ev.key === 'Enter') {
+              ev.preventDefault();
+              handleLaunch();
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="btn primary"
+          disabled={parsedChords.length === 0}
+          onClick={handleLaunch}
+        >
+          {t('module.chordtransitions.customLaunch')} →
+        </button>
+      </div>
+
+      <div className="ccl-examples">
+        <span className="tiny muted">{t('module.chordtransitions.customExamplesLabel')}</span>
+        {CUSTOM_CHORD_EXAMPLES.map((example) => (
+          <button
+            key={example}
+            type="button"
+            className={rawInput === example ? 'pop909-pill active' : 'pop909-pill'}
+            onClick={() => setRawInput(example)}
+          >
+            {example.split(' ').join(' → ')}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 function formatRepertoireKey(rawKey: string | undefined): string | null {
   if (rawKey === undefined || rawKey.trim().length === 0 || rawKey === 'N') {
@@ -598,6 +697,22 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
     if (level.kind === 'harmonize') {
       return [t(`module.harmonize.chip.${level.tier}`)];
     }
+    if (level.kind === 'chordtransition') {
+      const mode = level.defaultHandsMode ?? 'both-pop';
+      const voicing = level.defaultVoicingStyle ?? 'smooth';
+      const chips = [
+        t(`chordtransition.handsMode.${mode}`),
+        t(`chordtransition.voicing.${voicing}`),
+      ];
+      if (level.defaultKeyRoot !== undefined && level.defaultKeyRoot % 12 !== 0) {
+        chips.push(
+          t('chordtransition.keyOption', {
+            key: pitchClassLabel(level.defaultKeyRoot % 12, level.defaultKeyRoot),
+          }),
+        );
+      }
+      return chips;
+    }
     if ('items' in level) return level.items.map(itemLabel);
     if ('pool' in level) return level.pool.map(itemLabel);
     return [];
@@ -621,6 +736,8 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
         <strong>{t('module.howToList')} · </strong>
         {t(mod.tipKey)}
       </div>
+
+      {moduleId === 'chordtransitions' ? <CustomChordDrillPanel /> : null}
 
       {moduleId === 'blindplay' ? (
         <section className="card pop909-browser" aria-label={t('module.blindplay.pop909Title')}>

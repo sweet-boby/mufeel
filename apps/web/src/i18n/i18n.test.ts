@@ -338,6 +338,65 @@ describe('课程表与乐理数据的 key', () => {
       }
     }
 
+    // 6) 和弦与转换专项模块的动态 key
+    for (const v of ['smooth', 'root-only']) {
+      if (zh[`chordtransition.voicing.${v}`] === undefined) {
+        missing.push(`chordtransition.voicing.${v}`);
+      }
+    }
+    for (const hm of ['both-pop', 'rh-triad', 'lh-triad', 'arpeggio']) {
+      if (zh[`chordtransition.handsMode.${hm}`] === undefined) {
+        missing.push(`chordtransition.handsMode.${hm}`);
+      }
+    }
+    for (const ctTier of ['learn', 'symbol', 'ear']) {
+      if (zh[`chordtransition.tier.${ctTier}`] === undefined) {
+        missing.push(`chordtransition.tier.${ctTier}`);
+      }
+    }
+    for (const inv of ['root', 'first', 'second', 'third']) {
+      if (zh[`chordtransition.inv.${inv}`] === undefined) {
+        missing.push(`chordtransition.inv.${inv}`);
+      }
+      if (zh[`chordtransition.invShort.${inv}`] === undefined) {
+        missing.push(`chordtransition.invShort.${inv}`);
+      }
+    }
+    for (const q of [
+      'maj',
+      'min',
+      'dom7',
+      'maj7',
+      'min7',
+      'dim',
+      'aug',
+      'sus2',
+      'sus4',
+      'power',
+    ]) {
+      if (zh[`chordtransition.qualityFull.${q}`] === undefined) {
+        missing.push(`chordtransition.qualityFull.${q}`);
+      }
+    }
+    for (const role of ['root', 'third', 'fifth', 'seventh', 'sus']) {
+      if (zh[`chordtransition.toneRole.${role}`] === undefined) {
+        missing.push(`chordtransition.toneRole.${role}`);
+      }
+    }
+    for (const rule of [
+      'standard-triad',
+      'rh-first-inv-use-2',
+      'lh-second-inv-use-2',
+      'seventh-four-finger',
+      'bass-fifth-octave',
+      'bass-root',
+      'black-key-ergonomic',
+    ]) {
+      if (zh[`chordtransition.rule.${rule}`] === undefined) {
+        missing.push(`chordtransition.rule.${rule}`);
+      }
+    }
+
     expect([...new Set(missing)]).toEqual([]);
   });
 });

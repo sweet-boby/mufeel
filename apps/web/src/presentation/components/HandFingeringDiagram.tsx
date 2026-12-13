@@ -76,6 +76,8 @@ export interface HandFingeringDiagramProps {
   blindNextPreview?: boolean | undefined;
   revealTarget?: boolean | undefined;
   stageHeader?: ReactNode | undefined;
+  /** Optional MIDI keys that remain stationary from the previous chord ("Common-Tone Anchors ⚓"). */
+  commonToneMidis?: readonly number[] | undefined;
 }
 
 const WHITE_W = 48;
@@ -208,6 +210,7 @@ interface KeyStrikeCue {
   readonly matched: boolean;
   readonly pressed: boolean;
   readonly gesture: FingerGesture;
+  readonly isCommonAnchor?: boolean;
 }
 
 interface KeySlot {
@@ -1678,16 +1681,21 @@ function drawOnKeyStrikeCallouts(
     const slot = layout.byMidi.get(cue.midi);
     if (slot === undefined) continue;
 
+    const isAnchor = cue.isCommonAnchor === true && !cue.matched;
     const accent = cue.matched
       ? '#10b981'
-      : cue.hand === 'L'
-        ? '#38bdf8'
-        : '#2dd4bf';
+      : isAnchor
+        ? '#f59e0b'
+        : cue.hand === 'L'
+          ? '#38bdf8'
+          : '#2dd4bf';
     const glowFill = cue.matched
       ? 'rgba(16, 185, 129, 0.24)'
-      : cue.hand === 'L'
-        ? 'rgba(56, 189, 248, 0.24)'
-        : 'rgba(45, 212, 191, 0.24)';
+      : isAnchor
+        ? 'rgba(245, 158, 11, 0.28)'
+        : cue.hand === 'L'
+          ? 'rgba(56, 189, 248, 0.24)'
+          : 'rgba(45, 212, 191, 0.24)';
 
     // 胶囊固定在指尖前方无遮挡净空区：黑键位于上半部 (KEY_TOP + 34)，白键位于黑键底缘下方净空带 (KEY_TOP + 130)
     const pillCenterX = slot.centerX;
@@ -1698,16 +1706,24 @@ function drawOnKeyStrikeCallouts(
 
     ctx.save();
 
-    // 1. 琴键触点靶心光环 + 垂直引导光束
+    // 1. 琴键触点靶心光环 + 共同音金色锚定外光晕 + 垂直引导光束
     const pulse = !cue.pressed && !reduceMotion ? 0.5 + 0.5 * Math.sin(nowMs / 160) : 0;
     const targetR = (slot.isBlack ? 9.5 : 11.5) + pulse * 2.2;
     ctx.fillStyle = glowFill;
     ctx.beginPath();
-    ctx.arc(pillCenterX, strikeY, targetR + 2.5, 0, Math.PI * 2);
+    ctx.arc(pillCenterX, strikeY, targetR + (isAnchor ? 4.2 : 2.5), 0, Math.PI * 2);
     ctx.fill();
 
+    if (isAnchor) {
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+      ctx.lineWidth = 1.35;
+      ctx.beginPath();
+      ctx.arc(pillCenterX, strikeY, targetR + 3.6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     ctx.strokeStyle = accent;
-    ctx.lineWidth = cue.pressed ? 2.4 : 1.8;
+    ctx.lineWidth = cue.pressed || isAnchor ? 2.4 : 1.8;
     ctx.beginPath();
     ctx.arc(pillCenterX, strikeY, targetR, 0, Math.PI * 2);
     ctx.stroke();
@@ -1715,7 +1731,7 @@ function drawOnKeyStrikeCallouts(
     // 胶囊到触点靶心的纤细准星连线
     if (strikeY - pillCenterY > 18) {
       ctx.strokeStyle = accent;
-      ctx.globalAlpha = 0.62;
+      ctx.globalAlpha = isAnchor ? 0.8 : 0.62;
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.moveTo(pillCenterX, pillCenterY + 11);
@@ -1724,24 +1740,28 @@ function drawOnKeyStrikeCallouts(
       ctx.globalAlpha = 1;
     }
 
-    // 2. 高对比深色玻璃指号胶囊（如 "左5" / "右1"）
+    // 2. 高对比深色玻璃指号胶囊（共同音驻留指附加金色边框与 "⚓" 锚点标识，如 "右5⚓"）
     const handPrefix = cue.hand === 'L' ? leftShort : rightShort;
-    const label = `${handPrefix}${cue.finger}`;
-    const pillW = slot.isBlack ? 26 : 32;
+    const label = isAnchor ? `${handPrefix}${cue.finger}⚓` : `${handPrefix}${cue.finger}`;
+    const pillW = isAnchor ? (slot.isBlack ? 35 : 42) : slot.isBlack ? 26 : 32;
     const pillH = 18;
     const px = pillCenterX - pillW / 2;
     const py = pillCenterY - pillH / 2;
 
-    ctx.fillStyle = cue.pressed ? accent : 'rgba(9, 14, 24, 0.92)';
+    ctx.fillStyle = cue.pressed
+      ? accent
+      : isAnchor
+        ? 'rgba(34, 21, 6, 0.94)'
+        : 'rgba(9, 14, 24, 0.92)';
     drawRoundedRect(ctx, px, py, pillW, pillH, 6);
     ctx.fill();
 
-    ctx.strokeStyle = cue.pressed ? '#ffffff' : accent;
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = cue.pressed ? '#ffffff' : isAnchor ? '#fbbf24' : accent;
+    ctx.lineWidth = isAnchor ? 1.85 : 1.6;
     ctx.stroke();
 
     // 胶囊底部微三角指向触点
-    ctx.fillStyle = cue.pressed ? '#ffffff' : accent;
+    ctx.fillStyle = cue.pressed ? '#ffffff' : isAnchor ? '#fbbf24' : accent;
     ctx.beginPath();
     ctx.moveTo(pillCenterX - 3.2, py + pillH);
     ctx.lineTo(pillCenterX + 3.2, py + pillH);
@@ -1749,7 +1769,7 @@ function drawOnKeyStrikeCallouts(
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = cue.pressed ? '#061018' : '#ffffff';
+    ctx.fillStyle = cue.pressed ? '#061018' : isAnchor ? '#fef3c7' : '#ffffff';
     ctx.font = slot.isBlack
       ? '800 10px Outfit, system-ui, sans-serif'
       : '800 11px Outfit, system-ui, sans-serif';
@@ -2048,6 +2068,7 @@ function drawRealisticHand3D(
   handStyle: HandVisualStyle,
   handOpacity: number,
   handScale: number,
+  commonToneSet: ReadonlySet<number> | null,
 ): void {
   if (!pose.visible) return;
 
@@ -2429,14 +2450,28 @@ function drawRealisticHand3D(
     const badgeY = jA.y + (jB.y - jA.y) * badgeRatio;
     const badgeR = isActive ? 9.5 : 7.6;
 
+    const isCommonAnchor =
+      !isDemoPlaying &&
+      showDetails &&
+      isActive &&
+      !tp.matched &&
+      tp.midi !== null &&
+      commonToneSet?.has(tp.midi) === true;
+
     ctx.save();
     ctx.globalAlpha = isActive ? 1 : 0.64;
     ctx.beginPath();
     ctx.arc(badgeX, badgeY, badgeR, 0, Math.PI * 2);
     if (isActive) {
-      ctx.fillStyle = tp.matched ? '#10b981' : hand === 'L' ? '#0284c7' : '#0d9488';
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.65;
+      ctx.fillStyle = tp.matched
+        ? '#10b981'
+        : isCommonAnchor
+          ? '#d97706'
+          : hand === 'L'
+            ? '#0284c7'
+            : '#0d9488';
+      ctx.strokeStyle = isCommonAnchor ? '#fde68a' : '#ffffff';
+      ctx.lineWidth = isCommonAnchor ? 1.9 : 1.65;
     } else {
       ctx.fillStyle = 'rgba(10, 15, 25, 0.8)';
       ctx.strokeStyle = `rgba(${rimRgb}, 0.5)`;
@@ -2454,14 +2489,21 @@ function drawRealisticHand3D(
     ctx.fillText(String(f), badgeX, badgeY + 0.5);
     ctx.restore();
 
-    // 激活指尖触键脉冲光圈与穿/扩动作符号
+    // 激活指尖触键脉冲光圈（共同音驻留锚指叠加暖金色双环光晕）与穿/扩动作符号
     if (isActive) {
       const ringR = tp.pressed
         ? tipR * 1.22
         : tipR * (1.08 + (reduceMotion ? 0 : 0.2 * (0.5 + 0.5 * Math.sin(nowMs / 165))));
       ctx.save();
-      ctx.strokeStyle = tp.matched ? '#34d399' : accentHex;
-      ctx.lineWidth = tp.pressed || isDemoPlaying ? 2.3 : 1.75;
+      if (isCommonAnchor) {
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.58)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(pTip.x, pTip.y, ringR + 3.4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = tp.matched ? '#34d399' : isCommonAnchor ? '#f59e0b' : accentHex;
+      ctx.lineWidth = tp.pressed || isDemoPlaying || isCommonAnchor ? 2.3 : 1.75;
       ctx.beginPath();
       ctx.arc(pTip.x, pTip.y, ringR, 0, Math.PI * 2);
       ctx.stroke();
@@ -2815,12 +2857,20 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
   blindNextPreview = Progress.DEFAULT_SETTINGS.blindNextPreview,
   revealTarget = true,
   stageHeader,
+  commonToneMidis,
 }: HandFingeringDiagramProps): JSX.Element | null {
   const t = useT();
 
   const showKeyboard = tier === 'guided' || tier === 'anchor' || reviewMode;
   const showTargetGuide = isDemoPlaying || reviewMode || tier !== 'anchor' || revealTarget;
   const showDetails = (tier === 'guided' || tier === 'anchor' || reviewMode) && showTargetGuide;
+  const commonToneSet = useMemo(
+    () =>
+      commonToneMidis !== undefined && commonToneMidis.length > 0 && showDetails && !isDemoPlaying
+        ? new Set(commonToneMidis)
+        : null,
+    [commonToneMidis, isDemoPlaying, showDetails],
+  );
 
   const layout = useMemo(
     () => buildKeyboardLayout(keyRange, handsMode, phraseSteps, demoFrames),
@@ -3012,6 +3062,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
           matched: isHit,
           pressed: isHit,
           gesture: n.gesture,
+          isCommonAnchor: commonToneSet?.has(n.midi) === true,
         });
       }
     } else if (reviewMode && visibleTargets.length > 0 && showKeyboard) {
@@ -3032,6 +3083,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     }
     return { keyStates: map, stepStrikeCues: cues };
   }, [
+    commonToneSet,
     flashKey,
     isDemoPlaying,
     lhTargets,
@@ -3108,6 +3160,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     handsMode,
     showLeft,
     showRight,
+    commonToneSet,
     leftLabel: t('blindplay.handLeftShort'),
     rightLabel: t('blindplay.handRightShort'),
   });
@@ -3133,6 +3186,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     handsMode,
     showLeft,
     showRight,
+    commonToneSet,
     leftLabel: t('blindplay.handLeftShort'),
     rightLabel: t('blindplay.handRightShort'),
   };
@@ -3559,6 +3613,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
               params.handStyle,
               params.handOpacity,
               params.handScale,
+              params.commonToneSet,
             );
           }
           if (rigR !== null) {
@@ -3574,6 +3629,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
               params.handStyle,
               params.handOpacity,
               params.handScale,
+              params.commonToneSet,
             );
           }
         }
@@ -3630,6 +3686,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     kickRafRef.current?.();
   }, [
     blindNextPreview,
+    commonToneSet,
     fingerSpread,
     flashKey,
     getDemoTimeMs,

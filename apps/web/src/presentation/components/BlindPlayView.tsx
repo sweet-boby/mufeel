@@ -44,6 +44,10 @@ import { pianoEngine } from '../../infrastructure/audio/piano-engine';
 import { midiEngine } from '../../infrastructure/midi/midi-engine';
 import { createPedalGestureController } from '../../infrastructure/midi/pedal-gestures';
 import * as Progress from '../../infrastructure/progress';
+import {
+  setSongChordDrillBridge,
+  transposeRawChordSymbol,
+} from '../../questions';
 import type { BlindPlayQuestion, BlindPracticeScope } from '../../questions/types';
 import { go } from '../hooks';
 import type { Session } from '../useSession';
@@ -77,6 +81,31 @@ const TEXTURE_MODE_OPTIONS: readonly {
 const TEMPO_OPTIONS: readonly Progress.BlindTempoScale[] = [0.6, 0.75, 0.9, 1, 1.15];
 
 const TRANSPOSE_OFFSETS = [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6] as const;
+
+const DEGREE_SEMITONES: Readonly<Record<number, number>> = {
+  1: 0,
+  2: 2,
+  3: 4,
+  4: 5,
+  5: 7,
+  6: 9,
+  7: 11,
+};
+
+const ASCII_PC_FOR_BRIDGE: readonly string[] = [
+  'C',
+  'C#',
+  'D',
+  'Eb',
+  'E',
+  'F',
+  'F#',
+  'G',
+  'Ab',
+  'A',
+  'Bb',
+  'B',
+];
 
 function timingTagKey(tag: BlindTimingTag): string {
   return `blindplay.timing.${tag}`;
@@ -783,6 +812,59 @@ export function BlindPlayAnswer({
     visualStepIndex,
   ]);
 
+  const phraseBridgeSpec = useMemo(() => {
+    const isMinorSig =
+      question.keySignature !== undefined && question.keySignature.includes(':min');
+    const bridgeKeyRoot =
+      60 + ((((question.effectiveKeyRoot + (isMinorSig ? 3 : 0)) % 12) + 12) % 12);
+    const list: string[] = [];
+    if (question.stepChords !== undefined) {
+      for (let i = visibleStartStep; i < visibleEndStep; i += 1) {
+        const raw = question.stepChords[i];
+        if (raw === null || raw === undefined) continue;
+        const trimmed = raw.trim();
+        if (trimmed.length === 0 || trimmed === 'N' || trimmed === 'X') continue;
+        const shifted = transposeRawChordSymbol(trimmed, question.transposeSemitones);
+        if (list[list.length - 1] !== shifted) {
+          list.push(shifted);
+        }
+      }
+    }
+    if (list.length < 2 && activeCoaching !== null && activeCoaching.phraseProgression.length >= 2) {
+      list.length = 0;
+      const tonicPc = bridgeKeyRoot % 12;
+      for (const item of activeCoaching.phraseProgression) {
+        const baseSemi = DEGREE_SEMITONES[item.degree] ?? 0;
+        const accDelta = item.accidental === 'b' ? -1 : item.accidental === '#' ? 1 : 0;
+        const pc = (((tonicPc + baseSemi + accDelta) % 12) + 12) % 12;
+        const sym = `${ASCII_PC_FOR_BRIDGE[pc]!}:${item.quality}`;
+        if (list[list.length - 1] !== sym) {
+          list.push(sym);
+        }
+      }
+    }
+    return { keyRoot: bridgeKeyRoot, chords: list };
+  }, [
+    activeCoaching,
+    question.effectiveKeyRoot,
+    question.keySignature,
+    question.stepChords,
+    question.transposeSemitones,
+    visibleEndStep,
+    visibleStartStep,
+  ]);
+
+  const launchPhraseChordDrill = useCallback(() => {
+    if (phraseBridgeSpec.chords.length < 2) return;
+    setSongChordDrillBridge({
+      songTitle: question.songTitle,
+      backHash: window.location.hash || '#/module/blindplay',
+      keyRoot: phraseBridgeSpec.keyRoot,
+      rawChordSymbols: phraseBridgeSpec.chords,
+    });
+    go('#/practice/chordtransitions/song-drill');
+  }, [phraseBridgeSpec.chords, phraseBridgeSpec.keyRoot, question.songTitle]);
+
   const stageCoachingNode = useMemo(() => {
     if (activeCoaching === null) {
       return null;
@@ -820,6 +902,15 @@ export function BlindPlayAnswer({
               ))}
             </div>
           ) : null}
+          {phraseBridgeSpec.chords.length >= 2 ? (
+            <button
+              type="button"
+              className="bcb-drill-chords-btn"
+              onClick={launchPhraseChordDrill}
+            >
+              🎹 {t('blindplay.coach.practicePhraseChords')}
+            </button>
+          ) : null}
         </div>
         <div className="bcb-hands-grid">
           {showLh ? (
@@ -853,7 +944,7 @@ export function BlindPlayAnswer({
         </div>
       </div>
     );
-  }, [activeCoaching, question.hands, t]);
+  }, [activeCoaching, launchPhraseChordDrill, phraseBridgeSpec.chords.length, question.hands, t]);
 
   // 电脑键盘快捷键与（未接电钢琴时的）双排虚拟琴键盲打映射
   useEffect(() => {

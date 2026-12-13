@@ -1277,4 +1277,149 @@ export const en: Dict = {
   'blindplay.coach.fingerOver': 'Cross-over ↶: cross over thumb {dir} · {target}',
   'blindplay.coach.stretch': 'Stretch ↔: widen hand {dir} {n} keys · {target}',
   'blindplay.coach.handShift': 'Shift hand ⇒: move hand {dir} {n} keys to {target}',
+  'blindplay.coach.practicePhraseChords': 'Drill phrase chords',
+
+  // ── Chord Fingering & Voice-Leading Transition Trainer ───────────────────────
+  'module.chordtransitions.title': 'Chords & Transitions',
+  'module.chordtransitions.blurb':
+    'Learn chord names, canonical 1-3-5 / 1-2-5 / 5-2-1 fingerings, and smooth common-tone voice leading',
+  'module.chordtransitions.tip':
+    'Beginners often jump the whole hand to root position on every chord change. Real pianists keep 1–2 common-tone anchor fingers planted on the same keys and move the remaining fingers by a single step — while applying two golden inversion rules: RH 1-2-5 for 1st inversions and LH 5-2-1 for 2nd inversions.',
+  'module.chordtransitions.prompt':
+    'Inspect the chord anatomy & fingering rule, keep common-tone anchors planted, and play through the progression',
+  'module.chordtransitions.howTo':
+    'L1 shows full chord names, constituent notes, canonical fingerings, and ⚓ common-tone anchors; switch to L2 to play from chord symbols alone, or L3 to play purely by ear.',
+  'module.chordtransitions.customTitle': 'Custom Chord Progression Workshop',
+  'module.chordtransitions.customSub':
+    'Paste any chord progression from a song sheet (space or arrow separated) to inspect notes, inversion fingerings, and smooth transitions',
+  'module.chordtransitions.customPlaceholder': 'e.g. C G Am Em F C Dm7 G7',
+  'module.chordtransitions.customLaunch': 'Start Chord Drill',
+  'module.chordtransitions.customExamplesLabel': 'Popular progressions:',
+
+  'module.chordtransitions.section.basics': '1. Triad Shapes & Canonical Inversion Fingerings',
+  'module.chordtransitions.section.basics.tip':
+    'Master the six diatonic triads first, then lock in root position (1-3-5), 1st inversion (RH 1-2-5), and 2nd inversion (LH 5-2-1).',
+  'module.chordtransitions.section.voiceLeading': '2. Common-Tone Anchors & Closest-Inversion Switches',
+  'module.chordtransitions.section.voiceLeading.tip':
+    'Keep ⚓ common-tone fingers planted while neighboring fingers step by 1 key — toggle Root-Only anytime to feel how much hand jumping smooth inversions save.',
+  'module.chordtransitions.section.popLoops': '3. Essential Pop Accompaniment Loops & Color Chords',
+  'module.chordtransitions.section.popLoops.tip':
+    'Left-hand fifth bass + right-hand smooth inversions across iconic pop loops, black-key tonalities, seventh chords, and sus4 resolutions.',
+
+  'module.chordtransitions.level.triadsRoot.name': 'Six Diatonic Triads in Root Position (I · ii · iii · IV · V · vi)',
+  'module.chordtransitions.level.triadsRoot.hint':
+    'Standard RH 1-3-5 triad shape — learn the name and three constituent notes of every diatonic triad.',
+  'module.chordtransitions.level.inversionsCycle.name': 'Root · 1st · 2nd Inversions (The 1-3-5 vs 1-2-5 Fingering Rule)',
+  'module.chordtransitions.level.inversionsCycle.hint':
+    'Cycle each triad through all three positions and feel why RH switches to 1-2-5 on 1st inversions.',
+  'module.chordtransitions.level.tonicSubdominant.name': 'Tonic ↔ Subdominant Anchor Switch (I ↔ IV · Keep Thumb on Root)',
+  'module.chordtransitions.level.tonicSubdominant.hint':
+    'From C to F/C, keep thumb planted on C while fingers 3 and 5 step up one white key.',
+  'module.chordtransitions.level.tonicDominant.name': 'Tonic ↔ Dominant Anchor Switch (I ↔ V · Keep Pinky on Common Tone)',
+  'module.chordtransitions.level.tonicDominant.hint':
+    'From C to G/B, keep finger 5 planted on G while thumb steps left to B and index plays D (1-2-5).',
+  'module.chordtransitions.level.neighborSwitches.name': 'Two-Hand Pop Accompaniment Intro (I → vi → IV → V Smooth Loop)',
+  'module.chordtransitions.level.neighborSwitches.hint':
+    'Steady LH root-fifth bass foundation paired with smooth RH common-tone triad transitions.',
+  'module.chordtransitions.level.pop1564.name': 'The Pop Four-Chord Loop (1 – 5 – 6m – 4 Smooth Voice Leading)',
+  'module.chordtransitions.level.pop1564.hint':
+    'C → G/B → Am → F/A: the iconic four-chord hit progression with minimal right-hand travel.',
+  'module.chordtransitions.level.canonLoop.name': 'Pachelbel / Pop Canon Loop (1 – 5 – 6m – 3m – 4 – 1 – 4 – 5)',
+  'module.chordtransitions.level.canonLoop.hint':
+    'Eight-chord Canon sequence powering countless Mandopop ballads, woven with smooth inversions.',
+  'module.chordtransitions.level.mandopop4536.name': 'Mandopop Ballad Royal Progression (4 – 5 – 3m – 6m – 2m – 5 – 1)',
+  'module.chordtransitions.level.mandopop4536.hint':
+    'Signature chorus circle-of-fifths progression heard across Jay Chou, JJ Lin, and Eason Chan hits.',
+  'module.chordtransitions.level.blackKeyTonalities.name': 'Black-Key Tonality Accompaniment (G Major · Switchable to Any Key)',
+  'module.chordtransitions.level.blackKeyTonalities.hint':
+    'Starts in G major (with F♯ black-key placement) — use the 12-key selector to drill F, D, B♭, and more.',
+  'module.chordtransitions.level.seventhsAndSus.name': 'Color Chords: Sevenths & Sus4 Resolution (maj7 · m7 · Vsus4→V)',
+  'module.chordtransitions.level.seventhsAndSus.hint':
+    'Four-finger lush seventh voicings (1-2-3-5) and expressive sus4-to-major tension resolution.',
+
+  'chordtransition.songBridgePrompt': 'Phrase chord transition drill from "{title}"',
+  'chordtransition.songBridgeSub': 'Phrase Chord Drill · {title}',
+  'chordtransition.customPrompt': 'Custom chord progression anatomy & smooth voice-leading drill',
+  'chordtransition.customSub': 'Custom Chord Progression',
+  'chordtransition.backToSong': 'Back to "{title}"',
+  'chordtransition.voicingAria': 'Voice-leading mode',
+  'chordtransition.voicing.smooth': 'Smooth Inversions',
+  'chordtransition.voicing.root-only': 'Root-Only Compare',
+  'chordtransition.handsModeAria': 'Hands practice mode',
+  'chordtransition.handsMode.both-pop': 'Two-Hand Pop',
+  'chordtransition.handsMode.rh-triad': 'RH Chords',
+  'chordtransition.handsMode.lh-triad': 'LH Chords',
+  'chordtransition.handsMode.arpeggio': 'Arpeggio',
+  'chordtransition.tierAria': 'Chord mastery tier',
+  'chordtransition.tier.learn': 'L1 Guided Anatomy',
+  'chordtransition.tier.symbol': 'L2 Symbol Only',
+  'chordtransition.tier.ear': 'L3 Pure Ear',
+  'chordtransition.keySelectAria': 'Select practice key',
+  'chordtransition.keyOption': 'Key of {key}',
+  'chordtransition.savingsBadge': '{pct}% less jump vs root',
+  'chordtransition.savingsTooltip':
+    'Smooth inversions move {smooth} semitones total vs {root} semitones in root-only jumps',
+  'chordtransition.rootOnlyDistanceBadge': 'Root-only jump: {n} st',
+  'chordtransition.ribbonAria': 'Chord progression flow ribbon',
+  'chordtransition.earMysterySub': 'By ear',
+  'chordtransition.cardDeg': 'Deg {deg} {numeral}',
+  'chordtransition.inv.root': 'Root Pos',
+  'chordtransition.inv.first': '1st Inversion',
+  'chordtransition.inv.second': '2nd Inversion',
+  'chordtransition.inv.third': '3rd Inversion',
+  'chordtransition.invShort.root': 'Root',
+  'chordtransition.invShort.first': '1st Inv',
+  'chordtransition.invShort.second': '2nd Inv',
+  'chordtransition.invShort.third': '3rd Inv',
+  'chordtransition.qualityFull.maj': ' Major',
+  'chordtransition.qualityFull.min': ' Minor',
+  'chordtransition.qualityFull.dom7': ' Dominant 7th',
+  'chordtransition.qualityFull.maj7': ' Major 7th',
+  'chordtransition.qualityFull.min7': ' Minor 7th',
+  'chordtransition.qualityFull.dim': ' Diminished',
+  'chordtransition.qualityFull.aug': ' Augmented',
+  'chordtransition.qualityFull.sus2': ' Sus2',
+  'chordtransition.qualityFull.sus4': ' Sus4',
+  'chordtransition.qualityFull.power': ' Power 5th',
+  'chordtransition.toneRole.root': 'Root',
+  'chordtransition.toneRole.third': '3rd',
+  'chordtransition.toneRole.fifth': '5th',
+  'chordtransition.toneRole.seventh': '7th',
+  'chordtransition.toneRole.sus': 'Sus',
+  'chordtransition.rule.standard-triad':
+    'Root-position rule: skip every other key — RH 1-3-5 · LH 5-3-1',
+  'chordtransition.rule.rh-first-inv-use-2':
+    '1st-inversion rule: upper 4th span is wide — use RH 1-2-5 (instead of 3) for natural relaxation',
+  'chordtransition.rule.lh-second-inv-use-2':
+    '2nd-inversion rule: lower 4th span is wide — use LH 5-2-1 (instead of 3) for stable support',
+  'chordtransition.rule.seventh-four-finger':
+    'Seventh-chord rule: four-finger 1-2-3-5 (or 1-2-4-5) matched to interval spans',
+  'chordtransition.rule.bass-fifth-octave':
+    'Pop LH bass: finger 5 on root + finger 1 on fifth for a clean low-end foundation',
+  'chordtransition.rule.bass-root':
+    'Single LH root bass: keeps low register clear while RH carries chord color',
+  'chordtransition.rule.black-key-ergonomic':
+    'Black-key ergonomics: slide palm slightly forward into the keybed so thumb stays relaxed',
+  'chordtransition.anatomyAria': 'Active chord notes, canonical fingering rule, and transition tips',
+  'chordtransition.fullTitle': '{root}{quality} · {inv}',
+  'chordtransition.degreeBadge': 'Deg {deg} ({numeral}) · {fn}',
+  'chordtransition.symbolBlindTip':
+    'Play this chord from its symbol & inversion by memory (2 misses auto-reveals keys)',
+  'chordtransition.constituentNotes': 'Notes:',
+  'chordtransition.arpStepProgress': 'Arp {cur}/{total}',
+  'chordtransition.anchorTitle': 'Common tone shared with previous chord — keep finger planted',
+  'chordtransition.transitionFromTo': '{from} → {to} switch:',
+  'chordtransition.keepAnchors': 'Keep planted: {list}',
+  'chordtransition.anchorItem': '{hand}{finger} on {note}',
+  'chordtransition.noCommonTone': 'No common tone — glide hand smoothly to neighbor keys',
+  'chordtransition.movePress': '{hand}{finger}→{note}',
+  'chordtransition.moveRight': '{hand}{finger} right {keys}k→{note}',
+  'chordtransition.moveLeft': '{hand}{finger} left {keys}k→{note}',
+  'chordtransition.hearCurrentChord': 'Hear Chord',
+  'chordtransition.playFullProgression': 'Demo Progression',
+  'chordtransition.resetProgression': 'Restart Loop',
+  'chordtransition.compareWithRoot': 'Compare Root Jumps',
+  'chordtransition.switchToSmooth': 'Switch to Smooth Inversions',
+  'chordtransition.feedbackSummary':
+    'First-try accuracy {acc}% · {mistakes} misses · Voice movement {smoothDist} st (vs {rootDist} st in root jumps)',
 };
