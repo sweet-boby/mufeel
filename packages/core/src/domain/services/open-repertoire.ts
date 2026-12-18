@@ -40,6 +40,10 @@ export interface OpenRepertoireSongMeta {
   readonly beatsPerBar?: number;
   readonly barCount?: number;
   readonly durationSec?: number;
+  readonly coreDegrees?: readonly string[];
+  readonly uniqueChordCount?: number;
+  readonly chordMask?: number;
+  readonly starterScore?: number;
 }
 
 export interface OpenRepertoireAnnotation {
