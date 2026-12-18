@@ -11,6 +11,7 @@
 
 import { useEffect, useState, type JSX } from 'react';
 import * as Progress from '../infrastructure/progress';
+import { normalizePop909Id } from '../infrastructure/repertoire/open-repertoire-store';
 import { OnboardingOverlay } from '../presentation/components/OnboardingOverlay';
 import { useHashRoute, useProgressVersion } from '../presentation/hooks';
 import { DailyScreen, PracticeScreen } from '../presentation/screens/PracticeScreen';
@@ -18,7 +19,15 @@ import { GuideScreen } from '../presentation/screens/GuideScreen';
 import { HomeScreen } from '../presentation/screens/HomeScreen';
 import { ModuleScreen } from '../presentation/screens/ModuleScreen';
 import { SettingsScreen } from '../presentation/screens/SettingsScreen';
+import { SongJourneyScreen, type SongJourneyStep } from '../presentation/screens/SongJourneyScreen';
 import { StatsScreen } from '../presentation/screens/StatsScreen';
+
+function parseJourneyStep(raw: string | undefined): SongJourneyStep | undefined {
+  if (raw === undefined) return undefined;
+  const n = Number(raw);
+  if (n === 1 || n === 2 || n === 3 || n === 4 || n === 5) return n;
+  return undefined;
+}
 
 function RedirectToPitch(): JSX.Element {
   useEffect(() => {
@@ -66,6 +75,12 @@ export function App(): JSX.Element {
     case 'guide':
       screen = <GuideScreen />;
       break;
+    case 'song': {
+      const songId = normalizePop909Id(route.a ?? '714');
+      const initialStep = parseJourneyStep(route.b);
+      screen = <SongJourneyScreen key={songId} songId={songId} initialStep={initialStep} />;
+      break;
+    }
     default:
       screen = <HomeScreen />;
   }
