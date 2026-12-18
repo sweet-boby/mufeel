@@ -8,14 +8,23 @@
  * 音高坐标：本引擎收 MIDI 号（C4 = 60）。core 的半音坐标（C4 = 0）在适配器里换算。
  */
 
-import { eventsDuration, type PlaybackEvent } from '../../questions/playback';
+import { eventsDuration, type PlaybackBus, type PlaybackEvent } from '../../questions/playback';
 import { loadPianoSamples, type PianoSamples } from './piano-samples';
+
+export type DrumHitKind = 'kick' | 'snare' | 'hihat' | 'count-accent' | 'count-click';
+
+export interface DrumHitScheduleItem {
+  readonly atSec: number;
+  readonly kind: DrumHitKind;
+  readonly vel: number;
+}
 
 interface NormalizedNoteItem {
   readonly midi: number;
   readonly at: number;
   readonly dur: number;
   readonly vel: number;
+  readonly bus: PlaybackBus;
   readonly nextSameMidiAt: number | null;
   readonly hasCloseStepNeighbor: boolean;
 }
@@ -30,14 +39,15 @@ const SCHEDULER_TICK_MS = 420;
 const VOICE_HEADROOM = 0.56;
 
 function flattenAndLinkNotes(events: readonly PlaybackEvent[]): NormalizedNoteItem[] {
-  const raw: { midi: number; at: number; dur: number; vel: number }[] = [];
+  const raw: { midi: number; at: number; dur: number; vel: number; bus: PlaybackBus }[] = [];
   for (const ev of events) {
     const midis = ev.midis ?? (ev.midi === undefined ? [] : [ev.midi]);
     const vel = Math.max(0.05, Math.min(1, ev.vel ?? 0.85));
     const at = Math.max(0, ev.at);
     const dur = Math.max(0.08, ev.dur);
+    const bus: PlaybackBus = ev.bus ?? 'user';
     for (const midi of midis) {
-      raw.push({ midi, at, dur, vel });
+      raw.push({ midi, at, dur, vel, bus });
     }
   }
   raw.sort((a, b) => a.at - b.at || a.midi - b.midi);
@@ -64,12 +74,18 @@ function flattenAndLinkNotes(events: readonly PlaybackEvent[]): NormalizedNoteIt
       at: item.at,
       dur: item.dur,
       vel: item.vel,
+      bus: item.bus,
       nextSameMidiAt: nextAt !== null && nextAt > item.at + 0.015 ? nextAt : null,
       hasCloseStepNeighbor,
     };
     nextByMidi.set(item.midi, item.at);
   }
   return out;
+}
+
+function clampBusGain(value: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(0, Math.min(1, value));
 }
 
 /** 生成 1.15 秒温暖木质琴房立体声脉冲响应（零外部网络请求，消除干采样尾音生硬截断感）。 */
@@ -114,13 +130,23 @@ export class PianoEngine {
   #lastProgress = 0;
   #gestureActivated = false;
   #voiceMixBus: GainNode | null = null;
+  #melodyBus: GainNode | null = null;
+  #accompBus: GainNode | null = null;
+  #drumBus: GainNode | null = null;
   #master: GainNode | null = null;
   #volume = 0.9;
+  #melodyGuideVolume = 0.75;
+  #accompGuideVolume = 0.35;
+  #drumVolume = 0.65;
   #active = new Set<AudioBufferSourceNode>();
+  #activeDrums = new Set<AudioScheduledSourceNode>();
+  #noiseBuffer: AudioBuffer | null = null;
   #liveVoicesByMidi = new Map<number, { gain: GainNode; source: AudioBufferSourceNode }>();
   #timer: ReturnType<typeof setTimeout> | null = null;
   #lookaheadTimer: ReturnType<typeof setInterval> | null = null;
+  #loopTimer: ReturnType<typeof setTimeout> | null = null;
   #seqStartCtxSec: number | null = null;
+  #backingLoopPeriodSec: number | null = null;
   #settle: (() => void) | null = null;
   #metroTimer: ReturnType<typeof setInterval> | null = null;
   #metroBeat = 0;
@@ -144,7 +170,15 @@ export class PianoEngine {
     if (this.#samples === null || this.#seqStartCtxSec === null) {
       return null;
     }
-    return (this.#samples.context.currentTime - this.#seqStartCtxSec) * 1000;
+    const rawSec = this.#samples.context.currentTime - this.#seqStartCtxSec;
+    if (
+      this.#backingLoopPeriodSec !== null &&
+      this.#backingLoopPeriodSec > 0 &&
+      rawSec >= this.#backingLoopPeriodSec
+    ) {
+      return (rawSec % this.#backingLoopPeriodSec) * 1000;
+    }
+    return rawSec * 1000;
   }
 
   /** 首次用户交互时静默预热音频上下文与钢琴采样，避免切关反复弹出「点一下开始」。 */
@@ -164,6 +198,45 @@ export class PianoEngine {
     if (this.#master !== null) {
       this.#master.gain.value = value;
     }
+  }
+
+  /** 主旋律引导音量（实时平滑调节，无点击爆音、无需重播）。 */
+  setMelodyGuideVolume(value: number): void {
+    const clamped = clampBusGain(value, this.#melodyGuideVolume);
+    this.#melodyGuideVolume = clamped;
+    if (this.#melodyBus !== null && this.#samples !== null) {
+      this.#melodyBus.gain.setTargetAtTime(clamped, this.#samples.context.currentTime, 0.03);
+    }
+  }
+
+  /** 伴奏和弦音量（实时平滑调节）。 */
+  setAccompGuideVolume(value: number): void {
+    const clamped = clampBusGain(value, this.#accompGuideVolume);
+    this.#accompGuideVolume = clamped;
+    if (this.#accompBus !== null && this.#samples !== null) {
+      this.#accompBus.gain.setTargetAtTime(clamped, this.#samples.context.currentTime, 0.03);
+    }
+  }
+
+  /** 鼓组律动音量（实时平滑调节）。 */
+  setDrumVolume(value: number): void {
+    const clamped = clampBusGain(value, this.#drumVolume);
+    this.#drumVolume = clamped;
+    if (this.#drumBus !== null && this.#samples !== null) {
+      this.#drumBus.gain.setTargetAtTime(clamped, this.#samples.context.currentTime, 0.03);
+    }
+  }
+
+  getMelodyGuideVolume(): number {
+    return this.#melodyGuideVolume;
+  }
+
+  getAccompGuideVolume(): number {
+    return this.#accompGuideVolume;
+  }
+
+  getDrumVolume(): number {
+    return this.#drumVolume;
   }
 
   get loadedCount(): number {
@@ -211,7 +284,151 @@ export class PianoEngine {
     }
 
     this.#voiceMixBus = voiceBus;
+
+    const melodyBus = context.createGain();
+    melodyBus.gain.value = this.#melodyGuideVolume;
+    melodyBus.connect(voiceBus);
+    this.#melodyBus = melodyBus;
+
+    const accompBus = context.createGain();
+    accompBus.gain.value = this.#accompGuideVolume;
+    accompBus.connect(voiceBus);
+    this.#accompBus = accompBus;
+
+    // 鼓组直连限幅器/主输出，绕过琴房混响以保持干脆清晰的底鼓与军鼓瞬态
+    const drumBus = context.createGain();
+    drumBus.gain.value = this.#drumVolume;
+    drumBus.connect(limiter);
+    this.#drumBus = drumBus;
+
     return voiceBus;
+  }
+
+  #resolveNoteBus(context: AudioContext, bus: PlaybackBus): AudioNode {
+    const defaultBus = this.#ensureOutputBus(context);
+    if (bus === 'melody') {
+      return this.#melodyBus ?? defaultBus;
+    }
+    if (bus === 'accompaniment') {
+      return this.#accompBus ?? defaultBus;
+    }
+    return defaultBus;
+  }
+
+  #getNoiseBuffer(context: AudioContext): AudioBuffer {
+    if (this.#noiseBuffer !== null && this.#noiseBuffer.sampleRate === context.sampleRate) {
+      return this.#noiseBuffer;
+    }
+    const sr = context.sampleRate;
+    const len = Math.max(1, Math.round(sr * 0.25));
+    const buf = context.createBuffer(1, len, sr);
+    const data = buf.getChannelData(0);
+    let seed = 0x51a7c3d1;
+    for (let i = 0; i < len; i += 1) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      data[i] = (seed / 0xffffffff) * 2 - 1;
+    }
+    this.#noiseBuffer = buf;
+    return buf;
+  }
+
+  #trackDrumNode(node: AudioScheduledSourceNode): void {
+    this.#activeDrums.add(node);
+    node.onended = () => {
+      this.#activeDrums.delete(node);
+    };
+  }
+
+  #scheduleDrumHit(
+    context: AudioContext,
+    startAt: number,
+    hit: DrumHitScheduleItem,
+  ): void {
+    this.#ensureOutputBus(context);
+    const drumBus = this.#drumBus ?? this.#master ?? context.destination;
+    const t = Math.max(context.currentTime, startAt + Math.max(0, hit.atSec));
+    const vel = Math.max(0.05, Math.min(1, hit.vel));
+
+    if (hit.kind === 'kick') {
+      const osc = context.createOscillator();
+      const gain = context.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(130, t);
+      osc.frequency.exponentialRampToValueAtTime(48, t + 0.09);
+
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.82 * vel, t + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+
+      osc.connect(gain).connect(drumBus);
+      osc.start(t);
+      osc.stop(t + 0.25);
+      this.#trackDrumNode(osc);
+      return;
+    }
+
+    if (hit.kind === 'snare') {
+      const noise = context.createBufferSource();
+      noise.buffer = this.#getNoiseBuffer(context);
+      const bp = context.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1850, t);
+      bp.Q.setValueAtTime(1.1, t);
+      const nGain = context.createGain();
+      nGain.gain.setValueAtTime(0.0001, t);
+      nGain.gain.linearRampToValueAtTime(0.38 * vel, t + 0.003);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+      noise.connect(bp).connect(nGain).connect(drumBus);
+      noise.start(t);
+      noise.stop(t + 0.17);
+      this.#trackDrumNode(noise);
+
+      const body = context.createOscillator();
+      const bGain = context.createGain();
+      body.type = 'triangle';
+      body.frequency.setValueAtTime(185, t);
+      body.frequency.exponentialRampToValueAtTime(112, t + 0.06);
+      bGain.gain.setValueAtTime(0.0001, t);
+      bGain.gain.linearRampToValueAtTime(0.28 * vel, t + 0.003);
+      bGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+      body.connect(bGain).connect(drumBus);
+      body.start(t);
+      body.stop(t + 0.11);
+      this.#trackDrumNode(body);
+      return;
+    }
+
+    if (hit.kind === 'hihat') {
+      const noise = context.createBufferSource();
+      noise.buffer = this.#getNoiseBuffer(context);
+      const hp = context.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(6800, t);
+      hp.Q.setValueAtTime(0.8, t);
+      const hGain = context.createGain();
+      hGain.gain.setValueAtTime(0.0001, t);
+      hGain.gain.linearRampToValueAtTime(0.24 * vel, t + 0.002);
+      hGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.065);
+      noise.connect(hp).connect(hGain).connect(drumBus);
+      noise.start(t);
+      noise.stop(t + 0.075);
+      this.#trackDrumNode(noise);
+      return;
+    }
+
+    const accent = hit.kind === 'count-accent';
+    const osc = context.createOscillator();
+    const gain = context.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(accent ? 940 : 680, t);
+    osc.frequency.exponentialRampToValueAtTime(accent ? 480 : 350, t + 0.035);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime((accent ? 0.34 : 0.2) * vel, t + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.065);
+    osc.connect(gain).connect(drumBus);
+    osc.start(t);
+    osc.stop(t + 0.075);
+    this.#trackDrumNode(osc);
   }
 
   /** 加载采样。必须由用户手势触发（iOS 的 AudioContext 策略）。 */
@@ -359,12 +576,183 @@ export class PianoEngine {
           at: 0,
           dur: durSec,
           vel,
+          bus: 'user',
           nextSameMidiAt: null,
           hasCloseStepNeighbor: false,
         },
         false,
       );
       this.#liveVoicesByMidi.set(midi, voice);
+    }
+  }
+
+  /**
+   * 统一硬件时钟多轨伴奏播放器（主旋律 + 伴奏 + 鼓组共用同一 6 秒前瞻硬件时间轴）。
+   * 支持无缝循环（`loop: true`），并在每次回环时精确同步 `#seqStartCtxSec` 与 `onLoopCycle`。
+   */
+  async playSongBacking(options: {
+    melodyEvents?: readonly PlaybackEvent[];
+    accompEvents?: readonly PlaybackEvent[];
+    drumHits?: readonly DrumHitScheduleItem[];
+    totalDurationSec: number;
+    loop?: boolean;
+    onLoopCycle?: (cycleIndex: number) => void;
+  }): Promise<void> {
+    const samples = this.#samples;
+    if (samples === null) {
+      throw new Error('钢琴音色还没加载完');
+    }
+
+    this.stopNow();
+    if (samples.context.state === 'suspended') {
+      await samples.context.resume();
+    }
+    this.#ensureOutputBus(samples.context);
+
+    const melodyTagged: PlaybackEvent[] = (options.melodyEvents ?? []).map((ev) => ({
+      ...ev,
+      bus: ev.bus ?? 'melody',
+    }));
+    const accompTagged: PlaybackEvent[] = (options.accompEvents ?? []).map((ev) => ({
+      ...ev,
+      bus: ev.bus ?? 'accompaniment',
+    }));
+    const noteItems = [
+      ...flattenAndLinkNotes(melodyTagged),
+      ...flattenAndLinkNotes(accompTagged),
+    ].sort((a, b) => a.at - b.at || a.midi - b.midi);
+
+    const drumItems: DrumHitScheduleItem[] = [...(options.drumHits ?? [])]
+      .filter((h) => Number.isFinite(h.atSec) && h.atSec >= 0)
+      .sort((a, b) => a.atSec - b.atSec);
+
+    const loop = options.loop === true;
+    const totalDurSec = Math.max(0, options.totalDurationSec);
+
+    let finish: (() => void) | null = null;
+    let cancelled = false;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    this.#settle = () => {
+      cancelled = true;
+      if (finish !== null) {
+        const done = finish;
+        finish = null;
+        if (this.#lookaheadTimer !== null) {
+          clearInterval(this.#lookaheadTimer);
+          this.#lookaheadTimer = null;
+        }
+        if (this.#loopTimer !== null) {
+          clearTimeout(this.#loopTimer);
+          this.#loopTimer = null;
+        }
+        this.#timer = null;
+        this.#seqStartCtxSec = null;
+        this.#backingLoopPeriodSec = null;
+        this.#settle = null;
+        done();
+      }
+    };
+    const settle = this.#settle;
+
+    if (totalDurSec <= 0 && noteItems.length === 0 && drumItems.length === 0) {
+      settle();
+      return;
+    }
+
+    const startAt = samples.context.currentTime + 0.04;
+    const safeCycleSec = Math.max(0.05, totalDurSec);
+    this.#seqStartCtxSec = startAt;
+    this.#backingLoopPeriodSec = loop ? safeCycleSec : null;
+
+    let schedCycle = 0;
+    let noteCursor = 0;
+    let drumCursor = 0;
+
+    const pumpLookahead = (): void => {
+      if (cancelled) return;
+      const horizonFromStart = samples.context.currentTime - startAt + LOOKAHEAD_WINDOW_SEC;
+      while (true) {
+        const cycleOffset = schedCycle * safeCycleSec;
+        const cycleStartAt = startAt + cycleOffset;
+
+        while (
+          noteCursor < noteItems.length &&
+          cycleOffset + noteItems[noteCursor]!.at <= horizonFromStart
+        ) {
+          this.#scheduleNoteItem(samples, cycleStartAt, noteItems[noteCursor]!, false);
+          noteCursor += 1;
+        }
+        while (
+          drumCursor < drumItems.length &&
+          cycleOffset + drumItems[drumCursor]!.atSec <= horizonFromStart
+        ) {
+          this.#scheduleDrumHit(samples.context, cycleStartAt, drumItems[drumCursor]!);
+          drumCursor += 1;
+        }
+
+        const cycleDone = noteCursor >= noteItems.length && drumCursor >= drumItems.length;
+        if (!cycleDone) {
+          break;
+        }
+        if (!loop) {
+          if (this.#lookaheadTimer !== null) {
+            clearInterval(this.#lookaheadTimer);
+            this.#lookaheadTimer = null;
+          }
+          break;
+        }
+        const nextCycleOffset = (schedCycle + 1) * safeCycleSec;
+        if (nextCycleOffset > horizonFromStart) {
+          break;
+        }
+        schedCycle += 1;
+        noteCursor = 0;
+        drumCursor = 0;
+      }
+    };
+
+    pumpLookahead();
+    if (loop || noteCursor < noteItems.length || drumCursor < drumItems.length) {
+      this.#lookaheadTimer = setInterval(pumpLookahead, SCHEDULER_TICK_MS);
+    }
+
+    if (loop) {
+      const scheduleCycleWrap = (nextCycle: number): void => {
+        if (cancelled) return;
+        const targetCtxSec = startAt + nextCycle * safeCycleSec;
+        const delayMs = Math.max(10, Math.ceil((targetCtxSec - samples.context.currentTime) * 1000));
+        this.#loopTimer = setTimeout(() => {
+          if (cancelled) return;
+          this.#seqStartCtxSec = targetCtxSec;
+          options.onLoopCycle?.(nextCycle);
+          scheduleCycleWrap(nextCycle + 1);
+        }, delayMs);
+      };
+      scheduleCycleWrap(1);
+    } else {
+      const maxNoteEnd = noteItems.reduce((m, n) => Math.max(m, n.at + n.dur), 0);
+      const maxDrumEnd = drumItems.reduce((m, d) => Math.max(m, d.atSec + 0.25), 0);
+      const waitSec = Math.max(totalDurSec, maxNoteEnd, maxDrumEnd);
+      this.#timer = setTimeout(settle, Math.max(50, Math.ceil((waitSec + 0.25) * 1000)));
+    }
+
+    await finished;
+  }
+
+  /** 叠加带相对时间轴 `at` 的即兴回放事件，不打断正在播放的主旋律/伴奏/鼓组循环。 */
+  playTimedOverlay(events: readonly PlaybackEvent[]): void {
+    const samples = this.#samples;
+    if (samples === null || events.length === 0) return;
+    this.unlock();
+    if (samples.context.state === 'suspended') {
+      void samples.context.resume();
+    }
+    const startAt = samples.context.currentTime + 0.02;
+    const items = flattenAndLinkNotes(events);
+    for (const item of items) {
+      this.#scheduleNoteItem(samples, startAt, item, false);
     }
   }
 
@@ -386,7 +774,7 @@ export class PianoEngine {
     item: NormalizedNoteItem,
     isFinalItem: boolean,
   ): { source: AudioBufferSourceNode; gain: GainNode } {
-    const bus = this.#ensureOutputBus(samples.context);
+    const bus = this.#resolveNoteBus(samples.context, item.bus);
     const { buffer, playbackRate, trimOffsetSec, normGain } = samples.pick(item.midi - 60);
     const source = samples.context.createBufferSource();
     source.buffer = buffer;
@@ -440,6 +828,10 @@ export class PianoEngine {
       clearInterval(this.#lookaheadTimer);
       this.#lookaheadTimer = null;
     }
+    if (this.#loopTimer !== null) {
+      clearTimeout(this.#loopTimer);
+      this.#loopTimer = null;
+    }
     const now = this.#samples?.context.currentTime;
     for (const source of this.#active) {
       try {
@@ -454,12 +846,26 @@ export class PianoEngine {
       }
     }
     this.#active.clear();
+    for (const node of this.#activeDrums) {
+      try {
+        node.onended = null;
+        if (now !== undefined) {
+          node.stop(now + 0.015);
+        } else {
+          node.stop();
+        }
+      } catch {
+        // 已经停了就忽略
+      }
+    }
+    this.#activeDrums.clear();
     this.#liveVoicesByMidi.clear();
     if (this.#timer !== null) {
       clearTimeout(this.#timer);
       this.#timer = null;
     }
     this.#seqStartCtxSec = null;
+    this.#backingLoopPeriodSec = null;
     this.#settle?.();
     this.#settle = null;
   }

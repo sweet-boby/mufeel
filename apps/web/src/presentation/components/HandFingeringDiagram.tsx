@@ -78,6 +78,10 @@ export interface HandFingeringDiagramProps {
   stageHeader?: ReactNode | undefined;
   /** Optional MIDI keys that remain stationary from the previous chord ("Common-Tone Anchors ⚓"). */
   commonToneMidis?: readonly number[] | undefined;
+  /** Optional pentatonic/scale safe-zone MIDI keys highlighted softly on the lower key area (Step 5). */
+  safeScaleMidis?: readonly number[] | undefined;
+  /** Optional active-chord target MIDI keys (1/3/5) highlighted with a glowing gold halo/dot (Step 5). */
+  improvTargetMidis?: readonly number[] | undefined;
 }
 
 const WHITE_W = 48;
@@ -1651,6 +1655,125 @@ function drawKeyboardCanvas(
   }
 }
 
+/** 第 5 步即兴创作安全区（五声音阶柔和琥珀区 + 当前和弦 1/3/5 金色靶心光环），零遮挡手指与键面。 */
+function drawImprovSafeZoneOverlay(
+  ctx: CanvasRenderingContext2D,
+  layout: KeyboardLayout,
+  safeScaleSet: ReadonlySet<number> | null,
+  improvTargetSet: ReadonlySet<number> | null,
+): void {
+  if (safeScaleSet === null && improvTargetSet === null) return;
+
+  ctx.save();
+
+  for (const slot of layout.whites) {
+    const isSafe = safeScaleSet?.has(slot.midi) === true;
+    const isTarget = improvTargetSet?.has(slot.midi) === true;
+    if (!isSafe && !isTarget) continue;
+
+    if (isSafe) {
+      const kx = slot.x + 2;
+      const kw = slot.width - 4;
+      const stripTop = KEY_TOP + BLACK_H + 10;
+      const stripBot = KEY_TOP + WHITE_H - 3;
+      const wash = ctx.createLinearGradient(0, stripTop, 0, stripBot);
+      wash.addColorStop(0, 'rgba(251, 191, 36, 0.03)');
+      wash.addColorStop(0.55, 'rgba(245, 158, 11, 0.14)');
+      wash.addColorStop(1, 'rgba(245, 158, 11, 0.28)');
+      ctx.fillStyle = wash;
+      drawRoundedRect(ctx, kx, stripTop, kw, stripBot - stripTop, 4);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.86)';
+      drawRoundedRect(ctx, kx + 3, KEY_TOP + WHITE_H - 6.5, kw - 6, 3.2, 1.6);
+      ctx.fill();
+    }
+
+    if (isTarget) {
+      const cx = slot.centerX;
+      const cy = KEY_TOP + WHITE_H - 28;
+      const halo = ctx.createRadialGradient(cx, cy, 1.5, cx, cy, 12);
+      halo.addColorStop(0, 'rgba(251, 191, 36, 0.48)');
+      halo.addColorStop(0.6, 'rgba(245, 158, 11, 0.2)');
+      halo.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(217, 119, 6, 0.92)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7.5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 1.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  for (const slot of layout.blacks) {
+    const isSafe = safeScaleSet?.has(slot.midi) === true;
+    const isTarget = improvTargetSet?.has(slot.midi) === true;
+    if (!isSafe && !isTarget) continue;
+
+    if (isSafe) {
+      const bx = slot.x + 2;
+      const bw = slot.width - 4;
+      const stripTop = KEY_TOP + BLACK_H * 0.44;
+      const stripBot = KEY_TOP + BLACK_H - 3;
+      const wash = ctx.createLinearGradient(0, stripTop, 0, stripBot);
+      wash.addColorStop(0, 'rgba(251, 191, 36, 0.06)');
+      wash.addColorStop(1, 'rgba(245, 158, 11, 0.34)');
+      ctx.fillStyle = wash;
+      drawRoundedRect(ctx, bx, stripTop, bw, stripBot - stripTop, 3);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.92)';
+      drawRoundedRect(ctx, bx + 2.5, KEY_TOP + BLACK_H - 6.5, bw - 5, 2.8, 1.4);
+      ctx.fill();
+    }
+
+    if (isTarget) {
+      const cx = slot.centerX;
+      const cy = KEY_TOP + BLACK_H - 18;
+      const halo = ctx.createRadialGradient(cx, cy, 1, cx, cy, 9.5);
+      halo.addColorStop(0, 'rgba(253, 224, 71, 0.55)');
+      halo.addColorStop(0.65, 'rgba(245, 158, 11, 0.22)');
+      halo.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 9.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.95)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#fef9c3';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
 function drawFrostedPadCanvas(ctx: CanvasRenderingContext2D, width: number): void {
   const padGrad = ctx.createLinearGradient(0, KEY_TOP, 0, KEY_TOP + WHITE_H + LIP_H);
   padGrad.addColorStop(0, '#182032');
@@ -2858,6 +2981,8 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
   revealTarget = true,
   stageHeader,
   commonToneMidis,
+  safeScaleMidis,
+  improvTargetMidis,
 }: HandFingeringDiagramProps): JSX.Element | null {
   const t = useT();
 
@@ -2870,6 +2995,17 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
         ? new Set(commonToneMidis)
         : null,
     [commonToneMidis, isDemoPlaying, showDetails],
+  );
+  const safeScaleSet = useMemo(
+    () => (safeScaleMidis !== undefined && safeScaleMidis.length > 0 ? new Set(safeScaleMidis) : null),
+    [safeScaleMidis],
+  );
+  const improvTargetSet = useMemo(
+    () =>
+      improvTargetMidis !== undefined && improvTargetMidis.length > 0
+        ? new Set(improvTargetMidis)
+        : null,
+    [improvTargetMidis],
   );
 
   const layout = useMemo(
@@ -3161,6 +3297,8 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     showLeft,
     showRight,
     commonToneSet,
+    safeScaleSet,
+    improvTargetSet,
     leftLabel: t('blindplay.handLeftShort'),
     rightLabel: t('blindplay.handRightShort'),
   });
@@ -3187,6 +3325,8 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     showLeft,
     showRight,
     commonToneSet,
+    safeScaleSet,
+    improvTargetSet,
     leftLabel: t('blindplay.handLeftShort'),
     rightLabel: t('blindplay.handRightShort'),
   };
@@ -3522,6 +3662,14 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
               dpr,
               kbCacheRef,
             );
+            if (params.safeScaleSet !== null || params.improvTargetSet !== null) {
+              drawImprovSafeZoneOverlay(
+                ctx,
+                params.layout,
+                params.safeScaleSet,
+                params.improvTargetSet,
+              );
+            }
           } else {
             drawFrostedPadCanvas(ctx, fullW);
           }
@@ -3694,12 +3842,14 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     handScale,
     handStyle,
     hoverTick,
+    improvTargetSet,
     isDemoPlaying,
     keyStates,
     layout,
     matchedMidis,
     preparedDemo,
     reviewMode,
+    safeScaleSet,
     showDetails,
     showKeyboard,
     stageZoom,

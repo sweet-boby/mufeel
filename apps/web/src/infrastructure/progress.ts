@@ -108,6 +108,21 @@ export interface BlindPieceRecord {
   phraseMastery: Record<string, 0 | 1>;
 }
 
+export interface SongJourneyRecord {
+  songId: string;
+  keyMode: 'beginner-white' | 'original' | 'custom';
+  customTranspose: number;
+  currentStep: 1 | 2 | 3 | 4 | 5;
+  stepCompleted: [boolean, boolean, boolean, boolean, boolean];
+  masteredBlockIds: string[];
+  selectedGroove: string;
+  bestFlowAccuracyPct: number;
+  bestBlindAccuracyPct: number;
+  melodyVolume: number;
+  drumEnabled: boolean;
+  lastPlayedAt: number;
+}
+
 export interface ProgressState {
   version: 1;
   onboarded: boolean;
@@ -122,6 +137,10 @@ export interface ProgressState {
   streak: { current: number; best: number; lastDay: string | null };
   lastPracticed: string | null;
   totals: { a: number; c: number };
+  songJourneys?: Record<string, SongJourneyRecord>;
+  unlockedChordMask?: number;
+  unlockedGrooves?: string[];
+  songLrc?: Record<string, string>;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -384,11 +403,19 @@ export function load(): void {
     const raw = localStorage.getItem(KEY);
     if (raw !== null) {
       const data = JSON.parse(raw) as Partial<ProgressState>;
+      const normalizedJourneys = normalizeSongJourneys(data.songJourneys);
+      const normalizedMask = normalizeChordMask(data.unlockedChordMask);
+      const normalizedGrooves = normalizeGrooves(data.unlockedGrooves);
+      const normalizedLrc = normalizeSongLrc(data.songLrc);
       state = {
         ...blank(),
         ...data,
         settings: normalizeSettings(data.settings),
         blindRecords: normalizeBlindRecords(data.blindRecords),
+        ...(normalizedJourneys === undefined ? {} : { songJourneys: normalizedJourneys }),
+        ...(normalizedMask === undefined ? {} : { unlockedChordMask: normalizedMask }),
+        ...(normalizedGrooves === undefined ? {} : { unlockedGrooves: normalizedGrooves }),
+        ...(normalizedLrc === undefined ? {} : { songLrc: normalizedLrc }),
       };
     }
   } catch (error) {
@@ -790,12 +817,240 @@ export function importJSON(text: string): void {
   if (typeof data !== 'object' || data === null || data.version !== 1) {
     throw new Error('invalid-backup');
   }
+  const normalizedJourneys = normalizeSongJourneys(data.songJourneys);
+  const normalizedMask = normalizeChordMask(data.unlockedChordMask);
+  const normalizedGrooves = normalizeGrooves(data.unlockedGrooves);
+  const normalizedLrc = normalizeSongLrc(data.songLrc);
   state = {
     ...blank(),
     ...data,
     settings: normalizeSettings(data.settings),
     blindRecords: normalizeBlindRecords(data.blindRecords),
+    ...(normalizedJourneys === undefined ? {} : { songJourneys: normalizedJourneys }),
+    ...(normalizedMask === undefined ? {} : { unlockedChordMask: normalizedMask }),
+    ...(normalizedGrooves === undefined ? {} : { unlockedGrooves: normalizedGrooves }),
+    ...(normalizedLrc === undefined ? {} : { songLrc: normalizedLrc }),
   };
+  save();
+  emit();
+}
+
+// ── 歌曲主线 5 步旅程存档（Song-First Pop Journey v1） ──────────────────────
+
+function defaultSongJourney(songId: string): SongJourneyRecord {
+  return {
+    songId,
+    keyMode: 'beginner-white',
+    customTranspose: 0,
+    currentStep: 1,
+    stepCompleted: [false, false, false, false, false],
+    masteredBlockIds: [],
+    selectedGroove: 'pop-ballad',
+    bestFlowAccuracyPct: 0,
+    bestBlindAccuracyPct: 0,
+    melodyVolume: 0.75,
+    drumEnabled: true,
+    lastPlayedAt: Date.now(),
+  };
+}
+
+function normalizeStepNumber(val: unknown): 1 | 2 | 3 | 4 | 5 {
+  if (val === 1 || val === 2 || val === 3 || val === 4 || val === 5) return val;
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    const n = Math.max(1, Math.min(5, Math.trunc(val)));
+    return n as 1 | 2 | 3 | 4 | 5;
+  }
+  return 1;
+}
+
+function normalizeSongJourneyRecord(songId: string, raw: unknown): SongJourneyRecord {
+  const base = defaultSongJourney(songId);
+  if (typeof raw !== 'object' || raw === null) return base;
+  const r = raw as Partial<SongJourneyRecord>;
+  const keyMode: SongJourneyRecord['keyMode'] =
+    r.keyMode === 'beginner-white' || r.keyMode === 'original' || r.keyMode === 'custom'
+      ? r.keyMode
+      : base.keyMode;
+  const rawSteps = Array.isArray(r.stepCompleted) ? r.stepCompleted : [];
+  const stepCompleted: [boolean, boolean, boolean, boolean, boolean] = [
+    Boolean(rawSteps[0]),
+    Boolean(rawSteps[1]),
+    Boolean(rawSteps[2]),
+    Boolean(rawSteps[3]),
+    Boolean(rawSteps[4]),
+  ];
+  const masteredBlockIds = Array.isArray(r.masteredBlockIds)
+    ? Array.from(
+        new Set(r.masteredBlockIds.filter((id): id is string => typeof id === 'string' && id.length > 0)),
+      )
+    : [];
+  const clampPct = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : 0;
+
+  return {
+    songId,
+    keyMode,
+    customTranspose:
+      typeof r.customTranspose === 'number' && Number.isFinite(r.customTranspose)
+        ? Math.max(-11, Math.min(11, Math.trunc(r.customTranspose)))
+        : 0,
+    currentStep: normalizeStepNumber(r.currentStep),
+    stepCompleted,
+    masteredBlockIds,
+    selectedGroove:
+      typeof r.selectedGroove === 'string' && r.selectedGroove.length > 0
+        ? r.selectedGroove
+        : base.selectedGroove,
+    bestFlowAccuracyPct: clampPct(r.bestFlowAccuracyPct),
+    bestBlindAccuracyPct: clampPct(r.bestBlindAccuracyPct),
+    melodyVolume:
+      typeof r.melodyVolume === 'number' && Number.isFinite(r.melodyVolume)
+        ? Math.max(0, Math.min(1, r.melodyVolume))
+        : base.melodyVolume,
+    drumEnabled: typeof r.drumEnabled === 'boolean' ? r.drumEnabled : base.drumEnabled,
+    lastPlayedAt:
+      typeof r.lastPlayedAt === 'number' && Number.isFinite(r.lastPlayedAt) ? r.lastPlayedAt : 0,
+  };
+}
+
+function normalizeSongJourneys(raw: unknown): Record<string, SongJourneyRecord> | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const out: Record<string, SongJourneyRecord> = {};
+  for (const [songId, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof songId === 'string' && songId.length > 0 && typeof val === 'object' && val !== null) {
+      out[songId] = normalizeSongJourneyRecord(songId, val);
+    }
+  }
+  return out;
+}
+
+function normalizeChordMask(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
+  return Math.max(0, Math.trunc(raw)) >>> 0;
+}
+
+function normalizeGrooves(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return Array.from(
+    new Set(raw.filter((g): g is string => typeof g === 'string' && g.length > 0)),
+  );
+}
+
+function normalizeSongLrc(raw: unknown): Record<string, string> | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const out: Record<string, string> = {};
+  for (const [songId, lrc] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof songId === 'string' && songId.length > 0 && typeof lrc === 'string') {
+      out[songId] = lrc;
+    }
+  }
+  return out;
+}
+
+export function getSongJourney(songId: string): SongJourneyRecord | null {
+  const rec = state.songJourneys?.[songId];
+  if (rec === undefined) return null;
+  return normalizeSongJourneyRecord(songId, rec);
+}
+
+export function getActiveSongJourney(): SongJourneyRecord | null {
+  const journeys = state.songJourneys;
+  if (journeys === undefined) return null;
+  let best: SongJourneyRecord | null = null;
+  for (const [songId, raw] of Object.entries(journeys)) {
+    const normalized = normalizeSongJourneyRecord(songId, raw);
+    if (best === null || normalized.lastPlayedAt > best.lastPlayedAt) {
+      best = normalized;
+    }
+  }
+  return best;
+}
+
+export function updateSongJourney(
+  songId: string,
+  patch: Partial<SongJourneyRecord>,
+): SongJourneyRecord {
+  state.songJourneys ??= {};
+  const prev = getSongJourney(songId) ?? defaultSongJourney(songId);
+  const next = normalizeSongJourneyRecord(songId, {
+    ...prev,
+    ...patch,
+    songId,
+    lastPlayedAt: patch.lastPlayedAt ?? Date.now(),
+  });
+  state.songJourneys[songId] = next;
+  save();
+  emit();
+  return next;
+}
+
+export function completeSongJourneyStep(
+  songId: string,
+  step: 1 | 2 | 3 | 4 | 5,
+): SongJourneyRecord {
+  state.songJourneys ??= {};
+  const prev = getSongJourney(songId) ?? defaultSongJourney(songId);
+  const stepCompleted: [boolean, boolean, boolean, boolean, boolean] = [...prev.stepCompleted];
+  stepCompleted[step - 1] = true;
+  const nextStep = Math.min(5, Math.max(prev.currentStep, step + 1)) as 1 | 2 | 3 | 4 | 5;
+  const next: SongJourneyRecord = {
+    ...prev,
+    stepCompleted,
+    currentStep: nextStep,
+    lastPlayedAt: Date.now(),
+  };
+  state.songJourneys[songId] = next;
+  save();
+  emit();
+  return next;
+}
+
+export function markSongBlockMastered(songId: string, blockId: string): SongJourneyRecord {
+  state.songJourneys ??= {};
+  const prev = getSongJourney(songId) ?? defaultSongJourney(songId);
+  const masteredBlockIds =
+    blockId.length > 0 && !prev.masteredBlockIds.includes(blockId)
+      ? [...prev.masteredBlockIds, blockId]
+      : [...prev.masteredBlockIds];
+  const next: SongJourneyRecord = {
+    ...prev,
+    masteredBlockIds,
+    lastPlayedAt: Date.now(),
+  };
+  state.songJourneys[songId] = next;
+  save();
+  emit();
+  return next;
+}
+
+export function recordUnlockedChordsAndGroove(chordMask: number, grooveId?: string): void {
+  const safeMask = Number.isFinite(chordMask) ? Math.max(0, Math.trunc(chordMask)) >>> 0 : 0;
+  state.unlockedChordMask = (getUnlockedChordMask() | safeMask) >>> 0;
+  const prevGrooves = [...getUnlockedGrooves()];
+  if (grooveId !== undefined && grooveId.length > 0 && !prevGrooves.includes(grooveId)) {
+    prevGrooves.push(grooveId);
+  }
+  state.unlockedGrooves = prevGrooves;
+  save();
+  emit();
+}
+
+export function getUnlockedChordMask(): number {
+  return normalizeChordMask(state.unlockedChordMask) ?? 0;
+}
+
+export function getUnlockedGrooves(): readonly string[] {
+  return normalizeGrooves(state.unlockedGrooves) ?? [];
+}
+
+export function getSongLrc(songId: string): string {
+  const lrc = state.songLrc?.[songId];
+  return typeof lrc === 'string' ? lrc : '';
+}
+
+export function setSongLrc(songId: string, lrcText: string): void {
+  state.songLrc ??= {};
+  state.songLrc[songId] = lrcText;
   save();
   emit();
 }

@@ -5,6 +5,9 @@
  * 不依赖 Web Audio：以后安卓端换播放器时，题型代码一行都不用改。
  */
 
+/** 播放路由总线：主旋律引导、伴奏和弦、或用户实时/默认通道。 */
+export type PlaybackBus = 'melody' | 'accompaniment' | 'user';
+
 /** `at` / `dur` 单位是秒；`midis` 用于和弦（同时发声）；`vel` 是 0..1 的力度。 */
 export interface PlaybackEvent {
   readonly midi?: number;
@@ -12,6 +15,7 @@ export interface PlaybackEvent {
   readonly at: number;
   readonly dur: number;
   readonly vel?: number;
+  readonly bus?: PlaybackBus;
 }
 
 export function eventsDuration(events: readonly PlaybackEvent[]): number {
