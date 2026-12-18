@@ -14,7 +14,8 @@
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
     "test:docs": "node scripts/verify-docs.mjs",
-    "sync:pop909": "node scripts/sync-pop909.mjs"
+    "sync:pop909": "node scripts/sync-pop909.mjs",
+    "enrich:pop909": "node scripts/enrich-pop909-index.mjs"
   },
   "devDependencies": {
     "typescript": "7.0.2"
