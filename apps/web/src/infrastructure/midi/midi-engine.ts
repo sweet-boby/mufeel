@@ -46,6 +46,10 @@ export interface MidiSnapshot {
   readonly activeTransports: readonly MidiTransport[];
   readonly bleDeviceName: string | null;
   readonly lastError: MidiLastError;
+  readonly openInputCount: number;
+  readonly lockedInputNames: readonly string[];
+  readonly lastNoteMidi: number | null;
+  readonly lastNoteSeq: number;
   readonly error?: string;
 }
 
@@ -139,6 +143,9 @@ export class MidiEngine {
 
   #lastError: MidiLastError = null;
   #rawError: string | undefined = undefined;
+  #failedOpenInputIds = new Set<string>();
+  #lastNoteMidi: number | null = null;
+  #lastNoteSeq = 0;
   #snapshot: MidiSnapshot;
   #snapshotListeners = new Set<() => void>();
   #eventListeners = new Set<(event: MidiInputEvent) => void>();
@@ -201,6 +208,8 @@ export class MidiEngine {
     const webNames: string[] = [];
     const inputNames: string[] = [];
     const outputNames: string[] = [];
+    const lockedInputNames: string[] = [];
+    let webOpenInputs = 0;
     let webHasOutput = false;
     const access = this.#access;
     if (access !== null) {
@@ -209,6 +218,15 @@ export class MidiEngine {
         if (label !== undefined && label !== '' && input.state !== 'disconnected') {
           webNames.push(label);
           inputNames.push(label);
+          const conn = input.connection;
+          const failedOpen = this.#failedOpenInputIds.has(input.id);
+          if (failedOpen || conn === 'closed') {
+            if (!lockedInputNames.includes(label)) {
+              lockedInputNames.push(label);
+            }
+          } else {
+            webOpenInputs += 1;
+          }
         }
       }
       for (const output of access.outputs.values()) {
@@ -282,6 +300,10 @@ export class MidiEngine {
       activeTransports,
       bleDeviceName,
       lastError,
+      openInputCount: webOpenInputs + (bleConnected ? 1 : 0),
+      lockedInputNames,
+      lastNoteMidi: this.#lastNoteMidi,
+      lastNoteSeq: this.#lastNoteSeq,
       ...(this.#rawError !== undefined ? { error: this.#rawError } : {}),
     };
   }
@@ -296,6 +318,9 @@ export class MidiEngine {
     const d2 = bytes[2] ?? 0;
 
     if (type === 0x90 && d2 > 0) {
+      this.#lastNoteMidi = d1;
+      this.#lastNoteSeq += 1;
+      this.#emitSnapshot(this.#computeSnapshot());
       this.#emitEvent({ type: 'noteon', midi: d1, velocity: d2 / 127 });
       return;
     }
@@ -423,6 +448,26 @@ export class MidiEngine {
       const label = input.name?.trim();
       if (label !== undefined && label !== '' && input.state !== 'disconnected') {
         hasDevice = true;
+        if (typeof input.open === 'function' && input.connection !== 'open') {
+          void input
+            .open()
+            .then(() => {
+              this.#failedOpenInputIds.delete(input.id);
+              if (this.#failedOpenInputIds.size === 0) {
+                this.#rawError = undefined;
+              }
+              this.#emitSnapshot(this.#computeSnapshot());
+            })
+            .catch((error: unknown) => {
+              this.#failedOpenInputIds.add(input.id);
+              this.#rawError = error instanceof Error ? error.message : String(error);
+              this.#emitSnapshot(this.#computeSnapshot());
+            });
+        } else if (input.connection === 'open') {
+          this.#failedOpenInputIds.delete(input.id);
+        }
+      } else {
+        this.#failedOpenInputIds.delete(input.id);
       }
     }
     for (const output of access.outputs.values()) {
@@ -446,8 +491,14 @@ export class MidiEngine {
       return;
     }
     if (this.#access !== null) {
-      this.#bindPorts();
-      return;
+      this.#failedOpenInputIds.clear();
+      this.#rawError = undefined;
+      if (this.#access.inputs.size > 0) {
+        this.#bindPorts();
+        return;
+      }
+      this.#access.onstatechange = null;
+      this.#access = null;
     }
     if (this.#connecting !== null) {
       return this.#connecting;

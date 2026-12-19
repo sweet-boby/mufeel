@@ -9,6 +9,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore, type JSX } from 'react';
 import { useT } from '../../i18n';
+import { midiName } from '../../i18n/domain-labels';
 import { midiEngine, type MidiLastError } from '../../infrastructure/midi/midi-engine';
 
 function errorMessageKey(err: MidiLastError): string | null {
@@ -64,8 +65,11 @@ export function MidiConnectControls({
   const isConnecting = snap.status === 'connecting';
   const hasBle = snap.activeTransports.includes('ble-midi');
   const hasWebMidi = snap.activeTransports.includes('web-midi');
+  const isPortLocked =
+    isConnected && snap.lockedInputNames.length > 0 && snap.openInputCount === 0 && !hasBle;
   const errorKey = errorMessageKey(snap.lastError);
   const showErrorDot =
+    isPortLocked ||
     snap.lastError === 'ble-gatt-failed' ||
     snap.lastError === 'ble-unsupported' ||
     snap.lastError === 'midi-denied';
@@ -92,11 +96,32 @@ export function MidiConnectControls({
     <div className={rootClass} ref={wrapRef}>
       {isConnected ? (
         <>
-          <div className="blind-midi-pill connected">
-            <span className="midi-dot" />
-            <span className="midi-device-text">{t('blindplay.midiConnected', { name: connectedName })}</span>
-            <span className="midi-transport-tag">{transportLabel}</span>
-          </div>
+          {isPortLocked ? (
+            <button
+              type="button"
+              className="blind-midi-pill midi-pill-warn"
+              onClick={() => void midiEngine.connect()}
+              title={t('midi.portLockedHint')}
+            >
+              <span className="midi-dot" />
+              <span className="midi-device-text">{t('midi.portLocked')}</span>
+            </button>
+          ) : (
+            <div className="blind-midi-pill connected">
+              <span className="midi-dot" />
+              <span className="midi-device-text">{t('blindplay.midiConnected', { name: connectedName })}</span>
+              <span className="midi-transport-tag">{transportLabel}</span>
+            </div>
+          )}
+          {!isPortLocked && snap.lastNoteMidi !== null ? (
+            <span
+              key={snap.lastNoteSeq}
+              className="midi-live-note"
+              title={t('midi.liveSignal', { note: midiName(snap.lastNoteMidi) })}
+            >
+              ♪ {midiName(snap.lastNoteMidi)}
+            </span>
+          ) : null}
           {hasBle ? (
             <button
               type="button"
@@ -114,6 +139,28 @@ export function MidiConnectControls({
             >
               {t('settings.midiRefresh')}
             </button>
+          ) : null}
+          {isPortLocked ? (
+            <>
+              <button
+                type="button"
+                className="midi-help-btn has-error"
+                aria-label={t('midi.winHelpAria')}
+                aria-expanded={helpOpen}
+                title={t('midi.portLockedHint')}
+                onClick={() => setHelpOpen((prev) => !prev)}
+              >
+                ?
+              </button>
+              {helpOpen ? (
+                <div className="midi-help-popover" role="dialog" aria-label={t('midi.winGuide.title')}>
+                  <div className="midi-help-title">{t('midi.portLocked')}</div>
+                  <div className="midi-help-error" role="status">
+                    {t('midi.portLockedHint')}
+                  </div>
+                </div>
+              ) : null}
+            </>
           ) : null}
         </>
       ) : (

@@ -272,4 +272,66 @@ describe('MidiEngine Web Bluetooth BLE-MIDI transport', () => {
     expect(allDecoded).toContainEqual([0x80, 64, 0]);
     expect(allDecoded).toContainEqual([0x80, 67, 0]);
   });
+
+  it('tracks input.open() failure as lockedInputNames with openInputCount === 0', async () => {
+    const originalReq = navigator.requestMIDIAccess;
+    const mockInput = {
+      id: 'winmm-in-1',
+      name: 'Roland Digital Piano',
+      state: 'connected',
+      connection: 'closed',
+      onmidimessage: null as ((msg: unknown) => void) | null,
+      open: vi.fn(async () => {
+        throw new Error('Could not open MIDI input port (in use)');
+      }),
+    };
+    const mockAccess = {
+      inputs: new Map([[mockInput.id, mockInput]]),
+      outputs: new Map(),
+      onstatechange: null,
+    };
+    Object.defineProperty(navigator, 'requestMIDIAccess', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(async () => mockAccess),
+    });
+
+    try {
+      const engine = new MidiEngine();
+      await engine.connect();
+      await flushMicrotasks();
+
+      expect(mockInput.open).toHaveBeenCalledTimes(1);
+      const snap = engine.getSnapshot();
+      expect(snap.status).toBe('connected');
+      expect(snap.openInputCount).toBe(0);
+      expect(snap.lockedInputNames).toEqual(['Roland Digital Piano']);
+      expect(snap.error).toContain('in use');
+    } finally {
+      Object.defineProperty(navigator, 'requestMIDIAccess', {
+        configurable: true,
+        writable: true,
+        value: originalReq,
+      });
+    }
+  });
+
+  it('updates lastNoteMidi and lastNoteSeq on incoming noteon', async () => {
+    const char = new MockBluetoothCharacteristic();
+    const device = new MockBluetoothDevice('FP-30X', char);
+    setNavigatorBluetooth({ requestDevice: vi.fn(async () => device) });
+
+    const engine = new MidiEngine();
+    await engine.connectBluetooth();
+    expect(engine.getSnapshot().lastNoteMidi).toBeNull();
+    expect(engine.getSnapshot().lastNoteSeq).toBe(0);
+
+    char.emitNotification([0x80, 0x81, 0x90, 60, 100]);
+    expect(engine.getSnapshot().lastNoteMidi).toBe(60);
+    expect(engine.getSnapshot().lastNoteSeq).toBe(1);
+
+    char.emitNotification([0x80, 0x82, 0x90, 64, 96]);
+    expect(engine.getSnapshot().lastNoteMidi).toBe(64);
+    expect(engine.getSnapshot().lastNoteSeq).toBe(2);
+  });
 });

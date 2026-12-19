@@ -1013,6 +1013,46 @@
   color: var(--text-dim);
 }
 
+.midi-pill-warn {
+  border-color: color-mix(in srgb, var(--c-amber) 65%, var(--border));
+  background: rgba(251, 191, 36, 0.14);
+  color: var(--c-amber);
+  cursor: pointer;
+}
+
+.midi-pill-warn .midi-dot {
+  background: var(--c-amber);
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.65);
+}
+
+.midi-live-note {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 3.1rem;
+  padding: 0.18rem 0.48rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--c-emerald);
+  border: 1px solid color-mix(in srgb, var(--c-emerald) 55%, var(--border));
+  background: rgba(16, 185, 129, 0.14);
+  animation: midiNotePulse 0.35s ease-out;
+}
+
+@keyframes midiNotePulse {
+  0% {
+    background: rgba(16, 185, 129, 0.42);
+    transform: scale(1.06);
+  }
+  100% {
+    background: rgba(16, 185, 129, 0.14);
+    transform: scale(1);
+  }
+}
+
 .midi-win-guide-card {
   border-color: color-mix(in srgb, var(--c-teal) 32%, var(--border));
   background:

@@ -1110,6 +1110,13 @@ export function SongJourneyScreen({
         return;
       }
 
+      // Steps 2, 3, 4 idle key feedback (light up keys even before pressing Play)
+      if ((currentStep === 2 || currentStep === 3 || currentStep === 4) && !isFlowPlaying) {
+        flashSeqRef.current += 1;
+        setFlashKey({ midi, ok: true, seq: flashSeqRef.current, velocity });
+        return;
+      }
+
       // Step 5 Improv Input
       if (currentStep === 5) {
         const safeSet = new Set(improvSafeZone?.safeMidis ?? []);
@@ -1174,7 +1181,8 @@ export function SongJourneyScreen({
   useEffect(() => {
     const unsub = midiEngine.subscribeEvents((ev) => {
       if (ev.type === 'noteon') {
-        handleNoteInputRef.current(ev.midi, true, ev.velocity);
+        const velByte = Math.max(1, Math.min(127, Math.round(ev.velocity * 127)));
+        handleNoteInputRef.current(ev.midi, true, velByte);
         return;
       }
       if ((ev.type === 'pedal-down' || ev.type === 'pedal-up') && ev.cc === 64) {
