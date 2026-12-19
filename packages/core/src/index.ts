@@ -51,6 +51,7 @@ export * from './domain/services/groove-arranger';
 export * from './domain/services/flow-evaluator';
 export * from './domain/services/improv-coach';
 export * from './domain/services/lrc-parser';
+export * from './domain/services/ble-midi-codec';
 
 export * from './domain/ports/audio-player';
 export * from './domain/ports/drill-record-repository';
