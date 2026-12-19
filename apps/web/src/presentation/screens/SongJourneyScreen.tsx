@@ -192,9 +192,8 @@ function buildStep1DemoFrames(
       events.push({
         midis,
         at: cursorSec,
-        dur: stepDurSec * 0.9,
+        dur: stepDurSec * 0.85,
         vel: 0.78,
-        bus: 'accompaniment',
       });
     }
     cursorSec += stepDurSec;
@@ -275,7 +274,7 @@ export function SongJourneyScreen({
   // Audio controls
   const [melodyVolume, setMelodyVolume] = useState<number>(() => savedJourney?.melodyVolume ?? 0.75);
   const [drumEnabled, setDrumEnabled] = useState<boolean>(() => savedJourney?.drumEnabled ?? true);
-  const [accompEnabled, setAccompEnabled] = useState<boolean>(true);
+  const [accompEnabled, setAccompEnabled] = useState<boolean>(false);
   const [tempoScale, setTempoScale] = useState<number>(1);
   const [audioLoading, setAudioLoading] = useState<boolean>(false);
 
@@ -377,8 +376,8 @@ export function SongJourneyScreen({
   }, [drumEnabled]);
 
   useEffect(() => {
-    pianoEngine.setAccompGuideVolume(accompEnabled ? 0.42 : 0);
-  }, [accompEnabled]);
+    pianoEngine.setAccompGuideVolume(currentStep === 5 ? 0.45 : accompEnabled ? 0.42 : 0);
+  }, [accompEnabled, currentStep]);
 
   const stopAllPlayback = useCallback(() => {
     playRunIdRef.current += 1;
@@ -401,8 +400,8 @@ export function SongJourneyScreen({
     }
     pianoEngine.setMelodyGuideVolume(melodyVolume);
     pianoEngine.setDrumVolume(drumEnabled ? 0.65 : 0);
-    pianoEngine.setAccompGuideVolume(accompEnabled ? 0.42 : 0);
-  }, [accompEnabled, drumEnabled, melodyVolume]);
+    pianoEngine.setAccompGuideVolume(currentStep === 5 ? 0.45 : accompEnabled ? 0.42 : 0);
+  }, [accompEnabled, currentStep, drumEnabled, melodyVolume]);
 
   const song = songSnap.song;
 
@@ -878,6 +877,7 @@ export function SongJourneyScreen({
     }
     if (improvLoopBundle === null) return;
     await ensureAudioReady();
+    pianoEngine.setAccompGuideVolume(0.45);
     const runId = ++playRunIdRef.current;
     setIsImprovPlaying(true);
     try {
@@ -904,6 +904,7 @@ export function SongJourneyScreen({
     }
     stopAllPlayback();
     await ensureAudioReady();
+    pianoEngine.setAccompGuideVolume(0.45);
     const nextMotif = generateCallResponseMotif(
       activeImprovWindow,
       blueprint.effectiveKeyRoot,
@@ -1030,6 +1031,9 @@ export function SongJourneyScreen({
 
       // Step 1 Input
       if (currentStep === 1 && step1Plan !== null) {
+        if (step1DemoPlaying) {
+          stopAllPlayback();
+        }
         const curStep = step1Plan.steps[step1Cursor];
         if (curStep === undefined) return;
         const isHit = curStep.notes.some((n) => n.midi === midi);
@@ -1162,8 +1166,10 @@ export function SongJourneyScreen({
       isRecordingTake,
       normalizedId,
       step1Cursor,
+      step1DemoPlaying,
       step1Plan,
       step2Groove,
+      stopAllPlayback,
     ],
   );
 

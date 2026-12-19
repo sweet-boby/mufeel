@@ -941,6 +941,8 @@ export const en: Dict = {
   'settings.midiSoundMode.webEcho': 'Also play web audio',
   'settings.midiOutPlayback': 'Play prompts through MIDI piano (MIDI Out)',
   'settings.midiOutPlaybackDesc': 'Send prompt notes back to your connected digital piano speakers.',
+  'settings.blindAutoAccompany': 'Auto-play opposite hand accompaniment',
+  'settings.blindAutoAccompanyDesc': 'Off by default. When enabled, single-hand drills play the other hand behind each note you hit.',
   'settings.blindTier': 'Default blind-play guidance',
   'settings.blindTierDesc': 'L1 shows full guide, L1+ anchors first note only, L2 shows fingers only, L3 hides all visuals.',
   'settings.blindL3ErrorMode': 'L3 blind error mode',

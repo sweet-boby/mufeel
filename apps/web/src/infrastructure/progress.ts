@@ -88,6 +88,8 @@ export interface Settings {
   repertoireScopeV2?: boolean;
   /** 和弦转换练习默认掌握阶段：L1 识弦跟按 ('learn') / L2 看名盲按 ('symbol') / L3 纯听盲按 ('ear')。 */
   chordTransitionTier: ChordTransitionMasteryTier;
+  /** 单手练习时是否自动叠加另一只手的背景伴奏（默认关，避免干扰听音与节奏）。 */
+  blindAutoAccompany: boolean;
 }
 
 export type BlindTempoScale = 0.6 | 0.75 | 0.9 | 1 | 1.15;
@@ -175,6 +177,7 @@ export const DEFAULT_SETTINGS: Settings = {
   blindRepertoireScope: 'phrase',
   repertoireScopeV2: true,
   chordTransitionTier: 'learn',
+  blindAutoAccompany: false,
 };
 
 function blank(): ProgressState {
@@ -311,6 +314,10 @@ function normalizeSettings(raw: unknown): Settings {
       input.chordTransitionTier === 'ear'
         ? input.chordTransitionTier
         : DEFAULT_SETTINGS.chordTransitionTier,
+    blindAutoAccompany:
+      typeof input.blindAutoAccompany === 'boolean'
+        ? input.blindAutoAccompany
+        : DEFAULT_SETTINGS.blindAutoAccompany,
   };
 }
 

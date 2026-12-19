@@ -26,7 +26,6 @@ interface NormalizedNoteItem {
   readonly vel: number;
   readonly bus: PlaybackBus;
   readonly nextSameMidiAt: number | null;
-  readonly hasCloseStepNeighbor: boolean;
 }
 
 /**
@@ -57,18 +56,6 @@ function flattenAndLinkNotes(events: readonly PlaybackEvent[]): NormalizedNoteIt
   for (let i = raw.length - 1; i >= 0; i -= 1) {
     const item = raw[i]!;
     const nextAt = nextByMidi.get(item.midi) ?? null;
-    // 检查紧随其后的旋律音是否为 1~2 半音级进（级进时收紧止音尾防浑浊，五声/和弦跳进时放开半踏板共鸣）
-    let hasCloseStepNeighbor = false;
-    for (let j = i + 1; j < raw.length; j += 1) {
-      const nxt = raw[j]!;
-      if (nxt.at <= item.at + 0.02) continue;
-      if (nxt.at > item.at + item.dur + 0.25) break;
-      const diff = Math.abs(nxt.midi - item.midi);
-      if (diff === 1 || diff === 2) {
-        hasCloseStepNeighbor = true;
-        break;
-      }
-    }
     out[i] = {
       midi: item.midi,
       at: item.at,
@@ -76,7 +63,6 @@ function flattenAndLinkNotes(events: readonly PlaybackEvent[]): NormalizedNoteIt
       vel: item.vel,
       bus: item.bus,
       nextSameMidiAt: nextAt !== null && nextAt > item.at + 0.015 ? nextAt : null,
-      hasCloseStepNeighbor,
     };
     nextByMidi.set(item.midi, item.at);
   }
@@ -86,41 +72,6 @@ function flattenAndLinkNotes(events: readonly PlaybackEvent[]): NormalizedNoteIt
 function clampBusGain(value: number, fallback: number): number {
   if (!Number.isFinite(value)) return fallback;
   return Math.max(0, Math.min(1, value));
-}
-
-/** 生成 1.15 秒温暖木质琴房立体声脉冲响应（零外部网络请求，消除干采样尾音生硬截断感）。 */
-function createWarmRoomImpulse(context: AudioContext): AudioBuffer {
-  const sr = context.sampleRate;
-  const duration = 1.15;
-  const length = Math.round(sr * duration);
-  const impulse = context.createBuffer(2, length, sr);
-
-  // 确定性伪随机源，避免每次创建音色有微小差异
-  let seed = 0x9e3779b9;
-  const nextRand = (): number => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return (seed / 0xffffffff) * 2 - 1;
-  };
-
-  for (let ch = 0; ch < 2; ch += 1) {
-    const data = impulse.getChannelData(ch);
-    let lp = 0;
-    // 早期木质墙面反射点（毫秒）
-    const earlyTaps = ch === 0 ? [0.017, 0.031, 0.049] : [0.021, 0.036, 0.054];
-    for (const tapSec of earlyTaps) {
-      const idx = Math.min(length - 1, Math.round(tapSec * sr));
-      data[idx] = 0.24 * Math.exp(-tapSec * 6);
-    }
-    for (let i = Math.round(0.012 * sr); i < length; i += 1) {
-      const t = i / sr;
-      const env = Math.pow(1 - t / duration, 2.6) * Math.exp(-t * 3.1);
-      const white = nextRand();
-      // 一阶温暖低通滤波（削去高频金属毛刺，只保留木质共鸣箱泛音）
-      lp = lp * 0.72 + white * 0.28;
-      data[i]! += lp * env * 0.36;
-    }
-  }
-  return impulse;
 }
 
 export class PianoEngine {
@@ -267,21 +218,8 @@ export class PianoEngine {
 
     const voiceBus = context.createGain();
     voiceBus.gain.value = 1.0;
-
-    // 88% 直达干声 + 14% 温暖琴房自然混响
-    const dryGain = context.createGain();
-    dryGain.gain.value = 0.9;
-    voiceBus.connect(dryGain).connect(limiter);
-
-    try {
-      const conv = context.createConvolver();
-      conv.buffer = createWarmRoomImpulse(context);
-      const wetGain = context.createGain();
-      wetGain.gain.value = 0.14;
-      voiceBus.connect(conv).connect(wetGain).connect(limiter);
-    } catch {
-      // 极端环境下不支持 Convolver 则仅走干声
-    }
+    // 纯干声直连安全限幅器，去掉 1.15s 合成混响避免尾音浑浊拖长
+    voiceBus.connect(limiter);
 
     this.#voiceMixBus = voiceBus;
 
@@ -477,7 +415,7 @@ export class PianoEngine {
    * 核心流畅度保障：
    *   1. 6 秒大窗口硬件时钟前瞻调度，任何 React 渲染或浏览器 GC 都不会干扰 C++ 音频线程的精确节拍；
    *   2. `source.start(noteStart, trimOffsetSec)` 直接从锤头击弦零交叉点起播，0 毫秒 MP3 头部静音拖延；
-   *   3. 持音期间完全保留 Salamander 原声琴弦录音的自然衰减，松键处采用纯指数半踏板余韵 + 琴房混响。
+   *   3. 音符结束处 80ms 干脆止音释放，无额外人工延音拖尾与混响糊音。
    */
   async playEvents(events: readonly PlaybackEvent[]): Promise<void> {
     const samples = this.#samples;
@@ -544,7 +482,7 @@ export class PianoEngine {
       this.#lookaheadTimer = setInterval(pumpLookahead, SCHEDULER_TICK_MS);
     }
 
-    this.#timer = setTimeout(settle, Math.ceil((total + 0.35) * 1000));
+    this.#timer = setTimeout(settle, Math.ceil((total + 0.15) * 1000));
     await finished;
   }
 
@@ -578,7 +516,6 @@ export class PianoEngine {
           vel,
           bus: 'user',
           nextSameMidiAt: null,
-          hasCloseStepNeighbor: false,
         },
         false,
       );
@@ -783,35 +720,23 @@ export class PianoEngine {
     const gain = samples.context.createGain();
     const targetStart = startAt + item.at;
     const noteStart = targetStart >= samples.context.currentTime ? targetStart : samples.context.currentTime;
-    const sustainEnd = noteStart + Math.max(0.09, item.dur);
-
-    // 智能和声半踏板余韵：五声/和弦跳进保留丰满泛音（0.62~0.85s），半音/全音级进收紧至 0.32s 防糊，同音重击平滑衔接
-    const basePedalTail =
-      item.midi < 55
-        ? 0.82
-        : item.hasCloseStepNeighbor
-          ? 0.32
-          : item.midi < 68
-            ? 0.62
-            : 0.48;
-    const maxStopAt =
+    const rawEnd = noteStart + Math.max(0.08, item.dur);
+    const noteEnd =
       item.nextSameMidiAt !== null
-        ? Math.max(noteStart + 0.08, startAt + item.nextSameMidiAt + 0.035)
-        : sustainEnd + basePedalTail;
-    const releaseStart = Math.min(sustainEnd, Math.max(noteStart + 0.015, maxStopAt - 0.055));
-    const stopAt = Math.max(releaseStart + 0.055, Math.min(sustainEnd + basePedalTail, maxStopAt));
+        ? Math.max(noteStart + 0.06, Math.min(rawEnd, startAt + item.nextSameMidiAt))
+        : rawEnd;
+    // 干脆止音：严格在音符自身时长结尾前 80ms 淡出归零，不再叠加额外的 +0.48~0.82s 人工延音尾
+    const releaseStart = Math.max(noteStart + 0.01, noteEnd - 0.08);
 
     const peak = Math.max(0.002, Math.min(0.95, item.vel * normGain * VOICE_HEADROOM));
     gain.gain.setValueAtTime(0.0001, noteStart);
-    gain.gain.linearRampToValueAtTime(peak, noteStart + 0.003);
-    // 持音阶段绝不人为篡改增益，100% 呈现 Salamander 真实钢琴录音自带的琴弦木质泛音衰减
+    gain.gain.linearRampToValueAtTime(peak, noteStart + 0.004);
     gain.gain.setValueAtTime(peak, releaseStart);
-    // 纯 W3C 标准单段指数止音释放，无任何时间轴指令冲突或爆音跳变
-    gain.gain.exponentialRampToValueAtTime(0.0001, stopAt);
+    gain.gain.exponentialRampToValueAtTime(0.0001, noteEnd);
 
     source.connect(gain).connect(bus);
     source.start(noteStart, trimOffsetSec);
-    source.stop(stopAt + 0.01);
+    source.stop(noteEnd + 0.015);
     source.onended = () => {
       this.#active.delete(source);
       if (isFinalItem && this.#lookaheadTimer === null && this.#active.size === 0) {

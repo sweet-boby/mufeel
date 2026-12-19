@@ -925,6 +925,8 @@ export const zh: Dict = {
   'settings.midiSoundMode.webEcho': '同时由网页发声',
   'settings.midiOutPlayback': '用连接的电钢琴播题（MIDI Out）',
   'settings.midiOutPlaybackDesc': '开启后，出题示范音会直接从你连接的电钢琴喇叭弹出来。',
+  'settings.blindAutoAccompany': '单手练习自动播另一手伴奏',
+  'settings.blindAutoAccompanyDesc': '默认关闭。开启后，单弹右手或左手时，每按对一拍会自动响起对侧伴奏音。',
   'settings.blindTier': '盲弹默认提示梯度',
   'settings.blindTierDesc': 'L1 全引导，L1+ 只锚定首音，L2 仅亮指号，L3 纯盲隐藏图像。',
   'settings.blindL3ErrorMode': 'L3 纯盲错音处理',

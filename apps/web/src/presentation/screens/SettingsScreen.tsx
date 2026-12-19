@@ -208,6 +208,14 @@ export function SettingsScreen(): JSX.Element {
       )}
 
       {row(
+        t('settings.blindAutoAccompany'),
+        t('settings.blindAutoAccompanyDesc'),
+        toggle(settings.blindAutoAccompany, (value) =>
+          Progress.updateSettings({ blindAutoAccompany: value }),
+        ),
+      )}
+
+      {row(
         t('settings.blindTier'),
         t('settings.blindTierDesc'),
         select(

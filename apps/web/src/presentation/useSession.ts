@@ -1597,7 +1597,7 @@ export function useSession(cfg: SessionConfig): Session {
     const prevCursor = prevBlindCursorRef.current.cursor;
     if (cursor > prevCursor) {
       prevBlindCursorRef.current = { q: current, cursor };
-      if (current.handFocus !== 'both') {
+      if (current.handFocus !== 'both' && Progress.getState().settings.blindAutoAccompany) {
         for (let s = prevCursor; s < cursor; s += 1) {
           current.playStepAccompany(s);
         }
