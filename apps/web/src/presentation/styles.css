@@ -825,3 +825,199 @@
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   gap: 0.55rem;
 }
+
+/* ── Unified MIDI / Web Bluetooth BLE-MIDI Controls (Zero CLS) ─────────────── */
+.midi-controls-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 0.35rem;
+  min-height: 28px;
+}
+
+.midi-controls-wrap.is-full {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.midi-device-text {
+  white-space: nowrap;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.midi-transport-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.05rem 0.36rem;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  background: rgba(52, 211, 153, 0.16);
+  color: var(--good);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  white-space: nowrap;
+}
+
+.midi-ble-btn,
+.midi-usb-btn,
+.midi-disconnect-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.24rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-dim);
+  transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+
+.midi-ble-btn {
+  border-color: color-mix(in srgb, var(--c-teal) 55%, var(--border));
+  background: rgba(45, 212, 191, 0.12);
+  color: var(--c-teal);
+}
+
+.midi-ble-btn .midi-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c-teal);
+}
+
+.midi-ble-btn:hover:not(:disabled) {
+  border-color: var(--c-teal);
+  background: rgba(45, 212, 191, 0.2);
+  color: var(--text);
+}
+
+.midi-usb-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.midi-disconnect-btn {
+  padding: 0.2rem 0.48rem;
+  font-size: 0.7rem;
+}
+
+.midi-disconnect-btn:hover {
+  border-color: var(--c-amber);
+  color: var(--c-amber);
+}
+
+.midi-ble-btn:disabled,
+.midi-usb-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.midi-help-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-dim);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.midi-help-btn:hover {
+  border-color: var(--c-teal);
+  color: var(--text);
+}
+
+.midi-help-btn.has-error {
+  border-color: color-mix(in srgb, var(--c-amber) 75%, var(--border));
+  color: var(--c-amber);
+}
+
+.midi-help-btn.has-error::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c-amber);
+}
+
+.midi-help-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: min(320px, 86vw);
+  padding: 0.75rem 0.85rem;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--c-teal) 45%, var(--border));
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  font-size: 0.76rem;
+  line-height: 1.48;
+  text-align: left;
+}
+
+.midi-controls-wrap.is-full .midi-help-popover {
+  left: auto;
+  right: 0;
+}
+
+.midi-help-title {
+  font-weight: 700;
+  font-size: 0.8rem;
+  color: var(--c-teal);
+  margin-bottom: 0.4rem;
+}
+
+.midi-help-error {
+  margin-bottom: 0.45rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--c-amber) 55%, var(--border));
+  background: rgba(251, 191, 36, 0.1);
+  color: var(--c-amber);
+  font-size: 0.73rem;
+}
+
+.midi-help-steps {
+  margin: 0 0 0.45rem;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  color: var(--text);
+}
+
+.midi-help-note {
+  margin: 0;
+  font-size: 0.71rem;
+  color: var(--text-dim);
+}
+
+.midi-win-guide-card {
+  border-color: color-mix(in srgb, var(--c-teal) 32%, var(--border));
+  background:
+    linear-gradient(135deg, rgba(45, 212, 191, 0.06), transparent 60%),
+    var(--surface);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}

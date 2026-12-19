@@ -43,6 +43,7 @@ import type { ChordTransitionQuestion } from '../../questions/types';
 import { go } from '../hooks';
 import type { Session } from '../useSession';
 import { HandFingeringDiagram, type FlashKeyFeedback } from './HandFingeringDiagram';
+import { MidiConnectControls } from './MidiConnectControls';
 
 const VOICING_OPTIONS: readonly {
   readonly id: ChordVoicingStyle;
@@ -485,26 +486,6 @@ export function ChordTransitionAnswer({
     [],
   );
 
-  const midiBadge = useMemo(() => {
-    if (midiSnapshot.status === 'connected') {
-      const name = midiSnapshot.deviceNames[0] ?? t('blindplay.midiDeviceFallback');
-      return { cls: 'connected', text: t('blindplay.midiConnected', { name }), clickable: false };
-    }
-    if (midiSnapshot.status === 'connecting') {
-      return { cls: 'connecting', text: t('blindplay.midiConnecting'), clickable: false };
-    }
-    if (midiSnapshot.status === 'unsupported') {
-      return { cls: 'unsupported', text: t('blindplay.midiUnsupported'), clickable: false };
-    }
-    if (midiSnapshot.status === 'denied') {
-      return { cls: 'warn', text: t('blindplay.midiDenied'), clickable: true };
-    }
-    if (midiSnapshot.status === 'no-device') {
-      return { cls: 'warn', text: t('blindplay.midiNoDevice'), clickable: true };
-    }
-    return { cls: 'idle', text: t('blindplay.midiConnect'), clickable: true };
-  }, [midiSnapshot.deviceNames, midiSnapshot.status, t]);
-
   const savingsPct = useMemo(() => {
     const rootDist = question.plan.rootOnlyVoiceDistance;
     const curDist = question.plan.totalVoiceDistance;
@@ -811,21 +792,7 @@ export function ChordTransitionAnswer({
               </button>
             ) : null}
 
-            {midiBadge.clickable ? (
-              <button
-                type="button"
-                className={`blind-midi-pill ${midiBadge.cls}`}
-                onClick={() => void midiEngine.connect()}
-              >
-                <span className="midi-dot" />
-                {midiBadge.text}
-              </button>
-            ) : (
-              <div className={`blind-midi-pill ${midiBadge.cls}`}>
-                <span className="midi-dot" />
-                {midiBadge.text}
-              </div>
-            )}
+            <MidiConnectControls compact />
 
             {savingsPct > 0 ? (
               <span

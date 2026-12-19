@@ -1,12 +1,21 @@
 /**
- * Web MIDI 硬件适配层（基础设施层）：连接罗兰 FP-30 / FP-30X 等电钢琴与 MIDI 键盘。
+ * Web MIDI & Web Bluetooth BLE-MIDI 硬件适配层（基础设施层）：
+ * 连接罗兰 FP-30 / FP-30X 等电钢琴与 MIDI 键盘。
  *
  * 能力：
- *   1. 检测浏览器支持度与热插拔状态，通过 `useSyncExternalStore` 模式向 React 暴露连接快照；
- *   2. 监听 Note On / Note Off 与踏板（CC 64 延音 / CC 67 柔音）上升沿（带 220ms 防抖）；
- *   3. 可选 MIDI Out 播题：把 PlaybackEvent[] 直接发给电钢琴内置音源发声。
+ *   1. 检测 Web MIDI 与 Web Bluetooth 支持度与热插拔状态，通过 `useSyncExternalStore` 模式向 React 暴露连接快照；
+ *   2. 两条传输共用同一套 Note On / Note Off 与踏板（CC 64 延音 / CC 67 柔音）迟滞防抖解析；
+ *   3. 可选 MIDI Out 播题：同时支持 Web MIDI 硬件时间戳输出与 BLE-MIDI MTU 安全串行写入。
  */
 
+import {
+  BLE_MIDI_CHARACTERISTIC_UUID,
+  BLE_MIDI_SERVICE_UUID,
+  createBleMidiDecoderState,
+  decodeBleMidiPacket,
+  encodeBleMidiPacket,
+  type BleMidiDecoderState,
+} from '@yuegan/core';
 import { eventsDuration, type PlaybackEvent } from '../../questions/playback';
 
 export type MidiConnectionStatus =
@@ -17,10 +26,24 @@ export type MidiConnectionStatus =
   | 'denied'
   | 'unsupported';
 
+export type MidiTransport = 'web-midi' | 'ble-midi';
+
+export type MidiLastError =
+  | 'ble-cancelled'
+  | 'ble-gatt-failed'
+  | 'ble-unsupported'
+  | 'midi-denied'
+  | null;
+
 export interface MidiSnapshot {
   readonly status: MidiConnectionStatus;
   readonly deviceNames: readonly string[];
   readonly hasOutput: boolean;
+  readonly webMidiSupported: boolean;
+  readonly bleSupported: boolean;
+  readonly activeTransports: readonly MidiTransport[];
+  readonly bleDeviceName: string | null;
+  readonly lastError: MidiLastError;
 }
 
 export type MidiInputEvent =
@@ -29,25 +52,104 @@ export type MidiInputEvent =
   | { readonly type: 'pedal-down'; readonly cc: number }
   | { readonly type: 'pedal-up'; readonly cc: number };
 
+const BLE_COALESCE_WINDOW_MS = 4;
+
+function isWebMidiSupported(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.requestMIDIAccess === 'function';
+}
+
+function isBleMidiSupported(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.bluetooth?.requestDevice === 'function'
+  );
+}
+
+function sortPreferredDeviceNames(names: readonly string[]): readonly string[] {
+  const uniqueNames = [...new Set(names)];
+  // 优先把 Roland / FP- 排在最前
+  uniqueNames.sort((a, b) => {
+    const aScore = /roland|fp-/i.test(a) ? 0 : 1;
+    const bScore = /roland|fp-/i.test(b) ? 0 : 1;
+    return aScore - bScore;
+  });
+  return uniqueNames;
+}
+
+function extractErrorName(err: unknown): string {
+  if (err !== null && typeof err === 'object' && 'name' in err) {
+    return String((err as { name: unknown }).name);
+  }
+  return '';
+}
+
+interface ScheduledNoteItem {
+  readonly midi: number;
+  readonly onMs: number;
+  readonly offMs: number;
+  readonly velByte: number;
+}
+
+interface BleBatch {
+  readonly atMs: number;
+  readonly messages: (readonly number[])[];
+  readonly trackActiveMidis: readonly number[];
+}
+
+function groupIntoBatches(
+  events: readonly { readonly atMs: number; readonly bytes: readonly number[]; readonly trackMidi?: number }[],
+  windowMs: number,
+): readonly BleBatch[] {
+  if (events.length === 0) {
+    return [];
+  }
+  const sorted = [...events].sort((a, b) => a.atMs - b.atMs);
+  const batches: BleBatch[] = [];
+  for (const ev of sorted) {
+    const prev = batches[batches.length - 1];
+    if (prev !== undefined && ev.atMs - prev.atMs <= windowMs) {
+      prev.messages.push(ev.bytes);
+      if (ev.trackMidi !== undefined) {
+        (prev.trackActiveMidis as number[]).push(ev.trackMidi);
+      }
+    } else {
+      batches.push({
+        atMs: ev.atMs,
+        messages: [ev.bytes],
+        trackActiveMidis: ev.trackMidi !== undefined ? [ev.trackMidi] : [],
+      });
+    }
+  }
+  return batches;
+}
+
 export class MidiEngine {
   #access: MIDIAccess | null = null;
   #connecting: Promise<void> | null = null;
-  #snapshot: MidiSnapshot = {
-    status:
-      typeof navigator !== 'undefined' && 'requestMIDIAccess' in navigator ? 'idle' : 'unsupported',
-    deviceNames: [],
-    hasOutput: false,
-  };
+  #webMidiStatus: 'idle' | 'no-device' | 'denied' = 'idle';
+
+  #bleDevice: BluetoothDevice | null = null;
+  #bleChar: BluetoothRemoteGATTCharacteristic | null = null;
+  #bleDecoderState: BleMidiDecoderState = createBleMidiDecoderState();
+  #bleConnecting: Promise<void> | null = null;
+  #bleWriteChain: Promise<void> = Promise.resolve();
+
+  #lastError: MidiLastError = null;
+  #snapshot: MidiSnapshot;
   #snapshotListeners = new Set<() => void>();
   #eventListeners = new Set<(event: MidiInputEvent) => void>();
   #pedalDown = new Map<number, boolean>();
   #lastPedalAt = new Map<number, number>();
 
-  #outTimers: number[] = [];
-  #outLookaheadTimer: number | null = null;
+  #outTimers: ReturnType<typeof globalThis.setTimeout>[] = [];
+  #outLookaheadTimer: ReturnType<typeof globalThis.setInterval> | null = null;
   #outStartPerfMs: number | null = null;
   #activeOutNotes = new Set<number>();
   #outSettle: (() => void) | null = null;
+
+  constructor() {
+    this.#snapshot = this.#computeSnapshot();
+  }
 
   getPlaybackElapsedMs(): number | null {
     if (this.#outStartPerfMs === null) {
@@ -85,15 +187,94 @@ export class MidiEngine {
     }
   }
 
-  #handleMessage = (msg: MIDIMessageEvent): void => {
-    const data = msg.data;
-    if (data === null || data.length < 2) {
+  #computeSnapshot(
+    statusOverride?: MidiConnectionStatus,
+    errorOverride?: MidiLastError,
+  ): MidiSnapshot {
+    const webMidiSupported = isWebMidiSupported();
+    const bleSupported = isBleMidiSupported();
+
+    const webNames: string[] = [];
+    let webHasOutput = false;
+    const access = this.#access;
+    if (access !== null) {
+      for (const input of access.inputs.values()) {
+        const label = input.name?.trim();
+        if (label !== undefined && label !== '' && input.state !== 'disconnected') {
+          webNames.push(label);
+        }
+      }
+      for (const output of access.outputs.values()) {
+        if (output.state !== 'disconnected') {
+          webHasOutput = true;
+          const label = output.name?.trim();
+          if (label !== undefined && label !== '' && !webNames.includes(label)) {
+            webNames.push(label);
+          }
+        }
+      }
+    }
+
+    const bleConnected = this.#bleChar !== null && this.#bleDevice !== null;
+    const rawBleName = bleConnected ? this.#bleDevice?.name?.trim() : undefined;
+    const bleDeviceName = bleConnected
+      ? rawBleName !== undefined && rawBleName !== ''
+        ? rawBleName
+        : 'BLE-MIDI'
+      : null;
+
+    const activeTransports: MidiTransport[] = [];
+    if (webNames.length > 0) {
+      activeTransports.push('web-midi');
+    }
+    if (bleConnected) {
+      activeTransports.push('ble-midi');
+    }
+
+    const combinedNames = sortPreferredDeviceNames(
+      bleDeviceName !== null ? [...webNames, bleDeviceName] : webNames,
+    );
+
+    const lastError = errorOverride !== undefined ? errorOverride : this.#lastError;
+    this.#lastError = lastError;
+
+    let status: MidiConnectionStatus;
+    if (statusOverride !== undefined) {
+      status = statusOverride;
+    } else if (activeTransports.length > 0) {
+      status = 'connected';
+    } else if (this.#connecting !== null || this.#bleConnecting !== null) {
+      status = 'connecting';
+    } else if (this.#webMidiStatus === 'denied') {
+      status = 'denied';
+    } else if (this.#webMidiStatus === 'no-device') {
+      status = 'no-device';
+    } else if (!webMidiSupported && !bleSupported) {
+      status = 'unsupported';
+    } else {
+      status = 'idle';
+    }
+
+    return {
+      status,
+      deviceNames: combinedNames,
+      hasOutput: webHasOutput || bleConnected,
+      webMidiSupported,
+      bleSupported,
+      activeTransports,
+      bleDeviceName,
+      lastError,
+    };
+  }
+
+  #handleRawMidiBytes(bytes: ArrayLike<number>): void {
+    if (bytes.length < 2) {
       return;
     }
-    const status = data[0] ?? 0;
+    const status = bytes[0] ?? 0;
     const type = status & 0xf0;
-    const d1 = data[1] ?? 0;
-    const d2 = data[2] ?? 0;
+    const d1 = bytes[1] ?? 0;
+    const d2 = bytes[2] ?? 0;
 
     if (type === 0x90 && d2 > 0) {
       this.#emitEvent({ type: 'noteon', midi: d1, velocity: d2 / 127 });
@@ -119,55 +300,129 @@ export class MidiEngine {
         this.#emitEvent({ type: 'pedal-up', cc: d1 });
       }
     }
+  }
+
+  #handleMessage = (msg: MIDIMessageEvent): void => {
+    const data = msg.data;
+    if (data === null) {
+      return;
+    }
+    this.#handleRawMidiBytes(data);
   };
+
+  #handleBleCharacteristicChanged = (event: Event): void => {
+    const target = event.target as BluetoothRemoteGATTCharacteristic | null;
+    const view = target?.value;
+    if (view === null || view === undefined || view.byteLength === 0) {
+      return;
+    }
+    const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+    const decoded = decodeBleMidiPacket(bytes, this.#bleDecoderState);
+    this.#bleDecoderState = decoded.nextState;
+    for (const msg of decoded.messages) {
+      this.#handleRawMidiBytes(msg.bytes);
+    }
+  };
+
+  #handleBleDisconnected = (): void => {
+    this.#teardownBleResources(false);
+    this.#emitSnapshot(this.#computeSnapshot());
+  };
+
+  #teardownBleResources(disconnectGatt: boolean): void {
+    const device = this.#bleDevice;
+    const char = this.#bleChar;
+
+    this.#bleDevice = null;
+    this.#bleChar = null;
+    this.#bleDecoderState = createBleMidiDecoderState();
+    this.#bleWriteChain = Promise.resolve();
+
+    if (char !== null) {
+      char.removeEventListener(
+        'characteristicvaluechanged',
+        this.#handleBleCharacteristicChanged,
+      );
+      if (disconnectGatt) {
+        try {
+          void Promise.resolve(char.stopNotifications()).catch(() => undefined);
+        } catch {
+          // 忽略已断开设备的 stopNotifications 异常
+        }
+      }
+    }
+    if (device !== null) {
+      device.removeEventListener('gattserverdisconnected', this.#handleBleDisconnected);
+      if (disconnectGatt) {
+        try {
+          device.gatt?.disconnect();
+        } catch {
+          // 忽略断开时的异常
+        }
+      }
+    }
+  }
+
+  #enqueueBleMessages(messages: readonly (readonly number[])[], timestampMs?: number): void {
+    const char = this.#bleChar;
+    if (char === null || messages.length === 0) {
+      return;
+    }
+    const ts = timestampMs ?? (Math.floor(performance.now()) & 0x1fff);
+    const packets = encodeBleMidiPacket(messages, ts, 20);
+    if (packets.length === 0) {
+      return;
+    }
+    for (const pkt of packets) {
+      // 复制成独立 ArrayBuffer 视图，满足严格 BufferSource 类型约束
+      const copy = new Uint8Array(pkt);
+      this.#bleWriteChain = this.#bleWriteChain.then(async () => {
+        if (this.#bleChar !== char) {
+          return;
+        }
+        try {
+          if (typeof char.writeValueWithoutResponse === 'function') {
+            await char.writeValueWithoutResponse(copy);
+          } else {
+            await char.writeValue(copy);
+          }
+        } catch {
+          // 忽略断开或瞬时 GATT 写冲突，避免阻塞后续队列
+        }
+      });
+    }
+  }
 
   #bindPorts(): void {
     const access = this.#access;
     if (access === null) {
       return;
     }
-    const names: string[] = [];
+    let hasDevice = false;
     for (const input of access.inputs.values()) {
       input.onmidimessage = this.#handleMessage;
       const label = input.name?.trim();
       if (label !== undefined && label !== '' && input.state !== 'disconnected') {
-        names.push(label);
+        hasDevice = true;
       }
     }
-    let hasOutput = false;
     for (const output of access.outputs.values()) {
       if (output.state !== 'disconnected') {
-        hasOutput = true;
         const label = output.name?.trim();
-        if (label !== undefined && label !== '' && !names.includes(label)) {
-          names.push(label);
+        if (label !== undefined && label !== '') {
+          hasDevice = true;
         }
       }
     }
-
-    const uniqueNames = [...new Set(names)];
-    // 优先把 Roland / FP- 排在最前
-    uniqueNames.sort((a, b) => {
-      const aScore = /roland|fp-/i.test(a) ? 0 : 1;
-      const bScore = /roland|fp-/i.test(b) ? 0 : 1;
-      return aScore - bScore;
-    });
-
-    this.#emitSnapshot({
-      status: uniqueNames.length > 0 ? 'connected' : 'no-device',
-      deviceNames: uniqueNames,
-      hasOutput,
-    });
+    this.#webMidiStatus = hasDevice ? 'idle' : 'no-device';
+    this.#emitSnapshot(this.#computeSnapshot());
   }
 
   /** 请求 Web MIDI 权限并绑定全部输入/输出端口（可安全重复调用）。 */
   async connect(): Promise<void> {
-    if (typeof navigator === 'undefined') {
-      this.#emitSnapshot({ status: 'unsupported', deviceNames: [], hasOutput: false });
-      return;
-    }
-    if (typeof navigator.requestMIDIAccess !== 'function') {
-      this.#emitSnapshot({ status: 'unsupported', deviceNames: [], hasOutput: false });
+    if (!isWebMidiSupported() || typeof navigator === 'undefined') {
+      const nextStatus = this.#bleChar !== null ? undefined : 'unsupported';
+      this.#emitSnapshot(this.#computeSnapshot(nextStatus, null));
       return;
     }
     if (this.#access !== null) {
@@ -178,25 +433,103 @@ export class MidiEngine {
       return this.#connecting;
     }
 
-    this.#emitSnapshot({ ...this.#snapshot, status: 'connecting' });
-    this.#connecting = navigator
-      .requestMIDIAccess({ sysex: false })
-      .then((access) => {
+    const connectingStatus = this.#bleChar !== null ? undefined : 'connecting';
+    this.#emitSnapshot(this.#computeSnapshot(connectingStatus, null));
+
+    const run = async (): Promise<void> => {
+      try {
+        const access = await navigator.requestMIDIAccess({ sysex: false });
         this.#access = access;
         access.onstatechange = () => this.#bindPorts();
-        this.#bindPorts();
-      })
-      .catch(() => {
-        this.#emitSnapshot({ status: 'denied', deviceNames: [], hasOutput: false });
-      })
-      .finally(() => {
         this.#connecting = null;
-      });
+        this.#lastError = null;
+        this.#bindPorts();
+      } catch {
+        this.#webMidiStatus = 'denied';
+        this.#connecting = null;
+        this.#emitSnapshot(this.#computeSnapshot(undefined, 'midi-denied'));
+      } finally {
+        this.#connecting = null;
+      }
+    };
 
+    this.#connecting = run();
     return this.#connecting;
   }
 
-  /** 仅在浏览器已授权时静默重连，避免页面加载时弹出未预期的权限弹窗。 */
+  /** 通过 Web Bluetooth 直连 BLE-MIDI 电钢琴（严格按 MIDI 服务 UUID 过滤，排除蓝牙音频）。 */
+  async connectBluetooth(): Promise<void> {
+    if (!isBleMidiSupported() || typeof navigator === 'undefined' || navigator.bluetooth === undefined) {
+      this.#emitSnapshot(this.#computeSnapshot(undefined, 'ble-unsupported'));
+      return;
+    }
+    if (this.#bleConnecting !== null) {
+      return this.#bleConnecting;
+    }
+
+    const connectingStatus = this.#snapshot.activeTransports.length > 0 ? undefined : 'connecting';
+    this.#emitSnapshot(this.#computeSnapshot(connectingStatus, null));
+
+    const run = async (): Promise<void> => {
+      let device: BluetoothDevice | null = null;
+      let char: BluetoothRemoteGATTCharacteristic | null = null;
+      try {
+        device = await navigator.bluetooth!.requestDevice({
+          filters: [{ services: [BLE_MIDI_SERVICE_UUID] }],
+          optionalServices: [BLE_MIDI_SERVICE_UUID],
+        });
+        const gatt = device.gatt;
+        if (gatt === undefined) {
+          throw new Error('BLE device has no GATT server');
+        }
+        const server = await gatt.connect();
+        const service = await server.getPrimaryService(BLE_MIDI_SERVICE_UUID);
+        char = await service.getCharacteristic(BLE_MIDI_CHARACTERISTIC_UUID);
+
+        if (this.#bleDevice !== null && this.#bleDevice !== device) {
+          this.#teardownBleResources(true);
+        }
+
+        this.#bleDecoderState = createBleMidiDecoderState();
+        this.#bleDevice = device;
+        this.#bleChar = char;
+
+        device.addEventListener('gattserverdisconnected', this.#handleBleDisconnected);
+        char.addEventListener('characteristicvaluechanged', this.#handleBleCharacteristicChanged);
+        await char.startNotifications();
+
+        this.#bleConnecting = null;
+        this.#emitSnapshot(this.#computeSnapshot(undefined, null));
+      } catch (err) {
+        if (device !== null && this.#bleDevice === device) {
+          this.#teardownBleResources(true);
+        } else if (char !== null) {
+          char.removeEventListener(
+            'characteristicvaluechanged',
+            this.#handleBleCharacteristicChanged,
+          );
+        }
+        const errName = extractErrorName(err);
+        const errCode: MidiLastError =
+          errName === 'NotFoundError' ? 'ble-cancelled' : 'ble-gatt-failed';
+        this.#bleConnecting = null;
+        this.#emitSnapshot(this.#computeSnapshot(undefined, errCode));
+      } finally {
+        this.#bleConnecting = null;
+      }
+    };
+
+    this.#bleConnecting = run();
+    return this.#bleConnecting;
+  }
+
+  /** 断开当前 BLE-MIDI 连接并清理监听器与 GATT 会话（不影响已连接的 Web MIDI）。 */
+  disconnectBluetooth(): void {
+    this.#teardownBleResources(true);
+    this.#emitSnapshot(this.#computeSnapshot(undefined, null));
+  }
+
+  /** 仅在浏览器已授权时静默重连 Web MIDI，避免页面加载时弹出未预期的权限弹窗。 */
   async reconnectIfGranted(): Promise<void> {
     if (this.#access !== null || typeof navigator === 'undefined') {
       return;
@@ -215,21 +548,21 @@ export class MidiEngine {
     }
   }
 
-  /** 通过连接的 MIDI 输出口（例如罗兰 FP-30 自身音源）以高精度硬件时间戳与滑动前瞻窗口播放事件序列。 */
+  /** 通过连接的 MIDI 输出口（Web MIDI 与/或 BLE-MIDI）播放事件序列。 */
   async playEvents(events: readonly PlaybackEvent[]): Promise<void> {
     const access = this.#access;
-    if (access === null || access.outputs.size === 0) {
+    const outputs =
+      access !== null
+        ? [...access.outputs.values()].filter((o) => o.state !== 'disconnected')
+        : [];
+    const hasBleOutput = this.#bleChar !== null;
+    if (outputs.length === 0 && !hasBleOutput) {
       throw new Error('没有可用的 MIDI 输出设备');
     }
 
-    this.stopNow();
+    this.#stopPlayback(false);
     if (events.length === 0) {
       return;
-    }
-
-    const outputs = [...access.outputs.values()].filter((o) => o.state !== 'disconnected');
-    if (outputs.length === 0) {
-      throw new Error('MIDI 输出设备已断开');
     }
 
     const raw: { midi: number; atMs: number; durMs: number; velByte: number }[] = [];
@@ -245,7 +578,7 @@ export class MidiEngine {
     raw.sort((a, b) => a.atMs - b.atMs || a.midi - b.midi);
 
     const nextSameMidiMs = new Map<number, number>();
-    const items = new Array<{ midi: number; onMs: number; offMs: number; velByte: number }>(raw.length);
+    const items = new Array<ScheduledNoteItem>(raw.length);
     for (let i = raw.length - 1; i >= 0; i -= 1) {
       const r = raw[i]!;
       const nextOn = nextSameMidiMs.get(r.midi);
@@ -269,7 +602,7 @@ export class MidiEngine {
         const done = finish;
         finish = null;
         if (this.#outLookaheadTimer !== null) {
-          window.clearInterval(this.#outLookaheadTimer);
+          globalThis.clearInterval(this.#outLookaheadTimer);
           this.#outLookaheadTimer = null;
         }
         this.#outStartPerfMs = null;
@@ -278,41 +611,76 @@ export class MidiEngine {
       }
     };
 
-    const sendAllAt = (bytes: [number, number, number], targetPerfMs: number): void => {
-      for (const out of outputs) {
-        try {
-          out.send(bytes, targetPerfMs);
-        } catch {
-          // 忽略热拔出瞬间的发送失败
-        }
-      }
-    };
-
     const startPerfMs = performance.now() + 25;
     this.#outStartPerfMs = startPerfMs;
-    let nextIdx = 0;
 
-    const pump = (): void => {
-      const horizonMs = performance.now() - startPerfMs + 950;
-      while (nextIdx < items.length && items[nextIdx]!.onMs <= horizonMs) {
-        const item = items[nextIdx]!;
-        this.#activeOutNotes.add(item.midi);
-        sendAllAt([0x90, item.midi, item.velByte], startPerfMs + item.onMs);
-        sendAllAt([0x80, item.midi, 0], startPerfMs + item.offMs);
-        nextIdx += 1;
-      }
-      if (nextIdx >= items.length && this.#outLookaheadTimer !== null) {
-        window.clearInterval(this.#outLookaheadTimer);
-        this.#outLookaheadTimer = null;
-      }
-    };
+    // 1. Web MIDI 输出（高精度硬件时间戳 + 滑动前瞻窗口）
+    if (outputs.length > 0) {
+      const sendAllAt = (bytes: [number, number, number], targetPerfMs: number): void => {
+        for (const out of outputs) {
+          try {
+            out.send(bytes, targetPerfMs);
+          } catch {
+            // 忽略热拔出瞬间的发送失败
+          }
+        }
+      };
 
-    pump();
-    if (nextIdx < items.length) {
-      this.#outLookaheadTimer = window.setInterval(pump, 140);
+      let nextIdx = 0;
+      const pump = (): void => {
+        const horizonMs = performance.now() - startPerfMs + 950;
+        while (nextIdx < items.length && items[nextIdx]!.onMs <= horizonMs) {
+          const item = items[nextIdx]!;
+          this.#activeOutNotes.add(item.midi);
+          sendAllAt([0x90, item.midi, item.velByte], startPerfMs + item.onMs);
+          sendAllAt([0x80, item.midi, 0], startPerfMs + item.offMs);
+          nextIdx += 1;
+        }
+        if (nextIdx >= items.length && this.#outLookaheadTimer !== null) {
+          globalThis.clearInterval(this.#outLookaheadTimer);
+          this.#outLookaheadTimer = null;
+        }
+      };
+
+      pump();
+      if (nextIdx < items.length) {
+        this.#outLookaheadTimer = globalThis.setInterval(pump, 140);
+      }
     }
 
-    const endTimer = window.setTimeout(() => {
+    // 2. BLE-MIDI 输出（同起音 <= 4ms 合包编码为 <= 20 字节帧，并经 #bleWriteChain 串行写入）
+    if (hasBleOutput) {
+      const bleEvents: { atMs: number; bytes: readonly number[]; trackMidi?: number }[] = [];
+      for (const item of items) {
+        bleEvents.push({
+          atMs: item.onMs,
+          bytes: [0x90, item.midi, item.velByte],
+          trackMidi: item.midi,
+        });
+        bleEvents.push({
+          atMs: item.offMs,
+          bytes: [0x80, item.midi, 0],
+        });
+      }
+      const batches = groupIntoBatches(bleEvents, BLE_COALESCE_WINDOW_MS);
+      for (const batch of batches) {
+        const dispatch = (): void => {
+          for (const m of batch.trackActiveMidis) {
+            this.#activeOutNotes.add(m);
+          }
+          this.#enqueueBleMessages(batch.messages, Math.floor(batch.atMs) & 0x1fff);
+        };
+        const delayMs = Math.round(batch.atMs);
+        if (delayMs <= 0) {
+          dispatch();
+        } else {
+          const timer = globalThis.setTimeout(dispatch, delayMs);
+          this.#outTimers.push(timer);
+        }
+      }
+    }
+
+    const endTimer = globalThis.setTimeout(() => {
       this.#outTimers = [];
       this.#activeOutNotes.clear();
       this.#outSettle?.();
@@ -323,31 +691,55 @@ export class MidiEngine {
   }
 
   stopNow(): void {
+    this.#stopPlayback(true);
+  }
+
+  #stopPlayback(sendIdleAllNotesOff: boolean): void {
+    const hadInFlight =
+      this.#outLookaheadTimer !== null ||
+      this.#outTimers.length > 0 ||
+      this.#outStartPerfMs !== null ||
+      this.#activeOutNotes.size > 0;
+
     if (this.#outLookaheadTimer !== null) {
-      window.clearInterval(this.#outLookaheadTimer);
+      globalThis.clearInterval(this.#outLookaheadTimer);
       this.#outLookaheadTimer = null;
     }
     for (const timer of this.#outTimers) {
-      window.clearTimeout(timer);
+      globalThis.clearTimeout(timer);
     }
     this.#outTimers = [];
+
+    const activeNotes = [...this.#activeOutNotes];
 
     const access = this.#access;
     if (access !== null) {
       for (const out of access.outputs.values()) {
         try {
-          if ('clear' in out && typeof (out as MIDIOutput & { clear?: () => void }).clear === 'function') {
+          if (
+            'clear' in out &&
+            typeof (out as MIDIOutput & { clear?: () => void }).clear === 'function'
+          ) {
             (out as MIDIOutput & { clear: () => void }).clear();
           }
-          for (const midi of this.#activeOutNotes) {
+          for (const midi of activeNotes) {
             out.send([0x80, midi, 0]);
           }
-          out.send([0xb0, 123, 0]);
+          if (sendIdleAllNotesOff || hadInFlight) {
+            out.send([0xb0, 123, 0]);
+          }
         } catch {
           // 忽略
         }
       }
     }
+
+    if (this.#bleChar !== null && (sendIdleAllNotesOff || hadInFlight)) {
+      const stopMessages: (readonly number[])[] = activeNotes.map((midi) => [0x80, midi, 0]);
+      stopMessages.push([0xb0, 123, 0]);
+      this.#enqueueBleMessages(stopMessages);
+    }
+
     this.#activeOutNotes.clear();
     this.#outStartPerfMs = null;
     this.#outSettle?.();

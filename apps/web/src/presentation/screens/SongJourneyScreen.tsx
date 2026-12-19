@@ -11,7 +11,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type JSX,
 } from 'react';
 import {
@@ -66,6 +65,7 @@ import {
   type PolyphonicDemoFrame,
 } from '../components/HandFingeringDiagram';
 import { TopBar } from '../components/Chrome';
+import { MidiConnectControls } from '../components/MidiConnectControls';
 import { go, useProgressVersion } from '../hooks';
 import '../styles.css';
 
@@ -259,11 +259,6 @@ export function SongJourneyScreen({
   const normalizedId = normalizePop909Id(songId);
   const catalog = usePop909Catalog();
   const songSnap = usePop909Song(normalizedId);
-
-  const midiSnapshot = useSyncExternalStore(
-    (cb) => midiEngine.subscribeSnapshot(cb),
-    () => midiEngine.getSnapshot(),
-  );
 
   const savedJourney = Progress.getSongJourney(normalizedId);
 
@@ -1269,26 +1264,6 @@ export function SongJourneyScreen({
     return recommendNextSongs(catalog.songs, mask, [normalizedId], 4);
   }, [blueprint, catalog.songs, catalog.status, normalizedId]);
 
-  const midiBadge = useMemo(() => {
-    if (midiSnapshot.status === 'connected') {
-      const name = midiSnapshot.deviceNames[0] ?? t('blindplay.midiDeviceFallback');
-      return { cls: 'connected', text: t('blindplay.midiConnected', { name }), clickable: false };
-    }
-    if (midiSnapshot.status === 'connecting') {
-      return { cls: 'connecting', text: t('blindplay.midiConnecting'), clickable: false };
-    }
-    if (midiSnapshot.status === 'unsupported') {
-      return { cls: 'unsupported', text: t('blindplay.midiUnsupported'), clickable: false };
-    }
-    if (midiSnapshot.status === 'denied') {
-      return { cls: 'warn', text: t('blindplay.midiDenied'), clickable: true };
-    }
-    if (midiSnapshot.status === 'no-device') {
-      return { cls: 'warn', text: t('blindplay.midiNoDevice'), clickable: true };
-    }
-    return { cls: 'idle', text: t('blindplay.midiConnect'), clickable: true };
-  }, [midiSnapshot.deviceNames, midiSnapshot.status, t]);
-
   if (songSnap.status === 'loading' || songSnap.status === 'idle') {
     return (
       <div className="sj-page">
@@ -1619,21 +1594,7 @@ export function SongJourneyScreen({
               {blueprint.title} <span className="muted">#{normalizedId}</span>
             </h1>
             <span className="sj-song-artist">{blueprint.artist}</span>
-            {midiBadge.clickable ? (
-              <button
-                type="button"
-                className={`blind-midi-pill ${midiBadge.cls}`}
-                onClick={() => void midiEngine.connect()}
-              >
-                <span className="midi-dot" />
-                {midiBadge.text}
-              </button>
-            ) : (
-              <div className={`blind-midi-pill ${midiBadge.cls}`}>
-                <span className="midi-dot" />
-                {midiBadge.text}
-              </div>
-            )}
+            <MidiConnectControls compact />
           </div>
 
           <div className="sj-key-controls">

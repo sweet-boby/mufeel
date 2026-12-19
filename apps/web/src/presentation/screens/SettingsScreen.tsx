@@ -2,14 +2,14 @@
  * 设置页：语言、音量、出题与播放偏好、以及本地存档的导入导出。
  */
 
-import { useRef, useSyncExternalStore, type JSX } from 'react';
+import { useRef, type JSX } from 'react';
 import type { BlindErrorMode, BlindGuidanceTier } from '@yuegan/core';
 import { LANGUAGES, useLang, useT } from '../../i18n';
 import type { Lang } from '../../i18n/types';
 import * as Progress from '../../infrastructure/progress';
 import { pianoEngine } from '../../infrastructure/audio/piano-engine';
-import { midiEngine } from '../../infrastructure/midi/midi-engine';
 import { TopBar } from '../components/Chrome';
+import { MidiConnectControls } from '../components/MidiConnectControls';
 import { go, useProgressVersion } from '../hooks';
 import { UPSTREAM_URL } from '../../app/config';
 
@@ -17,10 +17,6 @@ export function SettingsScreen(): JSX.Element {
   const t = useT();
   const { lang, setLang } = useLang();
   useProgressVersion();
-  const midiSnapshot = useSyncExternalStore(
-    midiEngine.subscribeSnapshot,
-    midiEngine.getSnapshot,
-  );
   const settings = Progress.getState().settings;
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -155,24 +151,19 @@ export function SettingsScreen(): JSX.Element {
 
       {row(
         t('settings.midiDevice'),
-        midiSnapshot.status === 'connected'
-          ? t('blindplay.midiConnected', {
-              name: midiSnapshot.deviceNames[0] ?? t('blindplay.midiDeviceFallback'),
-            })
-          : midiSnapshot.status === 'unsupported'
-            ? t('blindplay.midiUnsupported')
-            : t('settings.midiDeviceDesc'),
-        <button
-          type="button"
-          className="btn"
-          disabled={midiSnapshot.status === 'unsupported' || midiSnapshot.status === 'connecting'}
-          onClick={() => void midiEngine.connect()}
-        >
-          {midiSnapshot.status === 'connected'
-            ? t('settings.midiRefresh')
-            : t('blindplay.midiConnect')}
-        </button>,
+        t('settings.midiDeviceDesc'),
+        <MidiConnectControls />,
       )}
+
+      <div className="card midi-win-guide-card" role="region" aria-label={t('midi.winGuide.title')}>
+        <div className="midi-help-title">{t('midi.winGuide.title')}</div>
+        <ol className="midi-help-steps">
+          <li>{t('midi.winGuide.step1')}</li>
+          <li>{t('midi.winGuide.step2')}</li>
+          <li>{t('midi.winGuide.step3')}</li>
+        </ol>
+        <p className="midi-help-note">{t('midi.winGuide.dawNote')}</p>
+      </div>
 
       {row(
         t('settings.midiSoundMode'),
