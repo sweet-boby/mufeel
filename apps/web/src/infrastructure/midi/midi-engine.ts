@@ -38,12 +38,15 @@ export type MidiLastError =
 export interface MidiSnapshot {
   readonly status: MidiConnectionStatus;
   readonly deviceNames: readonly string[];
+  readonly inputNames: readonly string[];
+  readonly outputNames: readonly string[];
   readonly hasOutput: boolean;
   readonly webMidiSupported: boolean;
   readonly bleSupported: boolean;
   readonly activeTransports: readonly MidiTransport[];
   readonly bleDeviceName: string | null;
   readonly lastError: MidiLastError;
+  readonly error?: string;
 }
 
 export type MidiInputEvent =
@@ -135,6 +138,7 @@ export class MidiEngine {
   #bleWriteChain: Promise<void> = Promise.resolve();
 
   #lastError: MidiLastError = null;
+  #rawError: string | undefined = undefined;
   #snapshot: MidiSnapshot;
   #snapshotListeners = new Set<() => void>();
   #eventListeners = new Set<(event: MidiInputEvent) => void>();
@@ -195,6 +199,8 @@ export class MidiEngine {
     const bleSupported = isBleMidiSupported();
 
     const webNames: string[] = [];
+    const inputNames: string[] = [];
+    const outputNames: string[] = [];
     let webHasOutput = false;
     const access = this.#access;
     if (access !== null) {
@@ -202,14 +208,18 @@ export class MidiEngine {
         const label = input.name?.trim();
         if (label !== undefined && label !== '' && input.state !== 'disconnected') {
           webNames.push(label);
+          inputNames.push(label);
         }
       }
       for (const output of access.outputs.values()) {
         if (output.state !== 'disconnected') {
           webHasOutput = true;
           const label = output.name?.trim();
-          if (label !== undefined && label !== '' && !webNames.includes(label)) {
-            webNames.push(label);
+          if (label !== undefined && label !== '') {
+            outputNames.push(label);
+            if (!webNames.includes(label)) {
+              webNames.push(label);
+            }
           }
         }
       }
@@ -222,6 +232,12 @@ export class MidiEngine {
         ? rawBleName
         : 'BLE-MIDI'
       : null;
+
+    if (bleDeviceName !== null) {
+      const bleLabel = `${bleDeviceName} (BLE)`;
+      inputNames.push(bleLabel);
+      outputNames.push(bleLabel);
+    }
 
     const activeTransports: MidiTransport[] = [];
     if (webNames.length > 0) {
@@ -258,12 +274,15 @@ export class MidiEngine {
     return {
       status,
       deviceNames: combinedNames,
+      inputNames,
+      outputNames,
       hasOutput: webHasOutput || bleConnected,
       webMidiSupported,
       bleSupported,
       activeTransports,
       bleDeviceName,
       lastError,
+      ...(this.#rawError !== undefined ? { error: this.#rawError } : {}),
     };
   }
 
@@ -422,6 +441,7 @@ export class MidiEngine {
   async connect(): Promise<void> {
     if (!isWebMidiSupported() || typeof navigator === 'undefined') {
       const nextStatus = this.#bleChar !== null ? undefined : 'unsupported';
+      this.#rawError = this.#bleChar !== null ? undefined : 'Web MIDI is unavailable in this browser.';
       this.#emitSnapshot(this.#computeSnapshot(nextStatus, null));
       return;
     }
@@ -434,6 +454,7 @@ export class MidiEngine {
     }
 
     const connectingStatus = this.#bleChar !== null ? undefined : 'connecting';
+    this.#rawError = undefined;
     this.#emitSnapshot(this.#computeSnapshot(connectingStatus, null));
 
     const run = async (): Promise<void> => {
@@ -443,9 +464,11 @@ export class MidiEngine {
         access.onstatechange = () => this.#bindPorts();
         this.#connecting = null;
         this.#lastError = null;
+        this.#rawError = undefined;
         this.#bindPorts();
-      } catch {
+      } catch (error: unknown) {
         this.#webMidiStatus = 'denied';
+        this.#rawError = error instanceof Error ? error.message : String(error);
         this.#connecting = null;
         this.#emitSnapshot(this.#computeSnapshot(undefined, 'midi-denied'));
       } finally {
@@ -460,6 +483,7 @@ export class MidiEngine {
   /** 通过 Web Bluetooth 直连 BLE-MIDI 电钢琴（严格按 MIDI 服务 UUID 过滤，排除蓝牙音频）。 */
   async connectBluetooth(): Promise<void> {
     if (!isBleMidiSupported() || typeof navigator === 'undefined' || navigator.bluetooth === undefined) {
+      this.#rawError = 'Web Bluetooth is unavailable in this browser.';
       this.#emitSnapshot(this.#computeSnapshot(undefined, 'ble-unsupported'));
       return;
     }
@@ -468,6 +492,7 @@ export class MidiEngine {
     }
 
     const connectingStatus = this.#snapshot.activeTransports.length > 0 ? undefined : 'connecting';
+    this.#rawError = undefined;
     this.#emitSnapshot(this.#computeSnapshot(connectingStatus, null));
 
     const run = async (): Promise<void> => {
@@ -499,6 +524,7 @@ export class MidiEngine {
         await char.startNotifications();
 
         this.#bleConnecting = null;
+        this.#rawError = undefined;
         this.#emitSnapshot(this.#computeSnapshot(undefined, null));
       } catch (err) {
         if (device !== null && this.#bleDevice === device) {
@@ -512,6 +538,12 @@ export class MidiEngine {
         const errName = extractErrorName(err);
         const errCode: MidiLastError =
           errName === 'NotFoundError' ? 'ble-cancelled' : 'ble-gatt-failed';
+        this.#rawError =
+          errName === 'NotFoundError'
+            ? undefined
+            : err instanceof Error
+              ? err.message
+              : String(err);
         this.#bleConnecting = null;
         this.#emitSnapshot(this.#computeSnapshot(undefined, errCode));
       } finally {
@@ -525,6 +557,7 @@ export class MidiEngine {
 
   /** 断开当前 BLE-MIDI 连接并清理监听器与 GATT 会话（不影响已连接的 Web MIDI）。 */
   disconnectBluetooth(): void {
+    this.#rawError = undefined;
     this.#teardownBleResources(true);
     this.#emitSnapshot(this.#computeSnapshot(undefined, null));
   }

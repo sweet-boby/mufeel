@@ -914,6 +914,8 @@ export const zh: Dict = {
   'settings.midiDevice': 'MIDI 设备连接',
   'settings.midiDeviceDesc': '用 USB 或蓝牙连接罗兰 FP-30 等电钢琴后，可直接在琴上盲弹作答。',
   'settings.midiRefresh': '重新扫描',
+  'settings.midiInputFound': '输入端口',
+  'settings.midiOutputFound': '输出端口',
   'settings.midiSoundMode': 'MIDI 弹奏发声方式',
   'settings.midiSoundModeDesc': '电钢琴自带喇叭时选「仅电钢琴发声」，避免网页叠加回声；无声 MIDI 键盘可选叠加。',
   'settings.midiSoundMode.pianoOnly': '仅电钢琴发声（防回声）',

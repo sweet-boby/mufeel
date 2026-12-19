@@ -930,6 +930,8 @@ export const en: Dict = {
   'settings.midiDevice': 'MIDI device',
   'settings.midiDeviceDesc': 'Connect a Roland FP-30 or any USB/Bluetooth MIDI piano to play answers directly on real keys.',
   'settings.midiRefresh': 'Rescan',
+  'settings.midiInputFound': 'Input port',
+  'settings.midiOutputFound': 'Output port',
   'settings.midiSoundMode': 'MIDI input sound',
   'settings.midiSoundModeDesc': 'Choose piano-only if your digital piano has built-in speakers to avoid double audio.',
   'settings.midiSoundMode.pianoOnly': 'Piano speakers only (no echo)',

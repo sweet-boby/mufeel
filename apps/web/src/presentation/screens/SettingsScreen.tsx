@@ -2,12 +2,13 @@
  * 设置页：语言、音量、出题与播放偏好、以及本地存档的导入导出。
  */
 
-import { useRef, type JSX } from 'react';
+import { useRef, useSyncExternalStore, type JSX } from 'react';
 import type { BlindErrorMode, BlindGuidanceTier } from '@yuegan/core';
 import { LANGUAGES, useLang, useT } from '../../i18n';
 import type { Lang } from '../../i18n/types';
 import * as Progress from '../../infrastructure/progress';
 import { pianoEngine } from '../../infrastructure/audio/piano-engine';
+import { midiEngine } from '../../infrastructure/midi/midi-engine';
 import { TopBar } from '../components/Chrome';
 import { MidiConnectControls } from '../components/MidiConnectControls';
 import { go, useProgressVersion } from '../hooks';
@@ -18,6 +19,10 @@ export function SettingsScreen(): JSX.Element {
   const { lang, setLang } = useLang();
   useProgressVersion();
   const settings = Progress.getState().settings;
+  const midiSnapshot = useSyncExternalStore(
+    midiEngine.subscribeSnapshot,
+    midiEngine.getSnapshot,
+  );
   const fileRef = useRef<HTMLInputElement>(null);
 
   const row = (label: string, desc: string, control: JSX.Element): JSX.Element => (
@@ -152,7 +157,22 @@ export function SettingsScreen(): JSX.Element {
       {row(
         t('settings.midiDevice'),
         t('settings.midiDeviceDesc'),
-        <MidiConnectControls />,
+        <div className="midi-controls">
+          <MidiConnectControls />
+          {midiSnapshot.inputNames.length > 0 ? (
+            <div className="tiny muted">
+              {t('settings.midiInputFound')}: {midiSnapshot.inputNames.join(', ')}
+            </div>
+          ) : null}
+          {midiSnapshot.outputNames.length > 0 ? (
+            <div className="tiny muted">
+              {t('settings.midiOutputFound')}: {midiSnapshot.outputNames.join(', ')}
+            </div>
+          ) : null}
+          {midiSnapshot.error !== undefined ? (
+            <div className="tiny muted">{midiSnapshot.error}</div>
+          ) : null}
+        </div>,
       )}
 
       <div className="card midi-win-guide-card" role="region" aria-label={t('midi.winGuide.title')}>
