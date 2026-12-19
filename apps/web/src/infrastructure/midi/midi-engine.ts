@@ -20,7 +20,10 @@ export type MidiConnectionStatus =
 export interface MidiSnapshot {
   readonly status: MidiConnectionStatus;
   readonly deviceNames: readonly string[];
+  readonly inputNames: readonly string[];
+  readonly outputNames: readonly string[];
   readonly hasOutput: boolean;
+  readonly error?: string;
 }
 
 export type MidiInputEvent =
@@ -36,6 +39,8 @@ export class MidiEngine {
     status:
       typeof navigator !== 'undefined' && 'requestMIDIAccess' in navigator ? 'idle' : 'unsupported',
     deviceNames: [],
+    inputNames: [],
+    outputNames: [],
     hasOutput: false,
   };
   #snapshotListeners = new Set<() => void>();
@@ -127,11 +132,14 @@ export class MidiEngine {
       return;
     }
     const names: string[] = [];
+    const inputNames: string[] = [];
+    const outputNames: string[] = [];
     for (const input of access.inputs.values()) {
       input.onmidimessage = this.#handleMessage;
       const label = input.name?.trim();
       if (label !== undefined && label !== '' && input.state !== 'disconnected') {
         names.push(label);
+        inputNames.push(label);
       }
     }
     let hasOutput = false;
@@ -139,8 +147,9 @@ export class MidiEngine {
       if (output.state !== 'disconnected') {
         hasOutput = true;
         const label = output.name?.trim();
-        if (label !== undefined && label !== '' && !names.includes(label)) {
-          names.push(label);
+        if (label !== undefined && label !== '') {
+          outputNames.push(label);
+          if (!names.includes(label)) names.push(label);
         }
       }
     }
@@ -156,6 +165,8 @@ export class MidiEngine {
     this.#emitSnapshot({
       status: uniqueNames.length > 0 ? 'connected' : 'no-device',
       deviceNames: uniqueNames,
+      inputNames,
+      outputNames,
       hasOutput,
     });
   }
@@ -163,11 +174,11 @@ export class MidiEngine {
   /** 请求 Web MIDI 权限并绑定全部输入/输出端口（可安全重复调用）。 */
   async connect(): Promise<void> {
     if (typeof navigator === 'undefined') {
-      this.#emitSnapshot({ status: 'unsupported', deviceNames: [], hasOutput: false });
+      this.#emitSnapshot({ status: 'unsupported', deviceNames: [], inputNames: [], outputNames: [], hasOutput: false, error: 'Web MIDI is unavailable in this browser.' });
       return;
     }
     if (typeof navigator.requestMIDIAccess !== 'function') {
-      this.#emitSnapshot({ status: 'unsupported', deviceNames: [], hasOutput: false });
+      this.#emitSnapshot({ status: 'unsupported', deviceNames: [], inputNames: [], outputNames: [], hasOutput: false, error: 'Web MIDI is unavailable in this browser.' });
       return;
     }
     if (this.#access !== null) {
@@ -178,7 +189,9 @@ export class MidiEngine {
       return this.#connecting;
     }
 
-    this.#emitSnapshot({ ...this.#snapshot, status: 'connecting' });
+    const connectingSnapshot: MidiSnapshot = { ...this.#snapshot, status: 'connecting' };
+    delete (connectingSnapshot as { error?: string }).error;
+    this.#emitSnapshot(connectingSnapshot);
     this.#connecting = navigator
       .requestMIDIAccess({ sysex: false })
       .then((access) => {
@@ -186,8 +199,9 @@ export class MidiEngine {
         access.onstatechange = () => this.#bindPorts();
         this.#bindPorts();
       })
-      .catch(() => {
-        this.#emitSnapshot({ status: 'denied', deviceNames: [], hasOutput: false });
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        this.#emitSnapshot({ status: 'denied', deviceNames: [], inputNames: [], outputNames: [], hasOutput: false, error: message });
       })
       .finally(() => {
         this.#connecting = null;

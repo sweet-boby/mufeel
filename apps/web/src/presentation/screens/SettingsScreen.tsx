@@ -162,16 +162,27 @@ export function SettingsScreen(): JSX.Element {
           : midiSnapshot.status === 'unsupported'
             ? t('blindplay.midiUnsupported')
             : t('settings.midiDeviceDesc'),
-        <button
-          type="button"
-          className="btn"
-          disabled={midiSnapshot.status === 'unsupported' || midiSnapshot.status === 'connecting'}
-          onClick={() => void midiEngine.connect()}
-        >
-          {midiSnapshot.status === 'connected'
-            ? t('settings.midiRefresh')
-            : t('blindplay.midiConnect')}
-        </button>,
+        <div className="midi-controls">
+          <button
+            type="button"
+            className="btn"
+            disabled={midiSnapshot.status === 'unsupported' || midiSnapshot.status === 'connecting'}
+            onClick={() => void midiEngine.connect()}
+          >
+            {midiSnapshot.status === 'connected'
+              ? t('settings.midiRefresh')
+              : midiSnapshot.status === 'connecting'
+                ? t('blindplay.midiConnecting')
+                : t('blindplay.midiConnect')}
+          </button>
+          {midiSnapshot.inputNames.length > 0 ? (
+            <div className="tiny muted">{t('settings.midiInputFound')}: {midiSnapshot.inputNames.join(', ')}</div>
+          ) : null}
+          {midiSnapshot.outputNames.length > 0 ? (
+            <div className="tiny muted">{t('settings.midiOutputFound')}: {midiSnapshot.outputNames.join(', ')}</div>
+          ) : null}
+          {midiSnapshot.error !== undefined ? <div className="tiny muted">{midiSnapshot.error}</div> : null}
+        </div>,
       )}
 
       {row(
