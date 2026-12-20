@@ -1572,9 +1572,178 @@ function resolveTextureMode(
 interface RawBarGroupWindow {
   readonly startBar: number;
   readonly endBar: number;
+  startSec: number;
+  endSec: number;
+  readonly barCount: number;
+}
+
+interface MelodicBreathCluster {
   readonly startSec: number;
   readonly endSec: number;
-  readonly barCount: number;
+}
+
+/**
+ * 提取主旋律音轨的起止簇序列，供乐句呼吸口与弱起吸附使用。
+ */
+function buildMelodicBreathClusters(
+  notes: readonly RawMidiNoteEvent[],
+): MelodicBreathCluster[] {
+  const mel = notes.filter((n) => n.role === 'melody');
+  const source = mel.length > 0 ? mel : notes.filter((n) => n.role === 'bridge');
+  if (source.length === 0) return [];
+
+  const sorted = [...source].sort((a, b) => a.startSec - b.startSec);
+  const clusters: MelodicBreathCluster[] = [];
+  let cStart = sorted[0]!.startSec;
+  let cEnd = sorted[0]!.startSec + Math.max(0.02, sorted[0]!.durSec);
+
+  for (let i = 1; i < sorted.length; i += 1) {
+    const n = sorted[i]!;
+    const nEnd = n.startSec + Math.max(0.02, n.durSec);
+    if (n.startSec - cStart <= 0.06) {
+      if (nEnd > cEnd) cEnd = nEnd;
+    } else {
+      clusters.push({ startSec: cStart, endSec: cEnd });
+      cStart = n.startSec;
+      cEnd = nEnd;
+    }
+  }
+  clusters.push({ startSec: cStart, endSec: cEnd });
+  return clusters;
+}
+
+function scoreBreathCut(
+  prev: MelodicBreathCluster | undefined,
+  cutSec: number,
+  rawBarlineSec: number,
+  quarterBeatSec: number,
+): {
+  readonly strength: number;
+  readonly gapBeats: number;
+  readonly ioiBeats: number;
+  readonly prevDurBeats: number;
+  readonly isFirstVocalEntry: boolean;
+} {
+  const isFirstVocalEntry = prev === undefined;
+  const gapBeats = isFirstVocalEntry
+    ? 3
+    : Math.min(3, Math.max(0, cutSec - prev.endSec) / quarterBeatSec);
+  const ioiBeats = isFirstVocalEntry
+    ? 3
+    : Math.min(3, Math.max(0, cutSec - prev.startSec) / quarterBeatSec);
+  const prevDurBeats = isFirstVocalEntry
+    ? 0
+    : Math.min(2.2, Math.max(0, prev.endSec - prev.startSec) / quarterBeatSec);
+  const distBeats = Math.abs(cutSec - rawBarlineSec) / quarterBeatSec;
+  const barlineBonus = distBeats <= 0.12 ? 0.35 : 0;
+  const strength =
+    gapBeats * 3.6 +
+    Math.max(0, prevDurBeats - 0.9) * 0.95 -
+    distBeats * 0.35 +
+    barlineBonus;
+  return { strength, gapBeats, ioiBeats, prevDurBeats, isFirstVocalEntry };
+}
+
+/**
+ * 基于 GTTM 呼吸间隔与弱起（anacrusis）规则，把相邻小节窗口的共享边界
+ * 吸附到真实乐句起音前（允许向左吸收弱起音、向右保留句尾落拍）。
+ */
+function snapWindowsToMusicalBreaths(
+  windows: RawBarGroupWindow[],
+  notes: readonly RawMidiNoteEvent[],
+  estimatedBpm: number,
+  barsPerPhrase: RepertoireBarsPerPhrase,
+): void {
+  if (windows.length < 2 || notes.length === 0) return;
+
+  const melClusters = buildMelodicBreathClusters(notes);
+  if (melClusters.length === 0) return;
+
+  const quarterBeatSec = 60 / Math.max(30, estimatedBpm);
+  const maxFrac = barsPerPhrase === 1 ? 0.28 : 0.35;
+
+  const hasNoteInRange = (startSec: number, endSec: number): boolean => {
+    const lo = startSec - DOWNBEAT_ANTICIPATION_SEC;
+    const hi = endSec - DOWNBEAT_ANTICIPATION_SEC;
+    for (const n of notes) {
+      if (n.startSec >= hi) return false;
+      if (n.startSec >= lo) return true;
+    }
+    return false;
+  };
+
+  for (let k = 0; k < windows.length - 1; k += 1) {
+    const leftWin = windows[k]!;
+    const rightWin = windows[k + 1]!;
+    const rawT = leftWin.endSec;
+
+    const maxLeft = Math.min(1.5 * quarterBeatSec, (rawT - leftWin.startSec) * maxFrac);
+    const maxRight = Math.min(1.5 * quarterBeatSec, (rightWin.endSec - rawT) * maxFrac);
+    const loT = Math.max(leftWin.startSec + 0.25, rawT - maxLeft);
+    const hiT = Math.min(rightWin.endSec - 0.25, rawT + maxRight);
+    if (hiT <= loT) continue;
+
+    // 评估原小节线 rawT 的切分强度（若旋律音跨小节线延留则重罚）
+    let rawStraddles = false;
+    let rawPrev: MelodicBreathCluster | undefined;
+    for (let i = 0; i < melClusters.length; i += 1) {
+      const c = melClusters[i]!;
+      if (c.startSec < rawT - 0.06 && c.endSec > rawT + 0.08) {
+        rawStraddles = true;
+      }
+      if (c.startSec < rawT - DOWNBEAT_ANTICIPATION_SEC) {
+        rawPrev = c;
+      } else {
+        break;
+      }
+    }
+    const rawStrength = rawStraddles
+      ? -1.5
+      : scoreBreathCut(rawPrev, rawT, rawT, quarterBeatSec).strength;
+
+    let best: {
+      readonly t: number;
+      readonly strength: number;
+      readonly gapBeats: number;
+      readonly ioiBeats: number;
+      readonly prevDurBeats: number;
+      readonly isFirstVocalEntry: boolean;
+    } | null = null;
+
+    for (let i = 0; i < melClusters.length; i += 1) {
+      const curr = melClusters[i]!;
+      if (curr.startSec < loT) continue;
+      if (curr.startSec > hiT) break;
+      const prev = i > 0 ? melClusters[i - 1] : undefined;
+      const scored = scoreBreathCut(prev, curr.startSec, rawT, quarterBeatSec);
+      if (best === null || scored.strength > best.strength) {
+        best = { t: curr.startSec, ...scored };
+      }
+    }
+
+    if (best === null) continue;
+    if (Math.abs(best.t - rawT) <= 0.06) continue;
+    if (
+      !(
+        best.gapBeats >= 0.2 ||
+        best.ioiBeats >= 1.3 ||
+        best.prevDurBeats >= 1.4 ||
+        best.isFirstVocalEntry
+      )
+    ) {
+      continue;
+    }
+    if (best.strength < rawStrength + 0.45) continue;
+
+    // 不允许把原本有音符的相邻窗口抽空
+    const leftHadNotes = hasNoteInRange(leftWin.startSec, rawT);
+    const rightHadNotes = hasNoteInRange(rawT, rightWin.endSec);
+    if (leftHadNotes && !hasNoteInRange(leftWin.startSec, best.t)) continue;
+    if (rightHadNotes && !hasNoteInRange(best.t, rightWin.endSec)) continue;
+
+    leftWin.endSec = best.t;
+    rightWin.startSec = best.t;
+  }
 }
 
 function buildBarGroupWindows(
@@ -1669,23 +1838,133 @@ function buildBarGroupWindows(
   }
 
   const windows: RawBarGroupWindow[] = [];
-  for (let b = 0; b < sortedDownbeats.length; b += barsPerPhrase) {
-    const startBar = b + 1;
-    const endIdx = Math.min(sortedDownbeats.length - 1, b + barsPerPhrase - 1);
-    const endBar = endIdx + 1;
-    const barCount = endBar - startBar + 1;
-    const startSec = b === 0 ? firstBarStart : sortedDownbeats[b]!;
-    const nextDownbeat = sortedDownbeats[b + barsPerPhrase];
-    const endSec =
-      nextDownbeat !== undefined
-        ? nextDownbeat
-        : Math.max(
-            sortedDownbeats[endIdx]! + medianBarDurSec,
-            perf.durationSec + 0.02,
-          );
-    if (endSec > startSec + 0.05) {
-      windows.push({ startBar, endBar, startSec, endSec, barCount });
+  const pushSpanWindows = (spanStartIdx: number, spanEndIdx: number): void => {
+    for (let b = spanStartIdx; b <= spanEndIdx; b += barsPerPhrase) {
+      const startBar = b + 1;
+      const endIdx = Math.min(spanEndIdx, b + barsPerPhrase - 1);
+      const endBar = endIdx + 1;
+      const barCount = endBar - startBar + 1;
+      const startSec = b === 0 ? firstBarStart : sortedDownbeats[b]!;
+      const nextDownbeat = sortedDownbeats[endIdx + 1];
+      const endSec =
+        nextDownbeat !== undefined
+          ? nextDownbeat
+          : Math.max(
+              sortedDownbeats[endIdx]! + medianBarDurSec,
+              perf.durationSec + 0.02,
+            );
+      if (endSec > startSec + 0.05) {
+        windows.push({ startBar, endBar, startSec, endSec, barCount });
+      }
     }
+  };
+
+  const numBars = sortedDownbeats.length;
+  const useStructuralPhasing =
+    barsPerPhrase >= 2 && numBars >= Math.max(12, barsPerPhrase * 2);
+
+  if (!useStructuralPhasing) {
+    pushSpanWindows(0, numBars - 1);
+  } else {
+    // 1) 单遍扫描全曲音符统计每小节活动与人声起拍相对位置
+    const anyCount = new Int32Array(numBars);
+    const melCount = new Int32Array(numBars);
+    const earliestMelRel = new Float64Array(numBars);
+    earliestMelRel.fill(2);
+
+    let barCursor = 0;
+    for (const n of perf.notes) {
+      while (
+        barCursor + 1 < numBars &&
+        n.startSec >= sortedDownbeats[barCursor + 1]! - DOWNBEAT_ANTICIPATION_SEC
+      ) {
+        barCursor += 1;
+      }
+      anyCount[barCursor] = anyCount[barCursor]! + 1;
+      if (n.role === 'melody') {
+        melCount[barCursor] = melCount[barCursor]! + 1;
+        const barStart = sortedDownbeats[barCursor]!;
+        const barEnd =
+          barCursor + 1 < numBars
+            ? sortedDownbeats[barCursor + 1]!
+            : barStart + medianBarDurSec;
+        const rel = (n.startSec - barStart) / Math.max(0.2, barEnd - barStart);
+        if (rel < earliestMelRel[barCursor]!) {
+          earliestMelRel[barCursor] = rel;
+        }
+      }
+    }
+
+    let firstActiveBar = 0;
+    while (firstActiveBar < numBars && anyCount[firstActiveBar]! === 0) {
+      firstActiveBar += 1;
+    }
+    if (firstActiveBar >= numBars) firstActiveBar = 0;
+
+    // 2) 识别人声小节，并将紧接在主歌前的纯句末弱起小节视作非人声（交给呼吸口吸附并入主歌首句）
+    const isVocalBar = new Uint8Array(numBars);
+    for (let b = firstActiveBar; b < numBars; b += 1) {
+      isVocalBar[b] = melCount[b]! > 0 ? 1 : 0;
+    }
+    for (let b = firstActiveBar; b < numBars - 1; b += 1) {
+      if (isVocalBar[b] === 0) continue;
+      const prevHasMel = b > firstActiveBar && melCount[b - 1]! > 0;
+      const nextHasMel = melCount[b + 1]! > 0;
+      if (!prevHasMel && nextHasMel && melCount[b]! <= 3 && earliestMelRel[b]! >= 0.62) {
+        isVocalBar[b] = 0;
+      }
+    }
+
+    // 3) 切分器乐段（前奏/尾奏及 >=2 小节的真间奏）与人声段，使主歌/副歌严格落在超小节相位上
+    let firstVocal = -1;
+    let lastVocal = -1;
+    for (let b = firstActiveBar; b < numBars; b += 1) {
+      if (isVocalBar[b] === 1) {
+        if (firstVocal < 0) firstVocal = b;
+        lastVocal = b;
+      }
+    }
+
+    if (firstVocal < 0) {
+      pushSpanWindows(firstActiveBar, numBars - 1);
+    } else {
+      if (firstVocal > firstActiveBar) {
+        pushSpanWindows(firstActiveBar, firstVocal - 1);
+      }
+
+      let vocalRunStart = firstVocal;
+      let b = firstVocal;
+      while (b <= lastVocal) {
+        if (isVocalBar[b] === 0) {
+          let gapEnd = b;
+          while (gapEnd <= lastVocal && isVocalBar[gapEnd] === 0) {
+            gapEnd += 1;
+          }
+          const gapLen = gapEnd - b;
+          if (gapLen >= 2) {
+            if (b - 1 >= vocalRunStart) {
+              pushSpanWindows(vocalRunStart, b - 1);
+            }
+            pushSpanWindows(b, gapEnd - 1);
+            vocalRunStart = gapEnd;
+          }
+          b = gapEnd;
+        } else {
+          b += 1;
+        }
+      }
+      if (lastVocal >= vocalRunStart) {
+        pushSpanWindows(vocalRunStart, lastVocal);
+      }
+
+      if (lastVocal + 1 < numBars) {
+        pushSpanWindows(lastVocal + 1, numBars - 1);
+      }
+    }
+  }
+
+  if (windows.length >= 2) {
+    snapWindowsToMusicalBreaths(windows, perf.notes, estimatedBpm, barsPerPhrase);
   }
 
   return { windows, estimatedBpm, medianBarDurSec };
@@ -1955,6 +2234,320 @@ interface ExtractedRawStep {
   readonly rhMidis: readonly number[];
 }
 
+interface VoiceMelodicSalience {
+  readonly count: number;
+  readonly distinctPitches: number;
+  readonly maxPitchDominance: number;
+  readonly rapidSamePitchRatio: number;
+  readonly avgDurSec: number;
+  readonly entropy: number;
+  readonly coverageRatio: number;
+}
+
+function analyzeVoiceMelodicSalience(
+  clusters: readonly OnsetCluster[],
+  winStartSec: number,
+  winEndSec: number,
+  quarterBeatSec: number,
+): VoiceMelodicSalience {
+  const count = clusters.length;
+  if (count === 0) {
+    return {
+      count: 0,
+      distinctPitches: 0,
+      maxPitchDominance: 0,
+      rapidSamePitchRatio: 0,
+      avgDurSec: 0,
+      entropy: 0,
+      coverageRatio: 0,
+    };
+  }
+
+  const freq = new Map<number, number>();
+  let rapidSame = 0;
+  let durSum = 0;
+  const rapidCutoffSec = Math.max(0.32, quarterBeatSec * 0.72);
+  let lastEndSec = clusters[0]!.startSec + clusters[0]!.topNote.durSec;
+
+  for (let i = 0; i < count; i += 1) {
+    const cl = clusters[i]!;
+    const midi = cl.topNote.midi;
+    freq.set(midi, (freq.get(midi) ?? 0) + 1);
+    durSum += cl.topNote.durSec;
+    const endSec = cl.startSec + cl.topNote.durSec;
+    if (endSec > lastEndSec) lastEndSec = endSec;
+    if (i > 0) {
+      const prev = clusters[i - 1]!;
+      if (
+        midi === prev.topNote.midi &&
+        cl.startSec - prev.startSec < rapidCutoffSec
+      ) {
+        rapidSame += 1;
+      }
+    }
+  }
+
+  let maxFreq = 0;
+  let entropy = 0;
+  for (const c of freq.values()) {
+    if (c > maxFreq) maxFreq = c;
+    const p = c / count;
+    entropy -= p * Math.log2(p);
+  }
+
+  const span = Math.max(0.5, winEndSec - winStartSec);
+  const covered = Math.max(0, lastEndSec - clusters[0]!.startSec);
+
+  return {
+    count,
+    distinctPitches: freq.size,
+    maxPitchDominance: maxFreq / count,
+    rapidSamePitchRatio: count > 1 ? rapidSame / (count - 1) : 0,
+    avgDurSec: durSum / count,
+    entropy,
+    coverageRatio: Math.min(1, covered / span),
+  };
+}
+
+/**
+ * 剥离古筝/竖琴刮奏（连续超短 <60ms 且相邻音间隔 <60ms 的滑奏音），
+ * 防止刮奏音在副旋律显著度评分中虚高熵值。
+ */
+function stripGlissandoSweeps(
+  notes: readonly RawMidiNoteEvent[],
+): RawMidiNoteEvent[] {
+  if (notes.length < 4) return [...notes];
+  const sorted = [...notes].sort((a, b) => a.startSec - b.startSec || a.midi - b.midi);
+  const kept: RawMidiNoteEvent[] = [];
+  for (let i = 0; i < sorted.length; i += 1) {
+    const curr = sorted[i]!;
+    if (curr.durSec < 0.06) {
+      const prevDt = i > 0 ? curr.startSec - sorted[i - 1]!.startSec : Infinity;
+      const nextDt =
+        i + 1 < sorted.length ? sorted[i + 1]!.startSec - curr.startSec : Infinity;
+      if (prevDt < 0.06 || nextDt < 0.06) {
+        continue;
+      }
+    }
+    kept.push(curr);
+  }
+  return kept;
+}
+
+/**
+ * 当 `MELODY` 轨为单调快嘴/说唱/重复修饰音，而同窗 `BRIDGE` 轨承载真正歌唱副旋律时，
+ * 自动切换到 `BRIDGE` 作为右手主旋律源（保留原 `sectionRole = 'melody'`）。
+ */
+function selectSalientMelodySource(
+  melodyNotes: readonly RawMidiNoteEvent[],
+  bridgeNotes: readonly RawMidiNoteEvent[],
+  winStartSec: number,
+  winEndSec: number,
+  quarterBeatSec: number,
+): { readonly clusters: OnsetCluster[]; readonly leadSourceRole: 'melody' | 'bridge' } {
+  const melClusters = clusterSimultaneousNotes(melodyNotes);
+  if (bridgeNotes.length < 4) {
+    return { clusters: melClusters, leadSourceRole: 'melody' };
+  }
+
+  const mel = analyzeVoiceMelodicSalience(melClusters, winStartSec, winEndSec, quarterBeatSec);
+  const isMonotoneChant =
+    mel.count >= 6 &&
+    (mel.maxPitchDominance >= 0.45 ||
+      mel.rapidSamePitchRatio >= 0.38 ||
+      mel.distinctPitches <= 3) &&
+    (mel.rapidSamePitchRatio >= 0.32 || mel.maxPitchDominance >= 0.6) &&
+    (mel.avgDurSec < Math.max(0.3, quarterBeatSec * 0.65) ||
+      mel.maxPitchDominance >= 0.72);
+
+  if (!isMonotoneChant) {
+    return { clusters: melClusters, leadSourceRole: 'melody' };
+  }
+
+  const cleanBridge = stripGlissandoSweeps(bridgeNotes);
+  if (cleanBridge.length < 4) {
+    return { clusters: melClusters, leadSourceRole: 'melody' };
+  }
+  const brClusters = clusterSimultaneousNotes(cleanBridge);
+  const br = analyzeVoiceMelodicSalience(brClusters, winStartSec, winEndSec, quarterBeatSec);
+
+  const bridgeIsSingingLead =
+    br.count >= 4 &&
+    br.distinctPitches >= 4 &&
+    br.avgDurSec >= 0.14 &&
+    br.coverageRatio >= 0.35 &&
+    br.maxPitchDominance <= mel.maxPitchDominance - 0.12 &&
+    br.rapidSamePitchRatio <= mel.rapidSamePitchRatio - 0.15 &&
+    (br.entropy >= mel.entropy + 0.35 || br.avgDurSec >= mel.avgDurSec * 1.3);
+
+  if (bridgeIsSingingLead) {
+    return { clusters: brClusters, leadSourceRole: 'bridge' };
+  }
+  return { clusters: melClusters, leadSourceRole: 'melody' };
+}
+
+/**
+ * 仅用于 `textureMode === 'melody'` 的轻度去噪：
+ * 1) 合并 <90ms 同音抖动重触发；
+ * 2) 过滤紧贴长结构邻音之前的瞬时倚音/装饰音；
+ * 3) 对 >=4 连击的超快同音碎拍做温和节流（不影响正常 2–3 连音或八分重复音）。
+ */
+function cleanMelodyClusters(
+  clusters: readonly OnsetCluster[],
+  quarterBeatSec: number,
+): OnsetCluster[] {
+  if (clusters.length <= 2) return [...clusters];
+
+  // 1) 同音微抖动合并
+  const deduped: OnsetCluster[] = [];
+  for (const cl of clusters) {
+    const prev = deduped[deduped.length - 1];
+    if (
+      prev !== undefined &&
+      cl.topNote.midi === prev.topNote.midi &&
+      cl.startSec - prev.startSec < 0.09
+    ) {
+      if (cl.topNote.durSec > prev.topNote.durSec) {
+        deduped[deduped.length - 1] = {
+          ...prev,
+          topNote: { ...prev.topNote, durSec: cl.topNote.durSec },
+          maxDurSec: Math.max(prev.maxDurSec, cl.maxDurSec),
+        };
+      }
+      continue;
+    }
+    deduped.push(cl);
+  }
+  if (deduped.length <= 2) return deduped;
+
+  // 2) 过滤瞬时倚音/滑音修饰音（保留至少 2 个音簇）
+  const graceMaxDur = Math.min(0.085, quarterBeatSec * 0.22);
+  const graceMaxGap = Math.min(0.11, quarterBeatSec * 0.28);
+  const withoutGrace: OnsetCluster[] = [];
+  for (let i = 0; i < deduped.length; i += 1) {
+    const curr = deduped[i]!;
+    const next = i + 1 < deduped.length ? deduped[i + 1] : undefined;
+    const remainingCount = deduped.length - 1 - i;
+    if (
+      next !== undefined &&
+      withoutGrace.length + remainingCount >= 2 &&
+      curr.topNote.durSec < graceMaxDur &&
+      next.startSec - curr.startSec <= graceMaxGap &&
+      next.topNote.durSec >= curr.topNote.durSec * 1.8
+    ) {
+      const interval = Math.abs(next.topNote.midi - curr.topNote.midi);
+      if (interval >= 1 && interval <= 4) {
+        continue;
+      }
+    }
+    withoutGrace.push(curr);
+  }
+
+  // 3) 极端十六分同音碎拍节流（仅针对 >=4 连击且短促的同音）
+  const chatterGap = Math.min(0.16, quarterBeatSec * 0.35);
+  const thinMinGap = quarterBeatSec * 0.48;
+  const cleaned: OnsetCluster[] = [];
+  let runMidi = -1;
+  let runLen = 0;
+  let lastKeptChatterSec = -Infinity;
+
+  for (const cl of withoutGrace) {
+    const midi = cl.topNote.midi;
+    const prev = cleaned[cleaned.length - 1];
+    if (midi === runMidi) {
+      runLen += 1;
+      const dtFromPrev = prev !== undefined ? cl.startSec - prev.startSec : Infinity;
+      if (
+        runLen >= 4 &&
+        dtFromPrev < chatterGap &&
+        cl.topNote.durSec < 0.14 &&
+        cl.startSec - lastKeptChatterSec < thinMinGap
+      ) {
+        continue;
+      }
+    } else {
+      runMidi = midi;
+      runLen = 1;
+    }
+    cleaned.push(cl);
+    lastKeptChatterSec = cl.startSec;
+  }
+
+  return cleaned.length > 0 ? cleaned : deduped;
+}
+
+/**
+ * 纯伴奏窗口（`sectionRole === 'accompaniment'`）在 `melody` 模式下识别高音持续重复的
+ * 修饰持续音（ostinato / pedal-point），改跟其下方实际流动的旋律内声部。
+ */
+function resolveAccompanimentLeadClusters(
+  clusters: readonly OnsetCluster[],
+  quarterBeatSec: number,
+): OnsetCluster[] {
+  if (clusters.length < 6) return [...clusters];
+
+  const topFreq = new Map<number, number>();
+  for (const cl of clusters) {
+    const m = cl.topNote.midi;
+    topFreq.set(m, (topFreq.get(m) ?? 0) + 1);
+  }
+  let domMidi = -1;
+  let domCount = 0;
+  for (const [m, c] of topFreq.entries()) {
+    if (c > domCount) {
+      domCount = c;
+      domMidi = m;
+    }
+  }
+  if (domCount / clusters.length < 0.5) return [...clusters];
+
+  const innerPitches = new Set<number>();
+  let innerClusterCount = 0;
+  for (const cl of clusters) {
+    let hasInner = false;
+    for (const n of cl.notes) {
+      if (n.midi >= 55 && n.midi < domMidi) {
+        innerPitches.add(n.midi);
+        hasInner = true;
+      }
+    }
+    if (hasInner) innerClusterCount += 1;
+  }
+  if (innerClusterCount < 4 || innerPitches.size < 3) return [...clusters];
+
+  const pingMaxDur = quarterBeatSec * 0.65;
+  const resolved: OnsetCluster[] = [];
+  for (const cl of clusters) {
+    let innerTop: RawMidiNoteEvent | undefined;
+    for (const n of cl.notes) {
+      if (n.midi >= 55 && n.midi < domMidi) {
+        if (
+          innerTop === undefined ||
+          n.midi > innerTop.midi ||
+          (n.midi === innerTop.midi && n.durSec > innerTop.durSec)
+        ) {
+          innerTop = n;
+        }
+      }
+    }
+    if (innerTop !== undefined) {
+      resolved.push({ ...cl, topNote: innerTop });
+    } else if (cl.topNote.midi === domMidi && cl.topNote.durSec < pingMaxDur) {
+      const prev = resolved[resolved.length - 1];
+      if (prev !== undefined && prev.topNote.midi === domMidi) {
+        continue;
+      }
+      if (resolved.length > 0) {
+        continue;
+      }
+      resolved.push(cl);
+    } else {
+      resolved.push(cl);
+    }
+  }
+  return resolved.length > 0 ? resolved : [...clusters];
+}
+
 interface BuiltSliceInternal {
   readonly phraseIndex: number;
   readonly phraseId: string;
@@ -1964,6 +2557,7 @@ interface BuiltSliceInternal {
   readonly endSec: number;
   readonly chords: readonly string[];
   readonly sectionRole: RepertoireBarPhraseSlice['sectionRole'];
+  readonly leadSourceRole?: 'melody' | 'bridge';
   musicalSection: RepertoireMusicalSection;
   readonly noteCount: number;
   readonly difficulty: 1 | 2 | 3;
@@ -2063,8 +2657,10 @@ function extractStepsForBarWindow(
   textureMode: RepertoireTextureMode,
   transposeSemitones: number,
   includeIntroBars: boolean,
+  quarterBeatSec: number,
 ): {
   readonly sectionRole: RepertoireBarPhraseSlice['sectionRole'];
+  readonly leadSourceRole?: 'melody' | 'bridge';
   readonly steps: readonly ExtractedRawStep[];
 } | null {
   if (groupNotes.length === 0) return null;
@@ -2093,27 +2689,41 @@ function extractStepsForBarWindow(
     );
   }
 
-  // textureMode === 'melody'：完整保留 16 分音符律动的单音主线（修复前奏 16 分古筝/钢琴引子被稀疏截断问题）
+  // textureMode === 'melody'：智能选择歌唱主旋律声部，并过滤瞬时倚音/微抖动/高音持续修饰音
   let rhClusters: OnsetCluster[] = [];
+  let leadSourceRole: 'melody' | 'bridge' | undefined;
   if (sectionRole === 'melody') {
-    rhClusters = clusterSimultaneousNotes(melodyNotes);
+    const selected = selectSalientMelodySource(
+      melodyNotes,
+      bridgeNotes,
+      win.startSec,
+      win.endSec,
+      quarterBeatSec,
+    );
+    leadSourceRole = selected.leadSourceRole;
+    rhClusters = cleanMelodyClusters(selected.clusters, quarterBeatSec);
   } else if (sectionRole === 'intro-bridge') {
-    rhClusters = paceTrebleClusters(
+    const rawBridgeClusters = paceTrebleClusters(
       clusterSimultaneousNotes(bridgeNotes),
       win.startSec,
       win.endSec,
       win.barCount * 16,
       0.055,
     );
+    rhClusters = cleanMelodyClusters(rawBridgeClusters, quarterBeatSec);
   } else {
     const accompSource = [...pianoNotes, ...otherNotes];
     const treblePool = accompSource.filter((n) => n.midi >= 56);
-    rhClusters = paceTrebleClusters(
+    const rawAccompClusters = paceTrebleClusters(
       clusterSimultaneousNotes(treblePool.length > 0 ? treblePool : accompSource),
       win.startSec,
       win.endSec,
       win.barCount * 16,
       0.055,
+    );
+    rhClusters = cleanMelodyClusters(
+      resolveAccompanimentLeadClusters(rawAccompClusters, quarterBeatSec),
+      quarterBeatSec,
     );
   }
 
@@ -2127,6 +2737,7 @@ function extractStepsForBarWindow(
     if (rhEvents.length === 0) return null;
     return {
       sectionRole,
+      ...(leadSourceRole === undefined ? {} : { leadSourceRole }),
       steps: rhEvents.map((ev) => ({
         rawStartSec: ev.rawStartSec,
         rawDurSec: ev.rawDurSec,
@@ -2161,6 +2772,7 @@ function extractStepsForBarWindow(
     if (bassClusters.length === 0) return null;
     return {
       sectionRole,
+      ...(leadSourceRole === undefined ? {} : { leadSourceRole }),
       steps: bassClusters.map((cl) => ({
         rawStartSec: cl.startSec,
         rawDurSec: cl.bottomNote.durSec,
@@ -2185,6 +2797,7 @@ function extractStepsForBarWindow(
     if (bassClusters.length === 0) return null;
     return {
       sectionRole,
+      ...(leadSourceRole === undefined ? {} : { leadSourceRole }),
       steps: bassClusters.map((cl) => ({
         rawStartSec: cl.startSec,
         rawDurSec: cl.bottomNote.durSec,
@@ -2267,7 +2880,11 @@ function extractStepsForBarWindow(
   }
 
   combined.sort((a, b) => a.rawStartSec - b.rawStartSec);
-  return { sectionRole, steps: combined };
+  return {
+    sectionRole,
+    ...(leadSourceRole === undefined ? {} : { leadSourceRole }),
+    steps: combined,
+  };
 }
 
 function scoreSliceDifficulty(
@@ -2483,6 +3100,7 @@ function buildStepAccompaniment(
   handFocus: BlindHandFocus,
   transposeSemitones: number,
   rawEighthSec: number,
+  leadSourceRole?: 'melody' | 'bridge',
 ): readonly AccompanyNoteEvent[] | undefined {
   if (handFocus === 'both') return undefined;
   const accompanyHand: Hand = handFocus === 'rh' ? 'L' : 'R';
@@ -2502,6 +3120,7 @@ function buildStepAccompaniment(
 
     if (handFocus === 'rh') {
       if (n.role === 'melody') continue;
+      if (leadSourceRole === 'bridge' && n.role === 'bridge') continue;
       events.push({
         target: {
           midi: transposed,
@@ -2718,6 +3337,7 @@ export function buildRepertoirePracticeSession(
     barsPerPhrase,
   );
   const rawEighthSec = 30 / estimatedBpm;
+  const rawQuarterSec = 60 / estimatedBpm;
   const beatSec = rawEighthSec / tempoScale;
 
   // 按带 -25ms 抢拍容差的不交叠小节边界把全曲音符分桶
@@ -2746,6 +3366,7 @@ export function buildRepertoirePracticeSession(
       textureMode,
       transposeSemitones,
       includeIntroBars,
+      rawQuarterSec,
     );
     if (extracted === null || extracted.steps.length === 0) continue;
     const phraseIndex = allBuiltSlices.length;
@@ -2764,6 +3385,9 @@ export function buildRepertoirePracticeSession(
       endSec: win.endSec,
       chords,
       sectionRole: extracted.sectionRole,
+      ...(extracted.leadSourceRole === undefined
+        ? {}
+        : { leadSourceRole: extracted.leadSourceRole }),
       musicalSection: 'verse',
       noteCount,
       difficulty,
@@ -2873,6 +3497,7 @@ export function buildRepertoirePracticeSession(
         handFocus,
         transposeSemitones,
         rawEighthSec,
+        sl.leadSourceRole,
       );
 
       flatRefs.push({

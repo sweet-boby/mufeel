@@ -856,4 +856,269 @@ describe('open-repertoire: 原版多轨 MIDI 无损解码与按小节切分练�
       expect(summary.firstTryAccuracyPct).toBe(100);
     }
   }, 30_000);
+
+  it('将相邻乐句边界吸附到真实呼吸口与弱起音前，且零丢音、音画保持 <=1ms 同步', () => {
+    const tpq = 480;
+    // 120 BPM 4/4 -> 1 拍 = 0.5s (480 ticks), 1 小节 = 2.0s (1920 ticks), 共 6 小节
+    const conductor = buildSmfTrack('', [
+      { tick: 0, bytes: timeSigMeta(4, 2) },
+      { tick: 0, bytes: tempoMeta(120) },
+    ]);
+    // 情景 A (Bar 2 -> Bar 3, rawT = 4.0s): Bar 2 第 4 拍 (t = 3.5s) 弱起音 G4(67) 起句，前有 0.5s 明显换气间隙
+    // 情景 B (Bar 4 -> Bar 5, rawT = 8.0s): 上一句句尾落拍 C5(72) 落在 Bar 5 第 1 拍 (t = 8.0s)，之后 0.5s 换气，下一句在 t = 8.5s 开始
+    const melodyEvs: SyntheticTrackEvent[] = [
+      // Phrase 1: Bar 1..2 (0..2.75s)
+      { tick: 0, bytes: [0x90, 60, 96] },
+      { tick: 480, bytes: [0x80, 60, 0] },
+      { tick: 480, bytes: [0x90, 62, 96] },
+      { tick: 960, bytes: [0x80, 62, 0] },
+      { tick: 960, bytes: [0x90, 64, 96] },
+      { tick: 1920, bytes: [0x80, 64, 0] },
+      { tick: 1920, bytes: [0x90, 65, 96] },
+      { tick: 2640, bytes: [0x80, 65, 0] }, // ends 2.75s, breath 0.75s before 3.5s pickup!
+      // Pickup at Bar 2 beat 4 (t = 3.5s -> tick 3360) for Phrase 2
+      { tick: 3360, bytes: [0x90, 67, 100] },
+      { tick: 3820, bytes: [0x80, 67, 0] },
+      // Bar 3..4 (4.0..8.0s)，持续 legato 解决到第 5 小节第 1 拍句尾落拍 C5(72)
+      { tick: 3840, bytes: [0x90, 69, 100] },
+      { tick: 4800, bytes: [0x80, 69, 0] },
+      { tick: 4800, bytes: [0x90, 71, 100] },
+      { tick: 7620, bytes: [0x80, 71, 0] },
+      // Cadence tail landing on Bar 5 beat 1 (t = 8.0s -> tick 7680)
+      { tick: 7680, bytes: [0x90, 72, 102] },
+      { tick: 7920, bytes: [0x80, 72, 0] }, // ends 8.25s, breath 0.5s before 8.75s next phrase!
+      // Phrase 3 starts at Bar 5 beat 2.5 (t = 8.75s -> tick 8400)
+      { tick: 8400, bytes: [0x90, 64, 98] },
+      { tick: 9600, bytes: [0x80, 64, 0] },
+      { tick: 9600, bytes: [0x90, 67, 98] },
+      { tick: 10560, bytes: [0x80, 67, 0] },
+    ];
+    const pianoEvs: SyntheticTrackEvent[] = [
+      { tick: 0, bytes: [0x91, 48, 80] },
+      { tick: 3840, bytes: [0x81, 48, 0] },
+      { tick: 3840, bytes: [0x91, 45, 80] },
+      { tick: 7680, bytes: [0x81, 45, 0] },
+      { tick: 7680, bytes: [0x91, 41, 80] },
+      { tick: 11520, bytes: [0x81, 41, 0] },
+    ];
+
+    const perf = decodeRawMidiPerformance(
+      buildSmfFile(tpq, [
+        conductor,
+        buildSmfTrack('MELODY', melodyEvs),
+        buildSmfTrack('PIANO', pianoEvs),
+      ]),
+    );
+    const meta: OpenRepertoireSongMeta = {
+      id: 'snap-test',
+      title: 'Snap Test',
+      artist: 'Test',
+      key: 'C:maj',
+      bpm: 120,
+      beatsPerBar: 4,
+    };
+    const ann: OpenRepertoireAnnotation = {
+      downbeats: [0, 2, 4, 6, 8, 10],
+    };
+
+    const session = buildRepertoirePracticeSession(perf, meta, ann, {
+      barsPerPhrase: 2,
+      handFocus: 'rh',
+      textureMode: 'melody',
+    });
+    expect(session.slices).toHaveLength(3);
+
+    const p0Midis = session.plan.steps
+      .slice(session.slices[0]!.startStep, session.slices[0]!.endStep)
+      .map((st) => st.notes[0]!.midi);
+    const p1Midis = session.plan.steps
+      .slice(session.slices[1]!.startStep, session.slices[1]!.endStep)
+      .map((st) => st.notes[0]!.midi);
+    const p2Midis = session.plan.steps
+      .slice(session.slices[2]!.startStep, session.slices[2]!.endStep)
+      .map((st) => st.notes[0]!.midi);
+
+    // 弱起 G4(67) 归入第 2 句开头，句尾落拍 C5(72) 留在第 2 句末尾
+    expect(p0Midis).toEqual([60, 62, 64, 65]);
+    expect(p1Midis).toEqual([67, 69, 71, 72]);
+    expect(p2Midis).toEqual([64, 67]);
+
+    // 零丢音、零重复，且分句音频与手型时间轴误差 <= 1ms
+    expect(p0Midis.length + p1Midis.length + p2Midis.length).toBe(10);
+    for (const sl of session.slices) {
+      const segAudio = session.sliceRawAudioForSteps(sl.startStep, sl.endStep);
+      const baseMs = session.stepTimings[sl.startStep]!.startMs;
+      for (let k = sl.startStep; k < sl.endStep; k += 1) {
+        const targetMidi = session.plan.steps[k]!.notes[0]!.midi;
+        const expectedMs = session.stepTimings[k]!.startMs;
+        expect(
+          segAudio.some(
+            (ev) =>
+              ev.role === 'melody' &&
+              ev.midi === targetMidi &&
+              Math.abs(ev.atSec * 1000 + baseMs - expectedMs) <= 1.0,
+          ),
+        ).toBe(true);
+      }
+    }
+  });
+
+  it('在真实 POP909 #236/#714/#330 上对齐人声超小节相位，并在 #236 说唱段自动切换至歌唱副旋律', () => {
+    const pitchStats = (midis: readonly number[], startMs: readonly number[]) => {
+      const freq = new Map<number, number>();
+      let rapidSame = 0;
+      for (let i = 0; i < midis.length; i += 1) {
+        freq.set(midis[i]!, (freq.get(midis[i]!) ?? 0) + 1);
+        if (i > 0 && midis[i] === midis[i - 1] && startMs[i]! - startMs[i - 1]! < 350) {
+          rapidSame += 1;
+        }
+      }
+      const maxCount = Math.max(...freq.values());
+      return {
+        count: midis.length,
+        distinct: freq.size,
+        dom: maxCount / midis.length,
+        rapidSameRatio: midis.length > 1 ? rapidSame / (midis.length - 1) : 0,
+      };
+    };
+
+    // 1) #236《发如雪》：前奏 6–9，人声严格从 Bar 10 起按 8 小节对齐，且 50–57 与 98–105 不再卡在 B4 单音说唱上
+    const perf236 = decodeRawMidiPerformance(new Uint8Array(readFileSync(join(POP909_DIR, '236.mid'))));
+    const ann236 = loadPop909Annotation('236');
+    const s236 = buildRepertoirePracticeSession(
+      perf236,
+      { id: '236', title: '发如雪', artist: '周杰伦', key: 'B:maj', bpm: 116, beatsPerBar: 4 },
+      ann236,
+      { barsPerPhrase: 8, handFocus: 'rh', textureMode: 'melody' },
+    );
+    expect(s236.slices[0]!.startBar).toBe(6);
+    expect(s236.slices[0]!.endBar).toBe(9);
+    expect(s236.slices[1]!.startBar).toBe(10);
+    expect(s236.slices[1]!.endBar).toBe(17);
+
+    for (const targetStartBar of [50, 98] as const) {
+      const sl = s236.slices.find((s) => s.startBar === targetStartBar);
+      expect(sl).toBeDefined();
+      const midis = s236.plan.steps
+        .slice(sl!.startStep, sl!.endStep)
+        .map((st) => st.notes[0]!.midi);
+      const startMs = s236.stepTimings
+        .slice(sl!.startStep, sl!.endStep)
+        .map((t) => t.startMs);
+      const st = pitchStats(midis, startMs);
+      expect(st.distinct).toBeGreaterThanOrEqual(4);
+      expect(st.dom).toBeLessThan(0.45);
+      expect(st.rapidSameRatio).toBeLessThan(0.32);
+    }
+
+    // 正常歌唱段落（如 10–17、34–41、106–113）保持在原版 MELODY 主旋律
+    const verseSl = s236.slices.find((s) => s.startBar === 10)!;
+    const verseMidis = s236.plan.steps
+      .slice(verseSl.startStep, verseSl.endStep)
+      .map((st) => st.notes[0]!.midi);
+    expect(verseMidis.slice(0, 4)).toEqual([73, 75, 75, 73]);
+
+    // 2) #714《红豆》：Bar 7 第 4 拍弱起 G4(67) 归入第 8 小节首句
+    const perf714 = decodeRawMidiPerformance(new Uint8Array(readFileSync(join(POP909_DIR, '714.mid'))));
+    const ann714 = loadPop909Annotation('714');
+    const s714 = buildRepertoirePracticeSession(
+      perf714,
+      { id: '714', title: '红豆', artist: '王菲', key: 'C:maj', bpm: 112, beatsPerBar: 4 },
+      ann714,
+      { barsPerPhrase: 8, handFocus: 'rh', textureMode: 'melody' },
+    );
+    const firstVocal714 = s714.slices.find((s) => s.sectionRole === 'melody')!;
+    expect(firstVocal714.startBar).toBe(8);
+    expect(s714.plan.steps[firstVocal714.startStep]!.notes[0]!.midi).toBe(67);
+
+    // 3) #330《小幸运》：主歌从 Bar 6 起，3 小节间奏（47–49）后的第二段主歌严格重对齐到 Bar 50
+    const perf330 = decodeRawMidiPerformance(new Uint8Array(readFileSync(join(POP909_DIR, '330.mid'))));
+    const ann330 = loadPop909Annotation('330');
+    const s330 = buildRepertoirePracticeSession(
+      perf330,
+      { id: '330', title: '小幸运', artist: '田馥甄', beatsPerBar: 4 },
+      ann330,
+      { barsPerPhrase: 8, handFocus: 'rh', textureMode: 'melody' },
+    );
+    expect(s330.slices.some((s) => s.startBar === 6)).toBe(true);
+    expect(s330.slices.some((s) => s.startBar === 50)).toBe(true);
+  }, 30_000);
+
+  it('在 melody 模式下过滤瞬时倚音修饰音并穿透纯伴奏高音持续音，同时保持 full 模式原谱完整', () => {
+    const tpq = 480;
+    // 120 BPM 4/4 -> 1 tick = 1/960 s (~1.04ms)
+    const conductor = buildSmfTrack('', [
+      { tick: 0, bytes: timeSigMeta(4, 2) },
+      { tick: 0, bytes: tempoMeta(120) },
+    ]);
+    // Bar 1 (0..2s): MELODY 含 50ms 倚音 C#5(73) -> 紧跟 450ms 主音 D5(74)
+    const melodyEvs: SyntheticTrackEvent[] = [
+      { tick: 0, bytes: [0x90, 73, 72] },
+      { tick: 48, bytes: [0x80, 73, 0] }, // 0.05s grace note
+      { tick: 48, bytes: [0x90, 74, 100] },
+      { tick: 480, bytes: [0x80, 74, 0] }, // 0.45s structural note
+      { tick: 480, bytes: [0x90, 76, 98] },
+      { tick: 960, bytes: [0x80, 76, 0] },
+      { tick: 960, bytes: [0x90, 79, 98] },
+      { tick: 1920, bytes: [0x80, 79, 0] },
+    ];
+    // Bar 2 (2..4s): 纯 PIANO 伴奏，上方固定重复持续音 E5(76)，下方是流动旋律 G4-A4-B4-C5-D5-C5
+    const pianoEvs: SyntheticTrackEvent[] = [];
+    const innerLine = [67, 69, 71, 72, 74, 72];
+    for (let i = 0; i < innerLine.length; i += 1) {
+      const startTick = 1920 + i * 320;
+      const endTick = startTick + 280;
+      pianoEvs.push(
+        { tick: startTick, bytes: [0x91, innerLine[i]!, 90] },
+        { tick: endTick, bytes: [0x81, innerLine[i]!, 0] },
+        { tick: startTick, bytes: [0x91, 76, 70] }, // static high ostinato E5
+        { tick: startTick + 200, bytes: [0x81, 76, 0] },
+      );
+    }
+
+    const perf = decodeRawMidiPerformance(
+      buildSmfFile(tpq, [
+        conductor,
+        buildSmfTrack('MELODY', melodyEvs),
+        buildSmfTrack('PIANO', pianoEvs),
+      ]),
+    );
+    const meta: OpenRepertoireSongMeta = {
+      id: 'ornament-test',
+      title: 'Ornament Test',
+      artist: 'Test',
+      key: 'G:maj',
+      bpm: 120,
+      beatsPerBar: 4,
+    };
+    const ann: OpenRepertoireAnnotation = { downbeats: [0, 2] };
+
+    const sMel = buildRepertoirePracticeSession(perf, meta, ann, {
+      barsPerPhrase: 1,
+      handFocus: 'rh',
+      textureMode: 'melody',
+    });
+    const sFull = buildRepertoirePracticeSession(perf, meta, ann, {
+      barsPerPhrase: 1,
+      handFocus: 'rh',
+      textureMode: 'full',
+    });
+
+    const bar1Mel = sMel.plan.steps
+      .slice(sMel.slices[0]!.startStep, sMel.slices[0]!.endStep)
+      .map((st) => st.notes[0]!.midi);
+    const bar1Full = sFull.plan.steps
+      .slice(sFull.slices[0]!.startStep, sFull.slices[0]!.endStep)
+      .flatMap((st) => st.notes.map((n) => n.midi));
+
+    // melody 模式过滤掉 50ms 倚音 73；full 模式完整保留 73
+    expect(bar1Mel).toEqual([74, 76, 79]);
+    expect(bar1Full).toContain(73);
+
+    // Bar 2 纯伴奏窗口在 melody 模式下穿透静态 E5(76) 持续音，改跟流动内声部 [67, 69, 71, 72, 74, 72]
+    const bar2Mel = sMel.plan.steps
+      .slice(sMel.slices[1]!.startStep, sMel.slices[1]!.endStep)
+      .map((st) => st.notes[0]!.midi);
+    expect(bar2Mel).toEqual(innerLine);
+  });
 });
