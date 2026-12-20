@@ -1575,6 +1575,7 @@ interface RawBarGroupWindow {
   startSec: number;
   endSec: number;
   readonly barCount: number;
+  spanKind: 'vocal' | 'instrumental';
 }
 
 interface MelodicBreathCluster {
@@ -1677,11 +1678,48 @@ function snapWindowsToMusicalBreaths(
     const rightWin = windows[k + 1]!;
     const rawT = leftWin.endSec;
 
+    // 1) 纯器乐 -> 纯器乐：保持干净小节线切分
+    if (leftWin.spanKind === 'instrumental' && rightWin.spanKind === 'instrumental') {
+      continue;
+    }
+
     const maxLeft = Math.min(1.5 * quarterBeatSec, (rawT - leftWin.startSec) * maxFrac);
     const maxRight = Math.min(1.5 * quarterBeatSec, (rightWin.endSec - rawT) * maxFrac);
     const loT = Math.max(leftWin.startSec + 0.25, rawT - maxLeft);
     const hiT = Math.min(rightWin.endSec - 0.25, rawT + maxRight);
     if (hiT <= loT) continue;
+
+    // 2) 人声 -> 纯器乐（主/副歌进入间奏或尾奏）：严禁向左拉入人声末尾，仅向右吸收 <=2 颗句尾落拍
+    if (leftWin.spanKind === 'vocal' && rightWin.spanKind === 'instrumental') {
+      const trailing: MelodicBreathCluster[] = [];
+      let hasLaterMel = false;
+      for (const c of melClusters) {
+        if (c.startSec < rawT - DOWNBEAT_ANTICIPATION_SEC) continue;
+        if (c.startSec >= rightWin.endSec - DOWNBEAT_ANTICIPATION_SEC) break;
+        if (c.startSec <= hiT && trailing.length < 2) {
+          trailing.push(c);
+        } else {
+          hasLaterMel = true;
+          break;
+        }
+      }
+      if (trailing.length > 0 && !hasLaterMel) {
+        const lastTrailing = trailing[trailing.length - 1]!;
+        const targetT = Math.min(hiT, lastTrailing.endSec + 0.04);
+        const rightHadNotes = hasNoteInRange(rawT, rightWin.endSec);
+        if (
+          targetT > rawT + 0.04 &&
+          (!rightHadNotes || hasNoteInRange(targetT, rightWin.endSec))
+        ) {
+          leftWin.endSec = targetT;
+          rightWin.startSec = targetT;
+        }
+      }
+      continue;
+    }
+
+    // 3) 纯器乐 -> 人声：只允许向左把弱起音拉出器乐段、并入人声首句
+    const searchHi = leftWin.spanKind === 'instrumental' ? rawT : hiT;
 
     // 评估原小节线 rawT 的切分强度（若旋律音跨小节线延留则重罚）
     let rawStraddles = false;
@@ -1713,7 +1751,7 @@ function snapWindowsToMusicalBreaths(
     for (let i = 0; i < melClusters.length; i += 1) {
       const curr = melClusters[i]!;
       if (curr.startSec < loT) continue;
-      if (curr.startSec > hiT) break;
+      if (curr.startSec > searchHi) break;
       const prev = i > 0 ? melClusters[i - 1] : undefined;
       const scored = scoreBreathCut(prev, curr.startSec, rawT, quarterBeatSec);
       if (best === null || scored.strength > best.strength) {
@@ -1828,20 +1866,32 @@ function buildBarGroupWindows(
 
   const firstDownbeat = sortedDownbeats[0]!;
   let firstBarStart = firstDownbeat;
-  const pickupFloor = Math.max(0, firstDownbeat - medianBarDurSec * 1.05);
-  for (const n of perf.notes) {
-    if (n.startSec >= firstDownbeat - DOWNBEAT_ANTICIPATION_SEC) break;
-    if (n.startSec >= pickupFloor) {
-      firstBarStart = Math.min(firstBarStart, n.startSec);
-      break;
-    }
+  if (perf.notes.length > 0 && perf.notes[0]!.startSec < firstDownbeat) {
+    firstBarStart = Math.min(firstBarStart, Math.max(0, perf.notes[0]!.startSec));
   }
 
   const windows: RawBarGroupWindow[] = [];
-  const pushSpanWindows = (spanStartIdx: number, spanEndIdx: number): void => {
+  const pushSpanWindows = (
+    spanStartIdx: number,
+    spanEndIdx: number,
+    spanKind: 'vocal' | 'instrumental',
+    melCountByBar?: Int32Array,
+  ): void => {
+    const spanLen = spanEndIdx - spanStartIdx + 1;
+    const absorbTailBar =
+      spanKind === 'vocal' &&
+      barsPerPhrase >= 4 &&
+      spanLen > barsPerPhrase &&
+      spanLen % barsPerPhrase === 1 &&
+      melCountByBar !== undefined &&
+      melCountByBar[spanEndIdx]! <= 3;
+
     for (let b = spanStartIdx; b <= spanEndIdx; b += barsPerPhrase) {
       const startBar = b + 1;
-      const endIdx = Math.min(spanEndIdx, b + barsPerPhrase - 1);
+      const isAbsorbedPenultimate = absorbTailBar && b + barsPerPhrase === spanEndIdx;
+      const endIdx = isAbsorbedPenultimate
+        ? spanEndIdx
+        : Math.min(spanEndIdx, b + barsPerPhrase - 1);
       const endBar = endIdx + 1;
       const barCount = endBar - startBar + 1;
       const startSec = b === 0 ? firstBarStart : sortedDownbeats[b]!;
@@ -1854,8 +1904,9 @@ function buildBarGroupWindows(
               perf.durationSec + 0.02,
             );
       if (endSec > startSec + 0.05) {
-        windows.push({ startBar, endBar, startSec, endSec, barCount });
+        windows.push({ startBar, endBar, startSec, endSec, barCount, spanKind });
       }
+      if (isAbsorbedPenultimate) break;
     }
   };
 
@@ -1864,7 +1915,20 @@ function buildBarGroupWindows(
     barsPerPhrase >= 2 && numBars >= Math.max(12, barsPerPhrase * 2);
 
   if (!useStructuralPhasing) {
-    pushSpanWindows(0, numBars - 1);
+    pushSpanWindows(0, numBars - 1, 'vocal');
+    for (const w of windows) {
+      let hasMel = false;
+      const lo = w.startSec - DOWNBEAT_ANTICIPATION_SEC;
+      const hi = w.endSec - DOWNBEAT_ANTICIPATION_SEC;
+      for (const n of perf.notes) {
+        if (n.startSec >= hi) break;
+        if (n.startSec >= lo && n.role === 'melody') {
+          hasMel = true;
+          break;
+        }
+      }
+      w.spanKind = hasMel ? 'vocal' : 'instrumental';
+    }
   } else {
     // 1) 单遍扫描全曲音符统计每小节活动与人声起拍相对位置
     const anyCount = new Int32Array(numBars);
@@ -1926,10 +1990,10 @@ function buildBarGroupWindows(
     }
 
     if (firstVocal < 0) {
-      pushSpanWindows(firstActiveBar, numBars - 1);
+      pushSpanWindows(firstActiveBar, numBars - 1, 'instrumental');
     } else {
       if (firstVocal > firstActiveBar) {
-        pushSpanWindows(firstActiveBar, firstVocal - 1);
+        pushSpanWindows(firstActiveBar, firstVocal - 1, 'instrumental');
       }
 
       let vocalRunStart = firstVocal;
@@ -1943,9 +2007,9 @@ function buildBarGroupWindows(
           const gapLen = gapEnd - b;
           if (gapLen >= 2) {
             if (b - 1 >= vocalRunStart) {
-              pushSpanWindows(vocalRunStart, b - 1);
+              pushSpanWindows(vocalRunStart, b - 1, 'vocal', melCount);
             }
-            pushSpanWindows(b, gapEnd - 1);
+            pushSpanWindows(b, gapEnd - 1, 'instrumental');
             vocalRunStart = gapEnd;
           }
           b = gapEnd;
@@ -1954,11 +2018,11 @@ function buildBarGroupWindows(
         }
       }
       if (lastVocal >= vocalRunStart) {
-        pushSpanWindows(vocalRunStart, lastVocal);
+        pushSpanWindows(vocalRunStart, lastVocal, 'vocal', melCount);
       }
 
       if (lastVocal + 1 < numBars) {
-        pushSpanWindows(lastVocal + 1, numBars - 1);
+        pushSpanWindows(lastVocal + 1, numBars - 1, 'instrumental');
       }
     }
   }
@@ -2266,7 +2330,7 @@ function analyzeVoiceMelodicSalience(
   const freq = new Map<number, number>();
   let rapidSame = 0;
   let durSum = 0;
-  const rapidCutoffSec = Math.max(0.32, quarterBeatSec * 0.72);
+  const rapidCutoffSec = Math.min(0.36, Math.max(0.24, quarterBeatSec * 0.72));
   let lastEndSec = clusters[0]!.startSec + clusters[0]!.topNote.durSec;
 
   for (let i = 0; i < count; i += 1) {
@@ -2353,12 +2417,9 @@ function selectSalientMelodySource(
   const mel = analyzeVoiceMelodicSalience(melClusters, winStartSec, winEndSec, quarterBeatSec);
   const isMonotoneChant =
     mel.count >= 6 &&
-    (mel.maxPitchDominance >= 0.45 ||
-      mel.rapidSamePitchRatio >= 0.38 ||
-      mel.distinctPitches <= 3) &&
-    (mel.rapidSamePitchRatio >= 0.32 || mel.maxPitchDominance >= 0.6) &&
-    (mel.avgDurSec < Math.max(0.3, quarterBeatSec * 0.65) ||
-      mel.maxPitchDominance >= 0.72);
+    (mel.maxPitchDominance >= 0.45 || mel.distinctPitches <= 3) &&
+    mel.rapidSamePitchRatio >= 0.4 &&
+    (mel.avgDurSec < 0.25 || mel.maxPitchDominance >= 0.75);
 
   if (!isMonotoneChant) {
     return { clusters: melClusters, leadSourceRole: 'melody' };
@@ -2670,12 +2731,21 @@ function extractStepsForBarWindow(
   const pianoNotes = groupNotes.filter((n) => n.role === 'piano');
   const otherNotes = groupNotes.filter((n) => n.role === 'other');
 
+  const isStrayVocalInInstrumental =
+    melodyNotes.length > 0 &&
+    melodyNotes.length <= 2 &&
+    win.barCount >= 2 &&
+    (bridgeNotes.length >= 6 || (bridgeNotes.length === 0 && pianoNotes.length >= 12));
+
   let sectionRole: RepertoireBarPhraseSlice['sectionRole'];
-  if (melodyNotes.length > 0) {
+  if (melodyNotes.length > 0 && !isStrayVocalInInstrumental) {
     sectionRole = 'melody';
   } else {
     if (!includeIntroBars) return null;
-    sectionRole = bridgeNotes.length > 0 ? 'intro-bridge' : 'accompaniment';
+    sectionRole =
+      bridgeNotes.length >= (isStrayVocalInInstrumental ? 6 : 1)
+        ? 'intro-bridge'
+        : 'accompaniment';
   }
 
   if (textureMode === 'chords' || textureMode === 'full') {

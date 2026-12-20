@@ -1121,4 +1121,164 @@ describe('open-repertoire: 原版多轨 MIDI 无损解码与按小节切分练�
       .map((st) => st.notes[0]!.midi);
     expect(bar2Mel).toEqual(innerLine);
   });
+
+  it('跨 12 首不同风格 POP909 曲目验证通用性：保护纯间奏/尾奏、消除慢歌误切、吸收 1 小节句尾孤片与修复开篇音画同步', () => {
+    const loadSong = (id: string, meta?: Partial<OpenRepertoireSongMeta>) => {
+      const perf = decodeRawMidiPerformance(
+        new Uint8Array(readFileSync(join(POP909_DIR, `${id}.mid`))),
+      );
+      const ann = loadPop909Annotation(id);
+      return {
+        perf,
+        ann,
+        meta: { id, title: `#${id}`, artist: 'POP909', ...meta } as OpenRepertoireSongMeta,
+      };
+    };
+
+    const countBridgeVsMelodyMatches = (
+      session: ReturnType<typeof buildRepertoirePracticeSession>,
+      sl: ReturnType<typeof buildRepertoirePracticeSession>['slices'][number],
+    ) => {
+      const segAudio = session.sliceRawAudioForSteps(sl.startStep, sl.endStep);
+      const baseMs = session.stepTimings[sl.startStep]!.startMs;
+      let melMatches = 0;
+      let brMatches = 0;
+      for (let k = sl.startStep; k < sl.endStep; k += 1) {
+        const m = session.plan.steps[k]!.notes[0]!.midi;
+        const expMs = session.stepTimings[k]!.startMs;
+        if (
+          segAudio.some(
+            (ev) => ev.role === 'melody' && ev.midi === m && Math.abs(ev.atSec * 1000 + baseMs - expMs) <= 2,
+          )
+        ) {
+          melMatches += 1;
+        }
+        if (
+          segAudio.some(
+            (ev) => ev.role === 'bridge' && ev.midi === m && Math.abs(ev.atSec * 1000 + baseMs - expMs) <= 2,
+          )
+        ) {
+          brMatches += 1;
+        }
+      }
+      return { melMatches, brMatches };
+    };
+
+    // 1) #516《晴天》：间奏 (41-44) 与尾奏 (69-76) 保持完整纯器乐 (intro-bridge, >=20 步)，不被前句末尾偷切
+    const s516Raw = loadSong('516', { bpm: 69 });
+    const s516 = buildRepertoirePracticeSession(s516Raw.perf, s516Raw.meta, s516Raw.ann, {
+      barsPerPhrase: 8,
+      handFocus: 'rh',
+      textureMode: 'melody',
+    });
+    const interlude516 = s516.slices.find((s) => s.startBar === 41)!;
+    expect(interlude516.sectionRole).toBe('intro-bridge');
+    expect(interlude516.endStep - interlude516.startStep).toBeGreaterThanOrEqual(20);
+    const outro516 = s516.slices.find((s) => s.startBar === 69)!;
+    expect(outro516.sectionRole).toBe('intro-bridge');
+    expect(outro516.endStep - outro516.startStep).toBeGreaterThanOrEqual(20);
+    // Bar 44 第 4 拍弱起 F#4(66) 干净并入第二段主歌 (45-52)
+    const verse2_516 = s516.slices.find((s) => s.startBar === 45)!;
+    expect(s516.plan.steps[verse2_516.startStep]!.notes[0]!.midi).toBe(66);
+
+    // 2) #001《123我爱你》：所有多小节切片都不允许退化成 1-2 步残片
+    const s001Raw = loadSong('001', { bpm: 90 });
+    const s001 = buildRepertoirePracticeSession(s001Raw.perf, s001Raw.meta, s001Raw.ann, {
+      barsPerPhrase: 8,
+      handFocus: 'rh',
+      textureMode: 'melody',
+    });
+    for (const sl of s001.slices) {
+      if (sl.endBar - sl.startBar >= 1) {
+        expect(sl.endStep - sl.startStep).toBeGreaterThanOrEqual(4);
+      }
+    }
+
+    // 3) 慢速抒情歌 #091《亲亲我的宝贝》(63 BPM) 与 #174《关于郑州的记忆》(73 BPM)：不误切到 BRIDGE
+    for (const [id, bpm] of [
+      ['091', 63],
+      ['174', 73],
+    ] as const) {
+      const raw = loadSong(id, { bpm });
+      const s = buildRepertoirePracticeSession(raw.perf, raw.meta, raw.ann, {
+        barsPerPhrase: 8,
+        handFocus: 'rh',
+        textureMode: 'melody',
+      });
+      for (const sl of s.slices) {
+        if (sl.sectionRole !== 'melody') continue;
+        const { melMatches, brMatches } = countBridgeVsMelodyMatches(s, sl);
+        expect(melMatches).toBeGreaterThanOrEqual(brMatches);
+      }
+    }
+
+    // 4) 快嘴说唱段 #003《9420》Bars 9-16 / 41-48：与 #236 一样自动切换至歌唱 BRIDGE 副旋律
+    const s003Raw = loadSong('003', { bpm: 82 });
+    const s003 = buildRepertoirePracticeSession(s003Raw.perf, s003Raw.meta, s003Raw.ann, {
+      barsPerPhrase: 8,
+      handFocus: 'rh',
+      textureMode: 'melody',
+    });
+    for (const startBar of [9, 41] as const) {
+      const sl = s003.slices.find((x) => x.startBar === startBar)!;
+      const { melMatches, brMatches } = countBridgeVsMelodyMatches(s003, sl);
+      expect(brMatches).toBeGreaterThan(melMatches);
+    }
+
+    // 5) 1 小节句尾孤片吸收：#220《十年》、#714《红豆》、#330《小幸运》间奏前不出现 1 小节 <=3 步孤片
+    for (const [id, bpm] of [
+      ['220', 124],
+      ['714', 112],
+      ['330', 79],
+      ['526', 72],
+      ['640', 128],
+      ['074', 73],
+    ] as const) {
+      const raw = loadSong(id, { bpm });
+      const s = buildRepertoirePracticeSession(raw.perf, raw.meta, raw.ann, {
+        barsPerPhrase: 8,
+        handFocus: 'rh',
+        textureMode: 'melody',
+      });
+      for (const sl of s.slices) {
+        if (sl.startBar === sl.endBar && sl.sectionRole === 'melody') {
+          expect(sl.endStep - sl.startStep).toBeGreaterThan(3);
+        }
+      }
+    }
+
+    // 6) #063《不能说的秘密》及全 12 曲在 2/4/8 小节粒度下均满足单调边界、非空与 <=40ms 音画对齐
+    const testIds = ['236', '516', '074', '714', '220', '640', '526', '330', '346', '001', '003', '063'];
+    for (const id of testIds) {
+      const raw = loadSong(id);
+      for (const barsPerPhrase of [2, 4, 8] as const) {
+        const s = buildRepertoirePracticeSession(raw.perf, raw.meta, raw.ann, {
+          barsPerPhrase,
+          handFocus: 'rh',
+          textureMode: 'melody',
+        });
+        expect(s.slices.length).toBeGreaterThan(0);
+        for (let i = 0; i < s.slices.length; i += 1) {
+          const sl = s.slices[i]!;
+          expect(sl.endStep).toBeGreaterThan(sl.startStep);
+          expect(sl.endSec).toBeGreaterThan(sl.startSec);
+          if (i > 0) {
+            expect(sl.startSec).toBeGreaterThanOrEqual(s.slices[i - 1]!.endSec - 0.001);
+          }
+          const segAudio = s.sliceRawAudioForSteps(sl.startStep, sl.endStep);
+          const baseMs = s.stepTimings[sl.startStep]!.startMs;
+          for (const k of [sl.startStep, sl.endStep - 1]) {
+            const m = s.plan.steps[k]!.notes[0]!.midi;
+            const expMs = s.stepTimings[k]!.startMs;
+            const bestDt = Math.min(
+              ...segAudio
+                .filter((ev) => ev.midi === m)
+                .map((ev) => Math.abs(ev.atSec * 1000 + baseMs - expMs)),
+            );
+            expect(bestDt).toBeLessThanOrEqual(40);
+          }
+        }
+      }
+    }
+  }, 30_000);
 });
