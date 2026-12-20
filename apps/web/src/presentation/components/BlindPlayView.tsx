@@ -51,6 +51,7 @@ import {
 import type { BlindPlayQuestion, BlindPracticeScope } from '../../questions/types';
 import { go } from '../hooks';
 import type { Session } from '../useSession';
+import { BlindRhythmRibbon } from './BlindRhythmRibbon';
 import { HandFingeringDiagram, type FlashKeyFeedback } from './HandFingeringDiagram';
 import { MidiConnectControls } from './MidiConnectControls';
 import { Piano, type PianoHandle } from './Piano';
@@ -725,7 +726,31 @@ export function BlindPlayAnswer({
     [question.plan.steps, visibleEndStep, visibleStartStep],
   );
 
-  // 单行滑动盲盒窗口：即使 4/8 小节有 50+ 个音步，答题期也恒定锁定为 1 行最多 14 格，绝不折成多行把 3D 钢琴挤出屏幕
+  const visibleTimingsMs = useMemo(
+    () => question.stepTimingsMs.slice(visibleStartStep, visibleEndStep),
+    [question.stepTimingsMs, visibleEndStep, visibleStartStep],
+  );
+
+  const getDemoSongRelMs = useCallback((): number | null => {
+    const win = question.getPlayWindow();
+    if (win === null) return null;
+    const hwElapsed =
+      pianoEngine.getPlaybackElapsedMs() ?? midiEngine.getPlaybackElapsedMs();
+    const elapsedSincePlay =
+      hwElapsed !== null ? hwElapsed : performance.now() - win.startedAtPerfMs;
+    return elapsedSincePlay - win.phraseStartOffsetMs + win.baseStartMs;
+  }, [question]);
+
+  const activeMissHintText =
+    !answered &&
+    !isDemoPlaying &&
+    stream !== null &&
+    stream.lastOutcome === 'miss' &&
+    stream.lastMissHint !== null
+      ? formatMissDirection(stream.lastMissHint, t)
+      : null;
+
+  // 单行滑动盲盒窗口：仅用于答题后复盘揭晓（答题期已升级为 60fps 节奏时间轴 BlindRhythmRibbon）
   const MAX_STREAM_SLOTS = 14;
   const streamWindow = useMemo(() => {
     const total = visibleSteps.length;
@@ -1559,10 +1584,28 @@ export function BlindPlayAnswer({
         )}
       </div>
 
-      {/* dazidazi 风格流式音符盲盒行（单行滑动窗口化渲染当前句 + 内联进度统计） */}
-      {!(isFullStream && answered) ? (
+      {/* 答题期：60fps 紧凑节奏与音符时值时间轴（长短条 + 休止间隔 + 实时按住注满） */}
+      {!answered ? (
+        <BlindRhythmRibbon
+          steps={visibleSteps}
+          stepTimingsMs={visibleTimingsMs}
+          visibleStartStep={visibleStartStep}
+          beatSec={question.beatSec}
+          hands={question.hands}
+          tier={tier}
+          errorMode={errorMode}
+          stream={stream}
+          isDemoPlaying={isDemoPlaying}
+          demoStepIdx={demoStepIdx}
+          getDemoSongRelMs={getDemoSongRelMs}
+          liveStats={liveStats}
+          combo={combo}
+          missHintText={activeMissHintText}
+          shakeSeq={shakeSeq}
+        />
+      ) : !isFullStream ? (
         <div className="blind-stream-row">
-          <div className={answered ? 'blind-stream is-answered' : 'blind-stream'}>
+          <div className="blind-stream is-answered">
             {streamWindow.hiddenBefore > 0 ? (
               <span className="blind-window-pill" aria-hidden="true">
                 ‹ {streamWindow.hiddenBefore}
@@ -1571,62 +1614,20 @@ export function BlindPlayAnswer({
             {streamWindow.steps.map((step, winOffset) => {
               const localIdx = streamWindow.localStart + winOffset;
               const index = visibleStartStep + localIdx;
-              const isDemoHere = isDemoPlaying && demoStepIdx === index;
-              const isCurrent = !answered && !isDemoPlaying && stream?.cursor === index;
-              const isPast = stream !== null && index < stream.cursor;
               const stepResult = session.state.blindSummary?.stepResults[index];
-              const hadGateMistake = (stream?.mistakesByStep[index]?.length ?? 0) > 0;
-              const showTwoDots = tier !== 'blind' && step.notes.length > 1;
-              const shake = isCurrent && stream?.lastOutcome === 'miss';
-
               const classes = ['blind-slot'];
-              if (isDemoHere) classes.push('is-demo');
-              if (isCurrent) classes.push('is-current');
-              if (shake) classes.push('is-shake');
-
-              if (answered && stepResult !== undefined) {
+              if (stepResult !== undefined) {
                 classes.push(stepResult.clean ? 'is-good' : 'is-bad');
-              } else if (isPast) {
-                if (errorMode === 'gate') {
-                  classes.push(hadGateMistake ? 'is-recovered' : 'is-hit');
-                } else {
-                  classes.push('is-recorded');
-                }
               }
 
               return (
-                <div
-                  key={shake ? `${index}-s${shakeSeq}` : index}
-                  className={classes.join(' ')}
-                >
-                  {answered ? (
-                    <>
-                      <span className="bs-note-truth">
-                        {step.notes.map((n) => midiName(n.midi)).join('+')}
-                      </span>
-                      <span className="bs-finger-truth">
-                        {stepLabel(step, t('blindplay.handLeftShort'), t('blindplay.handRightShort'))}
-                      </span>
-                    </>
-                  ) : (
-                    <div className="bs-dots" aria-hidden="true">
-                      <span className="bs-dot" />
-                      {showTwoDots ? <span className="bs-dot" /> : null}
-                    </div>
-                  )}
-                  {isCurrent && stream !== null && stream.currentMatchedMidis.length > 0 ? (
-                    <span className="bs-partial-tag">
-                      {stream.currentMatchedMidis.length}/{step.notes.length}
-                    </span>
-                  ) : null}
-                  {isCurrent &&
-                  stream !== null &&
-                  stream.lastOutcome === 'miss' &&
-                  stream.lastMissHint !== null ? (
-                    <span className="bs-miss-hint">
-                      {formatMissDirection(stream.lastMissHint, t)}
-                    </span>
-                  ) : null}
+                <div key={index} className={classes.join(' ')}>
+                  <span className="bs-note-truth">
+                    {step.notes.map((n) => midiName(n.midi)).join('+')}
+                  </span>
+                  <span className="bs-finger-truth">
+                    {stepLabel(step, t('blindplay.handLeftShort'), t('blindplay.handRightShort'))}
+                  </span>
                 </div>
               );
             })}
@@ -1636,23 +1637,6 @@ export function BlindPlayAnswer({
               </span>
             ) : null}
           </div>
-
-          {liveStats !== null ? (
-            <div className="blind-metrics-inline">
-              <span>
-                {liveStats.done}/{liveStats.total}
-              </span>
-              <span>
-                {t('blindplay.metricMistakes', { n: liveStats.mistakes })}
-              </span>
-              {liveStats.speed !== null ? (
-                <span>{t('blindplay.metricSpeed', { n: liveStats.speed })}</span>
-              ) : null}
-              {combo >= 2 ? (
-                <span className="blind-combo-badge">{t('blindplay.metricCombo', { n: combo })}</span>
-              ) : null}
-            </div>
-          ) : null}
         </div>
       ) : null}
 
