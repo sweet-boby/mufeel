@@ -1281,4 +1281,50 @@ describe('open-repertoire: 原版多轨 MIDI 无损解码与按小节切分练�
       }
     }
   }, 30_000);
+
+  it('剥离 CC64 延音踏板尾音并将步进时值封顶于 IOI，确保练习进度条与示范节奏 1:1 同步', () => {
+    const perf236 = decodeRawMidiPerformance(
+      new Uint8Array(readFileSync(join(POP909_DIR, '236.mid'))),
+    );
+    const ann236 = loadPop909Annotation('236');
+    const meta236: OpenRepertoireSongMeta = {
+      id: '236',
+      title: '发如雪',
+      artist: '周杰伦',
+      key: 'B:maj',
+      bpm: 116,
+      beatsPerBar: 4,
+    };
+
+    for (const [textureMode, handFocus] of [
+      ['melody', 'rh'],
+      ['chords', 'both'],
+      ['full', 'both'],
+    ] as const) {
+      const s = buildRepertoirePracticeSession(perf236, meta236, ann236, {
+        barsPerPhrase: 2,
+        handFocus,
+        textureMode,
+      });
+      for (const sl of s.slices) {
+        for (let k = sl.startStep; k < sl.endStep - 1; k += 1) {
+          const curr = s.stepTimings[k]!;
+          const next = s.stepTimings[k + 1]!;
+          const ioiMs = next.startMs - curr.startMs;
+          expect(curr.durMs).toBeLessThanOrEqual(ioiMs + 2);
+          expect(curr.durMs).toBeGreaterThanOrEqual(40);
+        }
+      }
+    }
+
+    // #236 前奏第 6–7 小节（melody/rh）的八分音符步不再被踏板拉长至 3.7s
+    const sIntro = buildRepertoirePracticeSession(perf236, meta236, ann236, {
+      barsPerPhrase: 2,
+      handFocus: 'rh',
+      textureMode: 'melody',
+    });
+    const intro = sIntro.slices[0]!;
+    expect(sIntro.stepTimings[intro.startStep + 1]!.durMs).toBeLessThanOrEqual(320);
+    expect(sIntro.stepTimings[intro.startStep + 2]!.durMs).toBeLessThanOrEqual(320);
+  });
 });

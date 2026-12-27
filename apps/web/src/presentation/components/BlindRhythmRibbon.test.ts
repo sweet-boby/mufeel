@@ -85,4 +85,23 @@ describe('BlindRhythmRibbon helpers', () => {
     expect(fallback.items).toHaveLength(2);
     expect(fallback.items[1]!.startSec).toBeCloseTo(0.5, 4);
   });
+
+  it('clamps inflated sustained pedal durations to step IOI while preserving real rest gaps', () => {
+    const steps: BlindStep[] = [
+      { notes: [{ midi: 66, hand: 'R', finger: 2, gesture: 'black' }], durBeats: 1 },
+      { notes: [{ midi: 68, hand: 'R', finger: 3, gesture: 'black' }], durBeats: 2 },
+      { notes: [{ midi: 71, hand: 'R', finger: 4, gesture: 'home' }], durBeats: 2 },
+    ];
+    const timings = [
+      { startMs: 0, durMs: 3800 }, // inflated CC64 tail, next onset is 260ms later
+      { startMs: 260, durMs: 500 }, // real 500ms note followed by 500ms rest before 1260ms
+      { startMs: 1260, durMs: 500 },
+    ];
+
+    const data = buildBlindRhythmTimeline(steps, timings, 0, 0.25);
+    expect(data.items[0]!.durSec).toBeCloseTo(0.26, 3);
+    expect(data.items[0]!.restAfterSec).toBeCloseTo(0, 3);
+    expect(data.items[1]!.durSec).toBeCloseTo(0.5, 3);
+    expect(data.items[1]!.restAfterSec).toBeCloseTo(0.5, 3);
+  });
 });

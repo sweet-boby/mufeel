@@ -133,9 +133,13 @@ export function buildBlindRhythmTimeline(
   for (let i = 0; i < steps.length; i += 1) {
     const step = steps[i]!;
     const startSec = rawStarts[i]!;
-    const durSec = rawDurs[i]!;
-    const nextStartSec = i + 1 < rawStarts.length ? rawStarts[i + 1]! : startSec + durSec;
-    const restAfterSec = Math.max(0, nextStartSec - (startSec + durSec));
+    const hasNext = i + 1 < rawStarts.length;
+    const ioiSec = hasNext
+      ? Math.max(0.06, rawStarts[i + 1]! - startSec)
+      : Math.max(0.12, (step.durBeats ?? 2) * beatSec);
+    // 统一以 IOI 封顶有效时长，确保视觉条宽、⏱ 拍值、示范扫屏速度与按住注满进度 1:1 同步
+    const durSec = Math.max(0.06, Math.min(rawDurs[i]!, ioiSec));
+    const restAfterSec = hasNext ? Math.max(0, rawStarts[i + 1]! - (startSec + durSec)) : 0;
 
     let lCount = 0;
     let rCount = 0;

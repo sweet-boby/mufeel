@@ -2097,8 +2097,24 @@ interface OnsetCluster {
   readonly topNote: RawMidiNoteEvent;
   readonly bottomNote: RawMidiNoteEvent;
   readonly maxDurSec: number;
+  /** 手指实际按键时长（剥离 CC64 延音踏板尾音，优先采用主旋律声部原始时值）。 */
+  readonly fingerDurSec: number;
   readonly hasMelodyRole: boolean;
   readonly notes: readonly RawMidiNoteEvent[];
+}
+
+function computeClusterFingerDurSec(
+  notes: readonly RawMidiNoteEvent[],
+  topNote: RawMidiNoteEvent,
+): number {
+  let melRawMax = 0;
+  for (const n of notes) {
+    if (n.role === 'melody' && n.rawDurSec > melRawMax) {
+      melRawMax = n.rawDurSec;
+    }
+  }
+  const base = melRawMax > 0 ? melRawMax : topNote.rawDurSec;
+  return Math.max(0.06, base);
 }
 
 function clusterSimultaneousNotes(
@@ -2131,6 +2147,7 @@ function clusterSimultaneousNotes(
       topNote: top,
       bottomNote: bottom,
       maxDurSec: Math.max(0.08, maxDur),
+      fingerDurSec: computeClusterFingerDurSec(bucket, top),
       hasMelodyRole: hasMel,
       notes: bucket,
     });
@@ -2260,6 +2277,7 @@ function pacePolyphonicClusters(
         topNote: top,
         bottomNote: bottom,
         maxDurSec: Math.max(prev.maxDurSec, cl.maxDurSec),
+        fingerDurSec: computeClusterFingerDurSec(combinedNotes, top),
         hasMelodyRole: prev.hasMelodyRole || cl.hasMelodyRole,
         notes: combinedNotes,
       };
@@ -2662,7 +2680,7 @@ function extractPolyphonicTextureSteps(
       if (lh.length > 0 || rh.length > 0) {
         steps.push({
           rawStartSec: cl.startSec,
-          rawDurSec: cl.maxDurSec,
+          rawDurSec: cl.fingerDurSec,
           lhMidis: lh,
           rhMidis: rh,
         });
@@ -2672,7 +2690,7 @@ function extractPolyphonicTextureSteps(
       if (rh.length > 0) {
         steps.push({
           rawStartSec: cl.startSec,
-          rawDurSec: cl.maxDurSec,
+          rawDurSec: cl.fingerDurSec,
           lhMidis: [],
           rhMidis: rh,
         });
@@ -2682,7 +2700,7 @@ function extractPolyphonicTextureSteps(
       if (lh.length > 0) {
         steps.push({
           rawStartSec: cl.startSec,
-          rawDurSec: cl.maxDurSec,
+          rawDurSec: cl.fingerDurSec,
           lhMidis: lh,
           rhMidis: [],
         });
@@ -2697,12 +2715,12 @@ function extractPolyphonicTextureSteps(
       if (handFocus === 'rh') {
         const rh = trimHandChordPitches('R', pitches);
         if (rh.length > 0) {
-          steps.push({ rawStartSec: cl.startSec, rawDurSec: cl.maxDurSec, lhMidis: [], rhMidis: rh });
+          steps.push({ rawStartSec: cl.startSec, rawDurSec: cl.fingerDurSec, lhMidis: [], rhMidis: rh });
         }
       } else if (handFocus === 'lh') {
         const lh = trimHandChordPitches('L', pitches);
         if (lh.length > 0) {
-          steps.push({ rawStartSec: cl.startSec, rawDurSec: cl.maxDurSec, lhMidis: lh, rhMidis: [] });
+          steps.push({ rawStartSec: cl.startSec, rawDurSec: cl.fingerDurSec, lhMidis: lh, rhMidis: [] });
         }
       }
     }
@@ -2799,7 +2817,7 @@ function extractStepsForBarWindow(
 
   const rhEvents = rhClusters.map((cl) => ({
     rawStartSec: cl.startSec,
-    rawDurSec: cl.topNote.durSec,
+    rawDurSec: cl.topNote.rawDurSec,
     midi: clampPianoMidi(cl.topNote.midi + transposeSemitones),
   }));
 
@@ -2845,7 +2863,7 @@ function extractStepsForBarWindow(
       ...(leadSourceRole === undefined ? {} : { leadSourceRole }),
       steps: bassClusters.map((cl) => ({
         rawStartSec: cl.startSec,
-        rawDurSec: cl.bottomNote.durSec,
+        rawDurSec: cl.bottomNote.rawDurSec,
         lhMidis: [clampPianoMidi(cl.bottomNote.midi + transposeSemitones)],
         rhMidis: [],
       })),
@@ -2870,7 +2888,7 @@ function extractStepsForBarWindow(
       ...(leadSourceRole === undefined ? {} : { leadSourceRole }),
       steps: bassClusters.map((cl) => ({
         rawStartSec: cl.startSec,
-        rawDurSec: cl.bottomNote.durSec,
+        rawDurSec: cl.bottomNote.rawDurSec,
         lhMidis: [clampPianoMidi(cl.bottomNote.midi + transposeSemitones)],
         rhMidis: [],
       })),
@@ -2898,7 +2916,7 @@ function extractStepsForBarWindow(
       if (existing === undefined || lhMidi < existing.midi) {
         pairedBassByRhIdx.set(bestRhIdx, {
           midi: lhMidi,
-          durSec: bCl.bottomNote.durSec,
+          durSec: bCl.bottomNote.rawDurSec,
         });
       }
       usedBassIndices.add(bIdx);
@@ -2912,7 +2930,7 @@ function extractStepsForBarWindow(
     if (paired !== undefined) {
       combined.push({
         rawStartSec: rhEv.rawStartSec,
-        rawDurSec: Math.max(rhEv.rawDurSec, paired.durSec),
+        rawDurSec: rhEv.rawDurSec,
         lhMidis: [paired.midi],
         rhMidis: [rhEv.midi],
       });
@@ -2942,7 +2960,7 @@ function extractStepsForBarWindow(
     if (!tooCloseOrCrossed) {
       combined.push({
         rawStartSec: bCl.startSec,
-        rawDurSec: bCl.bottomNote.durSec,
+        rawDurSec: bCl.bottomNote.rawDurSec,
         lhMidis: [lhMidi],
         rhMidis: [],
       });
@@ -3522,6 +3540,7 @@ export function buildRepertoirePracticeSession(
     readonly sliceOrd: number;
     readonly phraseIndex: number;
     readonly rawStep: ExtractedRawStep;
+    readonly rawIoiSec: number;
     readonly durBeats: number;
     readonly virtualStartSec: number;
     readonly accompany?: readonly AccompanyNoteEvent[];
@@ -3544,7 +3563,8 @@ export function buildRepertoirePracticeSession(
       const rawStep = sl.rawSteps[sIdx]!;
       const nextRawStart =
         sIdx + 1 < sl.rawSteps.length ? sl.rawSteps[sIdx + 1]!.rawStartSec : sl.endSec;
-      const ioiSec = Math.max(0.08, nextRawStart - rawStep.rawStartSec);
+      const rawIoiSec = Math.max(0.04, nextRawStart - rawStep.rawStartSec);
+      const ioiSec = Math.max(0.08, rawIoiSec);
       const durBeats = Math.max(
         0.25,
         Math.min(16, Math.round((ioiSec / rawEighthSec) * 4) / 4),
@@ -3574,6 +3594,7 @@ export function buildRepertoirePracticeSession(
         sliceOrd: m,
         phraseIndex: sl.phraseIndex,
         rawStep,
+        rawIoiSec,
         durBeats,
         virtualStartSec: Math.max(0, vOffset + (rawStep.rawStartSec - sl.startSec)),
         ...(accompany === undefined ? {} : { accompany }),
@@ -3636,14 +3657,19 @@ export function buildRepertoirePracticeSession(
     ...(ref.accompany === undefined ? {} : { accompany: ref.accompany }),
   }));
 
-  const stepTimings: RepertoireStepTiming[] = flatRefs.map((ref, stepIndex) => ({
-    stepIndex,
-    phraseIndex: ref.phraseIndex,
-    rawStartSec: ref.rawStep.rawStartSec,
-    rawDurSec: ref.rawStep.rawDurSec,
-    startMs: Math.max(0, Math.round((ref.virtualStartSec / tempoScale) * 1000)),
-    durMs: Math.max(40, Math.round((ref.rawStep.rawDurSec / tempoScale) * 1000)),
-  }));
+  const stepTimings: RepertoireStepTiming[] = flatRefs.map((ref, stepIndex) => {
+    // 步进练习时长以「真实手指按压时长」为基准并封顶于本步 IOI，
+    // 保留休止符空隙同时彻底阻断 CC64 延音踏板或低音长音把短音进度条撑长数倍。
+    const stepDurSec = Math.max(0.04, Math.min(ref.rawStep.rawDurSec, ref.rawIoiSec));
+    return {
+      stepIndex,
+      phraseIndex: ref.phraseIndex,
+      rawStartSec: ref.rawStep.rawStartSec,
+      rawDurSec: stepDurSec,
+      startMs: Math.max(0, Math.round((ref.virtualStartSec / tempoScale) * 1000)),
+      durMs: Math.max(40, Math.round((stepDurSec / tempoScale) * 1000)),
+    };
+  });
 
   const stepChords: readonly (string | null)[] = flatRefs.map((ref) => {
     const sl = selectedBuilt[ref.sliceOrd]!;
