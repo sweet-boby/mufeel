@@ -458,10 +458,16 @@ export function generateSongBridgeChordTransition(
   const levelId = 'song-drill';
   const voicingStyle = levelVoicingOverrides.get(levelId) ?? 'smooth';
   const handsMode = levelHandsOverrides.get(levelId) ?? 'both-pop';
-  const keyRoot = levelKeyOverrides.get(levelId) ?? normalizeKeyRootMidi(bridge.keyRoot);
+  const baseKeyRoot = normalizeKeyRootMidi(bridge.keyRoot);
+  const keyRoot = levelKeyOverrides.get(levelId) ?? baseKeyRoot;
+  const transposeDelta = (((keyRoot - baseKeyRoot) % 12) + 12) % 12;
+  const effectiveChordSymbols =
+    transposeDelta === 0
+      ? bridge.rawChordSymbols
+      : bridge.rawChordSymbols.map((sym) => transposeRawChordSymbol(sym, transposeDelta));
 
   const plan = planChordTransitionDrill({
-    rawChordSymbols: bridge.rawChordSymbols,
+    rawChordSymbols: effectiveChordSymbols,
     voicingStyle,
     handsMode,
     keyRoot,

@@ -87,7 +87,7 @@ export function planMetronomeClicks(
 ): PlannedMetronomeClick[] {
   const periodSec = Math.max(
     0.25,
-    Math.min(2.0, Number.isFinite(quarterBeatSec) ? quarterBeatSec : 0.5),
+    Math.min(3.0, Number.isFinite(quarterBeatSec) ? quarterBeatSec : 0.5),
   );
   const rawBeats = options.beatsPerBar ?? 4;
   const beatsPerBar = Math.max(

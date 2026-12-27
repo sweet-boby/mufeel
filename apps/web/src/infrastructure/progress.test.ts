@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { planMetronomeClicks } from './audio/piano-engine';
 import * as Progress from './progress';
 
 beforeEach(() => {
@@ -55,5 +56,48 @@ describe('扩展音高课程的存档口径', () => {
     Progress.importJSON(backup);
     expect(Progress.levelStats('pitch', 9).a).toBe(12);
     expect(Progress.isLevelUnlocked('pitch', 10)).toBe(true);
+  });
+
+  it('按曲目隔离保存盲弹 tier / l3ErrorMode / transposeExplicit，互不污染全局与其他曲目', () => {
+    expect(Progress.DEFAULT_SETTINGS.blindTier).toBe('anchor');
+    expect(Progress.getEffectiveBlindTier('pop909-236', 'both')).toBe('anchor');
+    expect(Progress.getEffectiveBlindTier('ode-rh-c', 'rh')).toBe('guided');
+
+    Progress.updateBlindPiecePrefs('pop909-236', {
+      tier: 'blind',
+      l3ErrorMode: 'flow',
+      barsPerPhrase: 4,
+      transposeSemitones: 0,
+      transposeExplicit: true,
+    });
+
+    expect(Progress.getEffectiveBlindTier('pop909-236', 'both')).toBe('blind');
+    expect(Progress.getEffectiveBlindL3ErrorMode('pop909-236')).toBe('flow');
+    expect(Progress.getBlindPieceRecord('pop909-236').transposeExplicit).toBe(true);
+
+    // 另一首曲目与全局设置不受影响
+    expect(Progress.getState().settings.blindTier).toBe('anchor');
+    expect(Progress.getState().settings.blindL3ErrorMode).toBe('gate');
+    expect(Progress.getState().settings.blindBarsPerPhrase).toBe(2);
+    expect(Progress.getEffectiveBlindTier('pop909-516', 'both')).toBe('anchor');
+    expect(Progress.getEffectiveBlindL3ErrorMode('pop909-516')).toBe('gate');
+
+    // 导出/导入完整保留分曲目字段
+    const backup = Progress.exportJSON();
+    Progress.resetAll();
+    Progress.importJSON(backup);
+    expect(Progress.getEffectiveBlindTier('pop909-236', 'both')).toBe('blind');
+    expect(Progress.getEffectiveBlindL3ErrorMode('pop909-236')).toBe('flow');
+    expect(Progress.getBlindPieceRecord('pop909-236').transposeExplicit).toBe(true);
+  });
+
+  it('慢速抒情曲 0.5× 节拍器周期上限放宽至 3.0s（如 2.14s 不再被错误钳制到 2.0s）', () => {
+    const clicks = planMetronomeClicks(0, 2.14, { beatsPerBar: 4 }, 0, 5.0);
+    expect(clicks.length).toBeGreaterThanOrEqual(3);
+    expect(clicks[1]!.atCtxSec - clicks[0]!.atCtxSec).toBeCloseTo(2.14, 6);
+    expect(clicks[2]!.atCtxSec - clicks[1]!.atCtxSec).toBeCloseTo(2.14, 6);
+
+    const clampedHigh = planMetronomeClicks(0, 4.5, { beatsPerBar: 4 }, 0, 7.0);
+    expect(clampedHigh[1]!.atCtxSec - clampedHigh[0]!.atCtxSec).toBeCloseTo(3.0, 6);
   });
 });
