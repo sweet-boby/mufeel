@@ -68,6 +68,7 @@ export interface HandFingeringDiagramProps {
   tier: BlindGuidanceTier;
   reviewMode?: boolean | undefined;
   onPressKey?: ((midi: number) => void) | undefined;
+  onReleaseKey?: ((midi: number) => void) | undefined;
   handStyle?: HandVisualStyle | undefined;
   handOpacity?: number | undefined;
   handScale?: number | undefined;
@@ -2972,6 +2973,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
   tier,
   reviewMode = false,
   onPressKey,
+  onReleaseKey,
   handStyle = Progress.DEFAULT_SETTINGS.handStyle,
   handOpacity = Progress.DEFAULT_SETTINGS.handOpacity,
   handScale = Progress.DEFAULT_SETTINGS.handScale,
@@ -3894,13 +3896,57 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     return null;
   };
 
+  const activePointersRef = useRef(new Map<number, number>());
+  const onReleaseKeyRef = useRef(onReleaseKey);
+  onReleaseKeyRef.current = onReleaseKey;
+
+  const releasePointerMidi = (pointerId: number): void => {
+    const midi = activePointersRef.current.get(pointerId);
+    if (midi !== undefined) {
+      activePointersRef.current.delete(pointerId);
+      onReleaseKeyRef.current?.(midi);
+    }
+  };
+
+  const releaseAllPointers = (): void => {
+    if (activePointersRef.current.size === 0) return;
+    const midis = Array.from(activePointersRef.current.values());
+    activePointersRef.current.clear();
+    for (const midi of midis) {
+      onReleaseKeyRef.current?.(midi);
+    }
+  };
+
+  useEffect(() => {
+    if (!showKeyboard) {
+      releaseAllPointers();
+    }
+  }, [showKeyboard]);
+
+  useEffect(() => () => releaseAllPointers(), []);
+
   const handlePointerDown = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
     if (!showKeyboard || onPressKey === undefined) return;
     const midi = hitTestCanvasMidi(event.clientX, event.clientY);
     if (midi !== null) {
       event.preventDefault();
+      releasePointerMidi(event.pointerId);
+      activePointersRef.current.set(event.pointerId, midi);
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      } catch {
+        // Ignore browsers/synthetic events without active pointer capture support
+      }
       onPressKey(midi);
     }
+  };
+
+  const handlePointerUp = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
+    releasePointerMidi(event.pointerId);
+  };
+
+  const handlePointerCancel = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
+    releasePointerMidi(event.pointerId);
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
@@ -3912,7 +3958,8 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     }
   };
 
-  const handlePointerLeave = (): void => {
+  const handlePointerLeave = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
+    releasePointerMidi(event.pointerId);
     if (hoverMidiRef.current !== null) {
       hoverMidiRef.current = null;
       setHoverTick((v) => v + 1);
@@ -3952,7 +3999,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
         className="blind-canvas-stage"
         style={{
           aspectRatio: `${layout.svgWidth} / ${STAGE_H}`,
-          maxWidth: `min(100%, calc(clamp(210px, 41vh, 305px) * ${layout.svgWidth} / ${STAGE_H}))`,
+          maxWidth: `min(100%, calc(clamp(200px, 35vh, 285px) * ${layout.svgWidth} / ${STAGE_H}))`,
           margin: '0 auto',
         }}
       >
@@ -3966,8 +4013,11 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
           role="img"
           aria-label={t('blindplay.handsAria')}
           onPointerDown={handlePointerDown}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
           onPointerMove={handlePointerMove}
           onPointerLeave={handlePointerLeave}
+          onLostPointerCapture={handlePointerCancel}
         />
       </div>
     </div>

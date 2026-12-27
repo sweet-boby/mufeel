@@ -28,12 +28,103 @@ interface NormalizedNoteItem {
   readonly nextSameMidiAt: number | null;
 }
 
+/** 音频输出延迟补偿安全上限（秒），防止异常浏览器返回值导致指针大幅倒退。 */
+export const MAX_OUTPUT_LATENCY_SEC = 0.15;
+
+export interface AudioClockSnapshot {
+  readonly currentTime: number;
+  readonly baseLatency?: number;
+  readonly outputLatency?: number;
+}
+
+export interface MetronomeOptions {
+  /** 每小节拍数（默认 4，华尔兹传 3，安全钳制在 1..12）。 */
+  readonly beatsPerBar?: number;
+  /** 第一个强拍（第 1 拍）相对当前起点的偏移秒数（弱起小节/锁相真实小节线，默认 0）。 */
+  readonly firstBeatOffsetSec?: number;
+}
+
+export interface PlannedMetronomeClick {
+  readonly atCtxSec: number;
+  readonly beatIndex: number;
+  readonly isAccent: boolean;
+}
+
+/** 计算并安全钳制 Web Audio 输出总延迟（baseLatency + outputLatency，0..0.15s）。 */
+export function getOutputLatencySec(clock: AudioClockSnapshot): number {
+  const base =
+    typeof clock.baseLatency === 'number' && Number.isFinite(clock.baseLatency)
+      ? Math.max(0, clock.baseLatency)
+      : 0;
+  const out =
+    typeof clock.outputLatency === 'number' && Number.isFinite(clock.outputLatency)
+      ? Math.max(0, clock.outputLatency)
+      : 0;
+  return Math.min(MAX_OUTPUT_LATENCY_SEC, base + out);
+}
+
+/** 计算扣除输出延迟后的精确听觉-视觉对齐毫秒数（支持循环无缝回环）。 */
+export function computeLatencyCompensatedElapsedMs(
+  clock: AudioClockSnapshot,
+  seqStartCtxSec: number,
+  loopPeriodSec: number | null = null,
+): number {
+  const rawSec = clock.currentTime - getOutputLatencySec(clock) - seqStartCtxSec;
+  if (loopPeriodSec !== null && loopPeriodSec > 0 && rawSec >= loopPeriodSec) {
+    return (rawSec % loopPeriodSec) * 1000;
+  }
+  return rawSec * 1000;
+}
+
+/** 规划锁相到真实小节线的节拍器木鱼拍点序列（纯函数，可直接单测）。 */
+export function planMetronomeClicks(
+  startCtxSec: number,
+  quarterBeatSec: number,
+  options: MetronomeOptions,
+  fromCtxSec: number,
+  horizonCtxSec: number,
+  minBeatIndex?: number,
+): PlannedMetronomeClick[] {
+  const periodSec = Math.max(
+    0.25,
+    Math.min(2.0, Number.isFinite(quarterBeatSec) ? quarterBeatSec : 0.5),
+  );
+  const rawBeats = options.beatsPerBar ?? 4;
+  const beatsPerBar = Math.max(
+    1,
+    Math.min(12, Math.round(Number.isFinite(rawBeats) ? rawBeats : 4)),
+  );
+  const rawOffset = options.firstBeatOffsetSec ?? 0;
+  const firstBeatOffsetSec = Number.isFinite(rawOffset) ? Math.max(0, rawOffset) : 0;
+
+  const downbeat0 = startCtxSec + firstBeatOffsetSec;
+  const computedMinK = Math.ceil((Math.max(startCtxSec, fromCtxSec) - downbeat0 - 1e-9) / periodSec);
+  const minK = minBeatIndex !== undefined ? Math.max(computedMinK, minBeatIndex) : computedMinK;
+  const maxK = Math.floor((horizonCtxSec - downbeat0 + 1e-9) / periodSec);
+
+  const clicks: PlannedMetronomeClick[] = [];
+  for (let k = minK; k <= maxK; k += 1) {
+    const atCtxSec = downbeat0 + k * periodSec;
+    if (atCtxSec < startCtxSec - 1e-6) continue;
+    const beatIndex = k === 0 ? 0 : k;
+    const mod = ((beatIndex % beatsPerBar) + beatsPerBar) % beatsPerBar;
+    clicks.push({
+      atCtxSec,
+      beatIndex,
+      isAccent: mod === 0,
+    });
+  }
+  return clicks;
+}
+
 /**
  * 6 秒大窗口硬件前瞻缓冲（每 420ms 补一次未来帧）：
  * 即使主线程因复杂 UI / GC 繁忙数秒，Web Audio C++ 音频渲染线程队列依然充足，节拍精度恒定为采样级 0 抖动。
  */
 const LOOKAHEAD_WINDOW_SEC = 6.0;
 const SCHEDULER_TICK_MS = 420;
+const METRO_LOOKAHEAD_SEC = 1.2;
+const METRO_TICK_MS = 250;
 /** 单声部均衡后基准增益（配合校准后的 normGain 与 -2dB 安全限幅器，彻底消除抽吸感与破音）。 */
 const VOICE_HEADROOM = 0.56;
 
@@ -98,9 +189,10 @@ export class PianoEngine {
   #loopTimer: ReturnType<typeof setTimeout> | null = null;
   #seqStartCtxSec: number | null = null;
   #backingLoopPeriodSec: number | null = null;
+  #playEpoch = 0;
   #settle: (() => void) | null = null;
   #metroTimer: ReturnType<typeof setInterval> | null = null;
-  #metroBeat = 0;
+  #activeMetroNodes = new Set<AudioScheduledSourceNode>();
 
   constructor(private readonly options: { baseUrl?: string } = {}) {}
 
@@ -116,20 +208,24 @@ export class PianoEngine {
     return this.#samples !== null ? 1 : this.#lastProgress;
   }
 
-  /** 返回当前正在播题序列相对起播点的精确硬件音频时钟毫秒数（供手型动画零漂移同步）。 */
+  /** 返回当前 Web Audio 输出延迟估算值（毫秒，已安全钳制 0..150ms）。 */
+  getOutputLatencyMs(): number {
+    if (this.#samples === null) {
+      return 0;
+    }
+    return getOutputLatencySec(this.#samples.context) * 1000;
+  }
+
+  /** 返回当前正在播题序列相对起播点的精确硬件音频时钟毫秒数（已扣除输出延迟，供手型与节奏轨零漂移同步）。 */
   getPlaybackElapsedMs(): number | null {
     if (this.#samples === null || this.#seqStartCtxSec === null) {
       return null;
     }
-    const rawSec = this.#samples.context.currentTime - this.#seqStartCtxSec;
-    if (
-      this.#backingLoopPeriodSec !== null &&
-      this.#backingLoopPeriodSec > 0 &&
-      rawSec >= this.#backingLoopPeriodSec
-    ) {
-      return (rawSec % this.#backingLoopPeriodSec) * 1000;
-    }
-    return rawSec * 1000;
+    return computeLatencyCompensatedElapsedMs(
+      this.#samples.context,
+      this.#seqStartCtxSec,
+      this.#backingLoopPeriodSec,
+    );
   }
 
   /** 首次用户交互时静默预热音频上下文与钢琴采样，避免切关反复弹出「点一下开始」。 */
@@ -424,8 +520,12 @@ export class PianoEngine {
     }
 
     this.stopNow();
+    const epoch = this.#playEpoch;
     if (samples.context.state === 'suspended') {
       await samples.context.resume();
+    }
+    if (epoch !== this.#playEpoch || this.#samples === null) {
+      return;
     }
 
     const total = eventsDuration(events);
@@ -461,6 +561,7 @@ export class PianoEngine {
     let nextIdx = 0;
 
     const pumpLookahead = (): void => {
+      if (epoch !== this.#playEpoch) return;
       const horizonSec = samples.context.currentTime - startAt + LOOKAHEAD_WINDOW_SEC;
       while (nextIdx < items.length && items[nextIdx]!.at <= horizonSec) {
         this.#scheduleNoteItem(
@@ -518,6 +619,11 @@ export class PianoEngine {
           nextSameMidiAt: null,
         },
         false,
+        (endedSource) => {
+          if (this.#liveVoicesByMidi.get(midi)?.source === endedSource) {
+            this.#liveVoicesByMidi.delete(midi);
+          }
+        },
       );
       this.#liveVoicesByMidi.set(midi, voice);
     }
@@ -541,8 +647,12 @@ export class PianoEngine {
     }
 
     this.stopNow();
+    const epoch = this.#playEpoch;
     if (samples.context.state === 'suspended') {
       await samples.context.resume();
+    }
+    if (epoch !== this.#playEpoch || this.#samples === null) {
+      return;
     }
     this.#ensureOutputBus(samples.context);
 
@@ -608,7 +718,7 @@ export class PianoEngine {
     let drumCursor = 0;
 
     const pumpLookahead = (): void => {
-      if (cancelled) return;
+      if (cancelled || epoch !== this.#playEpoch) return;
       const horizonFromStart = samples.context.currentTime - startAt + LOOKAHEAD_WINDOW_SEC;
       while (true) {
         const cycleOffset = schedCycle * safeCycleSec;
@@ -656,13 +766,14 @@ export class PianoEngine {
     }
 
     if (loop) {
+      // 保持 #seqStartCtxSec 恒定为 startAt，依靠 getPlaybackElapsedMs() 的取模自然回环，彻底消除指针跳变。
       const scheduleCycleWrap = (nextCycle: number): void => {
-        if (cancelled) return;
-        const targetCtxSec = startAt + nextCycle * safeCycleSec;
+        if (cancelled || epoch !== this.#playEpoch) return;
+        const latencySec = getOutputLatencySec(samples.context);
+        const targetCtxSec = startAt + nextCycle * safeCycleSec + latencySec;
         const delayMs = Math.max(10, Math.ceil((targetCtxSec - samples.context.currentTime) * 1000));
         this.#loopTimer = setTimeout(() => {
-          if (cancelled) return;
-          this.#seqStartCtxSec = targetCtxSec;
+          if (cancelled || epoch !== this.#playEpoch) return;
           options.onLoopCycle?.(nextCycle);
           scheduleCycleWrap(nextCycle + 1);
         }, delayMs);
@@ -710,6 +821,7 @@ export class PianoEngine {
     startAt: number,
     item: NormalizedNoteItem,
     isFinalItem: boolean,
+    onEnded?: (source: AudioBufferSourceNode) => void,
   ): { source: AudioBufferSourceNode; gain: GainNode } {
     const bus = this.#resolveNoteBus(samples.context, item.bus);
     const { buffer, playbackRate, trimOffsetSec, normGain } = samples.pick(item.midi - 60);
@@ -739,6 +851,7 @@ export class PianoEngine {
     source.stop(noteEnd + 0.015);
     source.onended = () => {
       this.#active.delete(source);
+      onEnded?.(source);
       if (isFinalItem && this.#lookaheadTimer === null && this.#active.size === 0) {
         this.#settle?.();
       }
@@ -749,6 +862,7 @@ export class PianoEngine {
 
   /** 同步停掉所有正在发声的采样（换题、离开页面时用）。 */
   stopNow(): void {
+    this.#playEpoch += 1;
     if (this.#lookaheadTimer !== null) {
       clearInterval(this.#lookaheadTimer);
       this.#lookaheadTimer = null;
@@ -803,40 +917,74 @@ export class PianoEngine {
     }
   }
 
+  #scheduleWoodblockClick(
+    ctx: AudioContext,
+    accent: boolean,
+    atCtxSec: number,
+    trackSet?: Set<AudioScheduledSourceNode>,
+  ): void {
+    const startAt = Math.max(ctx.currentTime, atCtxSec);
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(accent ? 1040 : 660, startAt);
+    osc.frequency.exponentialRampToValueAtTime(accent ? 520 : 330, startAt + 0.035);
+    gain.gain.setValueAtTime(0.001, startAt);
+    gain.gain.linearRampToValueAtTime(
+      accent ? 0.28 * this.#volume : 0.13 * this.#volume,
+      startAt + 0.004,
+    );
+    gain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.06);
+    osc.connect(gain).connect(this.#master ?? ctx.destination);
+    if (trackSet !== undefined) {
+      trackSet.add(osc);
+      osc.onended = () => {
+        trackSet.delete(osc);
+      };
+    }
+    osc.start(startAt);
+    osc.stop(startAt + 0.07);
+  }
+
   /** 发出单声柔和木鱼拍点（用于节拍器与节奏模块预备拍/敲击反馈）。 */
   playWoodblockClick(accent = false): void {
     const ctx = this.#samples?.context;
     if (ctx === undefined) return;
-    const now = ctx.currentTime + 0.01;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(accent ? 880 : 660, now);
-    osc.frequency.exponentialRampToValueAtTime(accent ? 440 : 330, now + 0.035);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(
-      accent ? 0.24 * this.#volume : 0.14 * this.#volume,
-      now + 0.005,
-    );
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
-    osc.connect(gain).connect(this.#master ?? ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.07);
+    this.#scheduleWoodblockClick(ctx, accent, ctx.currentTime + 0.01);
   }
 
-  /** 启动柔和木鱼拍点节拍器（四分音符一拍），练盲弹时帮忙稳住律动。 */
-  startMetronome(quarterBeatSec: number): void {
+  /**
+   * 启动基于 Web Audio 硬件时钟前瞻调度的柔和木鱼节拍器（四分音符一拍）。
+   * 支援按 `beatsPerBar` 打重拍与按 `firstBeatOffsetSec` 锁相到真实小节线（兼容弱起小节）。
+   */
+  startMetronome(quarterBeatSec: number, options: MetronomeOptions = {}): void {
     this.stopMetronome();
     this.unlock();
-    const ms = Math.max(250, Math.min(2000, Math.round(quarterBeatSec * 1000)));
-    const click = (): void => {
-      const accent = this.#metroBeat % 4 === 0;
-      this.#metroBeat += 1;
-      this.playWoodblockClick(accent);
+    const ctx = this.#samples?.context;
+    if (ctx === undefined) return;
+
+    const startCtxSec = ctx.currentTime + 0.02;
+    let nextBeatIndex: number | undefined = undefined;
+
+    const pump = (): void => {
+      const now = ctx.currentTime;
+      const horizon = now + METRO_LOOKAHEAD_SEC;
+      const clicks = planMetronomeClicks(
+        startCtxSec,
+        quarterBeatSec,
+        options,
+        now,
+        horizon,
+        nextBeatIndex,
+      );
+      for (const click of clicks) {
+        this.#scheduleWoodblockClick(ctx, click.isAccent, click.atCtxSec, this.#activeMetroNodes);
+        nextBeatIndex = click.beatIndex + 1;
+      }
     };
-    this.#metroBeat = 0;
-    click();
-    this.#metroTimer = setInterval(click, ms);
+
+    pump();
+    this.#metroTimer = setInterval(pump, METRO_TICK_MS);
   }
 
   stopMetronome(): void {
@@ -844,6 +992,20 @@ export class PianoEngine {
       clearInterval(this.#metroTimer);
       this.#metroTimer = null;
     }
+    const now = this.#samples?.context.currentTime;
+    for (const node of this.#activeMetroNodes) {
+      try {
+        node.onended = null;
+        if (now !== undefined) {
+          node.stop(now + 0.01);
+        } else {
+          node.stop();
+        }
+      } catch {
+        // 已停止则忽略
+      }
+    }
+    this.#activeMetroNodes.clear();
   }
 
   isMetronomeRunning(): boolean {

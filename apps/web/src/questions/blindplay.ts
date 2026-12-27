@@ -141,7 +141,7 @@ export function clearBlindLevelScopes(): void {
   levelTextureMode.clear();
 }
 
-function buildTimedEventsForSteps(
+export function buildTimedEventsForSteps(
   steps: BlindPhrasePlan['steps'],
   beatSec: number,
   leadInAccompany?: readonly AccompanyNoteEvent[],
@@ -154,7 +154,7 @@ function buildTimedEventsForSteps(
     let leadMax = 0;
     for (const acc of leadInAccompany) {
       const at = acc.offsetBeats * beatSec;
-      const dur = Math.max(0.2, acc.durBeats * beatSec * 0.9);
+      const dur = Math.max(0.08, acc.durBeats * beatSec * 0.9);
       events.push({ midi: acc.target.midi, at, dur, vel: 0.55 });
       leadMax = Math.max(leadMax, at + acc.durBeats * beatSec);
     }
@@ -179,14 +179,18 @@ function buildTimedEventsForSteps(
             : beats <= 0.6
               ? 0.74
               : 0.85;
-    const rhDur = Math.max(0.16, stepSec * 0.99);
+    // 右手时长严格受自身步长约束（即使 tempoScale = 1.15 也不与下一步重叠）
+    const rhDur = Math.max(0.06, stepSec * 0.98);
+    let rhDurMs: number | undefined;
     if (rhMidis.length > 0) {
+      rhDurMs = Math.round(rhDur * 1000);
       events.push(
         rhMidis.length === 1
           ? { midi: rhMidis[0] as number, at: cursorSec, dur: rhDur, vel }
           : { midis: rhMidis, at: cursorSec, dur: rhDur, vel },
       );
     }
+    let lhDurMs: number | undefined;
     if (lhMidis.length > 0) {
       // 左手低音/琶音保持共鸣至下一个左手音出现（上限 6 个八分拍），还原真实钢琴半踏板温暖托底
       let lhHoldBeats = beats;
@@ -196,7 +200,8 @@ function buildTimedEventsForSteps(
         }
         lhHoldBeats += steps[j]!.durBeats ?? 1;
       }
-      const lhDur = Math.max(rhDur, Math.min(6, lhHoldBeats) * beatSec * 0.98);
+      const lhDur = Math.max(0.06, Math.min(6, lhHoldBeats) * beatSec * 0.98);
+      lhDurMs = Math.round(lhDur * 1000);
       const lhVel = rhMidis.length > 0 ? vel * 0.78 : vel;
       events.push(
         lhMidis.length === 1
@@ -209,7 +214,7 @@ function buildTimedEventsForSteps(
         events.push({
           midi: acc.target.midi,
           at: cursorSec + acc.offsetBeats * beatSec,
-          dur: Math.max(0.24, acc.durBeats * beatSec * 0.98),
+          dur: Math.max(0.08, acc.durBeats * beatSec * 0.98),
           vel: 0.54,
         });
       }
@@ -217,6 +222,8 @@ function buildTimedEventsForSteps(
     timingsMs.push({
       startMs: Math.round(cursorSec * 1000),
       durMs: Math.round(stepSec * 1000),
+      ...(rhDurMs !== undefined ? { rhDurMs } : {}),
+      ...(lhDurMs !== undefined ? { lhDurMs } : {}),
     });
     cursorSec += stepSec;
   }
@@ -333,7 +340,22 @@ function buildBlindQuestion(
         : buildTimedEventsForSteps(plan.steps, effectiveBeatSec, plan.leadInAccompany).timingsMs;
     const compiledFullEvents = compiled !== null ? compiledAudioToPlayback(compiled.audioEvents) : null;
 
+    const hasLeadIn =
+      (plan.leadInAccompany?.length ?? 0) > 0 ||
+      (compiled !== null && compiled.audioEvents.some((ev) => ev.stepIndex === -1));
     let activeWindow: BlindPlayWindow | null = null;
+
+    const readDemoElapsedMs = (): number | null => {
+      if (activeWindow === null) return null;
+      const hwElapsed =
+        pianoEngine.getPlaybackElapsedMs() ?? midiEngine.getPlaybackElapsedMs();
+      const elapsed =
+        hwElapsed !== null
+          ? hwElapsed
+          : (typeof performance !== 'undefined' ? performance.now() : Date.now()) -
+            activeWindow.startedAtPerfMs;
+      return elapsed - activeWindow.phraseStartOffsetMs + activeWindow.baseStartMs;
+    };
 
     const sliceEventsFrom = (
       fromStep: number,
@@ -342,7 +364,8 @@ function buildBlindQuestion(
     ): PlaybackEvent[] => {
       let events: PlaybackEvent[];
       if (compiled !== null && compiledFullEvents !== null) {
-        const baseSec = (timingsMs[fromStep]?.startMs ?? 0) / 1000;
+        const baseSec =
+          fromStep === 0 && hasLeadIn ? 0 : (timingsMs[fromStep]?.startMs ?? 0) / 1000;
         events = compiled.audioEvents
           .filter(
             (ev) =>
@@ -373,7 +396,8 @@ function buildBlindQuestion(
       includeAnchor: boolean,
     ): Promise<void> => {
       const leadSec = includeAnchor ? anchorLeadSec : 0;
-      const baseStartMs = timingsMs[fromStep]?.startMs ?? 0;
+      const baseStartMs =
+        fromStep === 0 && hasLeadIn ? 0 : (timingsMs[fromStep]?.startMs ?? 0);
       activeWindow = {
         fromStep,
         toStepExclusive,
@@ -411,7 +435,9 @@ function buildBlindQuestion(
       phraseRange: activeRange,
       isSubsetDrill: activeSubset !== null && activeSubset.length > 0,
       beatSec: effectiveBeatSec,
+      ...(hasLeadIn ? { firstDownbeatOffsetMs: timingsMs[0]?.startMs ?? 0 } : {}),
       getPlayWindow: () => activeWindow,
+      getDemoElapsedMs: readDemoElapsedMs,
       play: () => {
         if (scope === 'full') {
           activeWindow = null;
@@ -546,7 +572,21 @@ function buildBlindQuestion(
     endStep: idx === plan.phraseIndex ? plan.steps.length : -1,
   }));
 
+  const hasSingleLeadIn =
+    (plan.leadInAccompany?.length ?? 0) > 0 ||
+    (compiledSingle !== null && compiledSingle.audioEvents.some((ev) => ev.stepIndex === -1));
   let activeWindow: BlindPlayWindow | null = null;
+  const readSingleDemoElapsedMs = (): number | null => {
+    if (activeWindow === null) return null;
+    const hwElapsed =
+      pianoEngine.getPlaybackElapsedMs() ?? midiEngine.getPlaybackElapsedMs();
+    const elapsed =
+      hwElapsed !== null
+        ? hwElapsed
+        : (typeof performance !== 'undefined' ? performance.now() : Date.now()) -
+          activeWindow.startedAtPerfMs;
+    return elapsed - activeWindow.phraseStartOffsetMs;
+  };
   const launchSingle = (withAnchor: boolean): Promise<void> => {
     activeWindow = {
       fromStep: 0,
@@ -585,7 +625,9 @@ function buildBlindQuestion(
     phraseRange: null,
     isSubsetDrill: false,
     beatSec: effectiveBeatSec,
+    ...(hasSingleLeadIn ? { firstDownbeatOffsetMs: timingsMs[0]?.startMs ?? 0 } : {}),
     getPlayWindow: () => activeWindow,
+    getDemoElapsedMs: readSingleDemoElapsedMs,
     play: () => launchSingle(true),
     playAtStep: () => launchSingle(true),
     playCurrentSegmentOnly: () => launchSingle(false),

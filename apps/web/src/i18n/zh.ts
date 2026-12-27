@@ -311,6 +311,7 @@ export const zh: Dict = {
   'blindplay.ribbon.beatCount': '{n}拍',
   'blindplay.ribbon.afterRest': '后空 {n}拍',
   'blindplay.ribbon.demoTag': '示范中',
+  'blindplay.ribbon.anchorTag': '基准音',
   'blindplay.ribbon.holdTip': '按住',
   'blindplay.phraseCounter': '第 {n}/{total} 句',
   'blindplay.phrasePicker': '切换乐句',

@@ -680,6 +680,13 @@ export function BlindPlayAnswer({
     [],
   );
 
+  const handleCanvasRelease = useCallback(
+    (midi: number) => {
+      sessionRef.current.releaseBlindNote(midi, false);
+    },
+    [],
+  );
+
   const segmentCueMap = useMemo(() => {
     const m = new Map<number, string>();
     for (const seg of question.segments) {
@@ -1128,6 +1135,30 @@ export function BlindPlayAnswer({
       document.removeEventListener('keyup', onKeyup);
     };
   }, [answered, currentSegment, handleKeyInput, isFullStream, isMidiConnected, question, session]);
+
+  // 切窗口/切标签页/卸载时强制释放所有残留 QWERTY 按键，避免按住状态泄漏
+  useEffect(() => {
+    const releaseAllQwertyKeys = (): void => {
+      if (pressedKeysRef.current.size === 0) return;
+      const midis = Array.from(pressedKeysRef.current.values());
+      pressedKeysRef.current.clear();
+      for (const midi of midis) {
+        sessionRef.current.releaseBlindNote(midi, false);
+      }
+    };
+    const onVisibilityChange = (): void => {
+      if (document.hidden) {
+        releaseAllQwertyKeys();
+      }
+    };
+    window.addEventListener('blur', releaseAllQwertyKeys);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('blur', releaseAllQwertyKeys);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      releaseAllQwertyKeys();
+    };
+  }, []);
 
   const liveStats = useMemo(() => {
     if (stream === null) return null;
@@ -1664,6 +1695,7 @@ export function BlindPlayAnswer({
           demoFrames={question.getDemoFrames?.()}
           getDemoTimeMs={question.getDemoElapsedMs}
           onPressKey={handleCanvasPress}
+          onReleaseKey={handleCanvasRelease}
         />
       ) : null}
 
