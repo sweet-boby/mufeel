@@ -871,10 +871,6 @@ export function ModuleScreen({ moduleId }: { moduleId: string }): JSX.Element {
                         type="button"
                         className="pop909-card-open"
                         onClick={() => {
-                          Progress.updateBlindPiecePrefs(pieceId, {
-                            barsPerPhrase: preferredBars,
-                            scope: preferredScope,
-                          });
                           go(`#/practice/blindplay/pop909-${song.id}`);
                         }}
                       >

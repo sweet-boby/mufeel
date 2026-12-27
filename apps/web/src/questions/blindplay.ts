@@ -11,6 +11,7 @@
 import {
   BLIND_PIECES,
   SONGS,
+  buildCadenceAnchorMidis,
   buildRepertoirePracticeSession,
   compareFingeringSteps,
   compileSongPack,
@@ -25,6 +26,7 @@ import {
   type BlindHandFocus,
   type BlindPhrasePlan,
   type BlindStep,
+  type BlindStepResult,
   type BlindStreamState,
   type CompiledAudioEvent,
   type CoreFingeringEngineId,
@@ -356,24 +358,23 @@ function isMinorBuiltInPiece(pieceId: string, songId: string): boolean {
   return /-([a-g](?:#|b)?)m$/i.test(pieceId);
 }
 
-function isStepSkipped(stepResult: unknown): boolean {
-  return Boolean((stepResult as { readonly skipped?: boolean } | undefined)?.skipped);
+function isStepSkipped(stepResult: BlindStepResult | undefined): boolean {
+  return stepResult?.skipped === true;
 }
 
 /**
  * 构造约 0.86 秒的 I–V–I（或小调 i–V–i）温暖立调终止式，帮助听觉先锚定调性中心。
+ * 和弦声部音高由 `@yuegan/core` 的 `buildCadenceAnchorMidis` 给出，本层只负责播放时序与力度。
  */
 export function cadenceAnchorEvents(keyRoot: number, isMinor = false): PlaybackEvent[] {
-  let root = Math.round(keyRoot);
-  while (root < 53) root += 12;
-  while (root > 64) root -= 12;
-  const third = isMinor ? 3 : 4;
-  const tonic: readonly number[] = [root, root + third, root + 7];
-  const dominant: readonly number[] = [root - 5, root - 1, root + 2];
+  const [tonic, dominant, resolve] = buildCadenceAnchorMidis(keyRoot, isMinor);
+  if (tonic === undefined || dominant === undefined || resolve === undefined) {
+    return [];
+  }
   return [
     { midis: tonic, at: 0, dur: 0.24, vel: 0.44 },
     { midis: dominant, at: 0.26, dur: 0.24, vel: 0.48 },
-    { midis: tonic, at: 0.52, dur: 0.34, vel: 0.52 },
+    { midis: resolve, at: 0.52, dur: 0.34, vel: 0.52 },
   ];
 }
 

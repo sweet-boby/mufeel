@@ -41,6 +41,7 @@ import {
 } from '@yuegan/core';
 import { moduleById } from '../../course/curriculum';
 import {
+  computeStitchNextAction,
   computeWhiteKeyTranspose,
   matchActiveBlindStage,
   recommendedNextStage,
@@ -63,7 +64,6 @@ import {
   getLumikeyLastErrorBridge,
   getLumikeyLoadStateBridge,
   setBlindFingeringEnginePref,
-  setBlindHandSizePref,
   solveWithAcKitBridge,
   solveWithLumikeyAiBridge,
   type FingeringEngineId,
@@ -174,63 +174,6 @@ function formatRelativeDegreeValue(
 ): string {
   const info = midiToSolfegeDegree(midi, majorRefRoot);
   return degreeLabels === 'number' ? info.number : `${info.number} (${info.solfege})`;
-}
-
-interface BlindStitchCta {
-  readonly kind: 'stitch-4bar' | 'stitch-chorus' | 'stitch-full';
-  readonly labelKey:
-    | 'blindplay.stage.stitch4Bar'
-    | 'blindplay.stage.stitchChorus'
-    | 'blindplay.stage.stitchFull';
-  readonly action:
-    | { readonly kind: 'stitch-4bar'; readonly barsPerPhrase: 4 }
-    | { readonly kind: 'stitch-chorus'; readonly rangeStart: number; readonly rangeEnd: number }
-    | { readonly kind: 'stitch-full'; readonly scope: 'follow' };
-}
-
-function computeInlineStitchCta(
-  question: BlindPlayQuestion,
-  phraseMastery: Readonly<Record<string, 0 | 1>>,
-): BlindStitchCta | null {
-  if (question.barsPerPhrase === undefined || question.totalPhrases <= 1) {
-    return null;
-  }
-  const masteredIndices = Object.entries(phraseMastery)
-    .filter(([, v]) => v === 1)
-    .map(([k]) => Number(k))
-    .filter((n) => Number.isFinite(n));
-  if (question.scope === 'phrase' && question.barsPerPhrase === 2 && masteredIndices.length >= 2) {
-    const chorusSegs = question.segments.filter(
-      (s) => s.isChorusHighlight === true || s.musicalSection === 'chorus',
-    );
-    if (chorusSegs.length >= 2) {
-      const masteredChorus = chorusSegs.filter(
-        (s) => phraseMastery[String(s.phraseIndex)] === 1,
-      );
-      if (masteredChorus.length >= 2) {
-        const start = chorusSegs[0]!.phraseIndex;
-        const end = chorusSegs[chorusSegs.length - 1]!.phraseIndex;
-        return {
-          kind: 'stitch-chorus',
-          labelKey: 'blindplay.stage.stitchChorus',
-          action: { kind: 'stitch-chorus', rangeStart: start, rangeEnd: end },
-        };
-      }
-    }
-    return {
-      kind: 'stitch-4bar',
-      labelKey: 'blindplay.stage.stitch4Bar',
-      action: { kind: 'stitch-4bar', barsPerPhrase: 4 },
-    };
-  }
-  if (question.scope === 'phrase' && question.barsPerPhrase === 4 && masteredIndices.length >= 2) {
-    return {
-      kind: 'stitch-full',
-      labelKey: 'blindplay.stage.stitchFull',
-      action: { kind: 'stitch-full', scope: 'follow' },
-    };
-  }
-  return null;
 }
 
 function timingTagKey(tag: BlindTimingTag): string {
@@ -454,8 +397,8 @@ export function BlindPlayAnswer({
     midiEngine.getSnapshot,
   );
   const settings = Progress.getState().settings;
-  const tier = settings.blindTier;
-  const l3Mode = settings.blindL3ErrorMode;
+  const tier = Progress.getEffectiveBlindTier(question.pieceId, question.pieceHands);
+  const l3Mode = Progress.getEffectiveBlindL3ErrorMode(question.pieceId);
   const errorMode = effectiveBlindErrorMode(tier, l3Mode);
   const stream = session.state.blindStream;
   const answered = session.state.answered;
@@ -640,8 +583,7 @@ export function BlindPlayAnswer({
   const handleChangeHandSize = useCallback(
     (size: HandSize) => {
       setHandSize(size);
-      setBlindHandSizePref(size);
-      (session as unknown as { setBlindHandSize?: (s: HandSize) => void }).setBlindHandSize?.(size);
+      session.setBlindHandSize(size);
       if (fingeringEngine === 'lumikey-ai') {
         const cacheKey = `${phraseKey}|${size}|lumikey-ai`;
         if (!SHARED_ENGINE_CACHE.has(cacheKey)) {
@@ -770,7 +712,7 @@ export function BlindPlayAnswer({
       return;
     }
     let rafId = 0;
-    let lastActive: number | null = undefined as unknown as number | null;
+    let lastActive: number | null | undefined = undefined;
     let lastWinStartedAt = question.getPlayWindow()?.startedAtPerfMs ?? 0;
     const setIfChanged = (next: number | null): void => {
       if (next !== lastActive) {
@@ -912,13 +854,14 @@ export function BlindPlayAnswer({
   sessionRef.current = session;
   const handleKeyInputRef = useRef(handleKeyInput);
   handleKeyInputRef.current = handleKeyInput;
+  const effectiveAutoRamp = pieceRecord.autoRamp;
   const liveCtxRef = useRef({
     tier,
     scope: question.scope,
     pieceHands: question.pieceHands,
     handFocus: question.handFocus,
     tempoScale: question.tempoScale,
-    autoRamp: question.autoRamp,
+    autoRamp: effectiveAutoRamp,
     t,
     showToast,
   });
@@ -928,7 +871,7 @@ export function BlindPlayAnswer({
     pieceHands: question.pieceHands,
     handFocus: question.handFocus,
     tempoScale: question.tempoScale,
-    autoRamp: question.autoRamp,
+    autoRamp: effectiveAutoRamp,
     t,
     showToast,
   };
@@ -1112,9 +1055,7 @@ export function BlindPlayAnswer({
     : (question.segments.find((s) => s.phraseIndex === question.phraseIndex) ??
         question.segments[0] ??
         null);
-  const activeSegmentBarOffsetMs = (
-    activeSegmentMeta as unknown as { barOffsetMs?: number } | null
-  )?.barOffsetMs;
+  const activeSegmentBarOffsetMs = activeSegmentMeta?.barOffsetMs;
   const effectiveFirstDownbeatOffsetMs =
     activeSegmentBarOffsetMs ?? question.firstDownbeatOffsetMs;
 
@@ -1215,11 +1156,7 @@ export function BlindPlayAnswer({
 
   const cursorStep = stream?.cursor ?? 0;
   const cursorMistakes = stream?.mistakesByStep[cursorStep]?.length ?? 0;
-  const rawConsecutiveMisses = (
-    stream as unknown as { consecutiveMissesOnStep?: number } | null
-  )?.consecutiveMissesOnStep;
-  const consecutiveMisses =
-    typeof rawConsecutiveMisses === 'number' ? rawConsecutiveMisses : cursorMistakes;
+  const consecutiveMisses = stream?.consecutiveMissesOnStep ?? cursorMistakes;
   const isSegmentStartStep = cursorStep === visibleStartStep;
   const isEarRescueTier = tier === 'anchor' || tier === 'blind';
   const rescueRevealTarget =
@@ -1388,9 +1325,9 @@ export function BlindPlayAnswer({
       if (rawTokens.length >= 2) {
         list.length = 0;
         for (const token of rawTokens) {
-          const shifted = transposeRawChordSymbol(token, question.transposeSemitones);
-          if (list[list.length - 1] !== shifted) {
-            list.push(shifted);
+          // shortChords 已由 core 按当前移调偏移转换完毕，直接去重使用避免二次移调
+          if (list[list.length - 1] !== token) {
+            list.push(token);
           }
         }
       }
@@ -2134,32 +2071,22 @@ export function BlindPlayAnswer({
                 onChange={(e) => {
                   const raw = e.target.value;
                   if (raw === 'toggle-ramp') {
-                    const setAutoRamp = (
-                      session as unknown as { setBlindAutoRamp?: (enabled: boolean) => void }
-                    ).setBlindAutoRamp;
-                    if (setAutoRamp !== undefined) {
-                      setAutoRamp(!question.autoRamp);
-                    } else {
-                      session.setBlindTempo(
-                        question.tempoScale as Progress.BlindTempoScale,
-                        !question.autoRamp,
-                      );
-                    }
+                    session.setBlindAutoRamp(!effectiveAutoRamp);
                   } else {
                     session.setBlindTempo(
                       Number(raw) as Progress.BlindTempoScale,
-                      question.autoRamp,
+                      effectiveAutoRamp,
                     );
                   }
                 }}
               >
                 {TEMPO_OPTIONS.map((spd) => (
                   <option key={spd} value={String(spd)}>
-                    {question.autoRamp ? `⚡${spd}×` : `${spd}×`}
+                    {effectiveAutoRamp ? `⚡${spd}×` : `${spd}×`}
                   </option>
                 ))}
                 <option value="toggle-ramp">
-                  {question.autoRamp ? t('blindplay.tempoRampOn') : t('blindplay.tempoRampOff')}
+                  {effectiveAutoRamp ? t('blindplay.tempoRampOn') : t('blindplay.tempoRampOff')}
                 </option>
               </select>
             </div>
@@ -2799,6 +2726,7 @@ export function BlindPlayFeedback({
         })
         .map((seg) => seg.phraseIndex)
     : [];
+  const fbTier = Progress.getEffectiveBlindTier(question.pieceId, question.pieceHands);
   const fbStages = stagesForBlindQuestion({
     pieceHands: question.pieceHands,
     hasTexture: question.textureMode !== undefined,
@@ -2811,7 +2739,7 @@ export function BlindPlayFeedback({
       ...(question.textureMode !== undefined ? { textureMode: question.textureMode } : {}),
       handFocus: question.handFocus,
       tempoScale: question.tempoScale,
-      tier: settings.blindTier,
+      tier: fbTier,
     },
     fbStages,
   );
@@ -2825,9 +2753,16 @@ export function BlindPlayFeedback({
     fbActiveStage !== null &&
     summary.firstTryAccuracyPct >= fbActiveStage.passAccuracyPct &&
     fbNextStage !== null;
-  const stitchCta =
+  const stitchAction =
     summary.firstTryAccuracyPct >= 85
-      ? computeInlineStitchCta(question, pieceRecord.phraseMastery)
+      ? computeStitchNextAction({
+          scope: question.scope,
+          ...(question.barsPerPhrase !== undefined ? { barsPerPhrase: question.barsPerPhrase } : {}),
+          phraseIndex: question.phraseIndex,
+          segments: question.segments,
+          phraseMastery: pieceRecord.phraseMastery,
+          phraseRange: question.phraseRange,
+        })
       : null;
 
   const hearPhraseBadge = formatKeyLabel(
@@ -2974,32 +2909,13 @@ export function BlindPlayFeedback({
             {t('blindplay.stage.advanceCta', { name: t(fbNextStage.shortLabelKey) })}
           </button>
         ) : null}
-        {stitchCta !== null ? (
+        {stitchAction !== null ? (
           <button
             type="button"
             className="btn small blind-stitch-cta-btn"
-            onClick={() => {
-              const applyStitch = (
-                session as unknown as {
-                  applyBlindStitchAction?: (action: BlindStitchCta['action']) => void;
-                }
-              ).applyBlindStitchAction;
-              if (applyStitch !== undefined) {
-                applyStitch(stitchCta.action);
-              } else if (stitchCta.action.kind === 'stitch-4bar') {
-                session.setBlindBarsPerPhrase(4);
-              } else if (stitchCta.action.kind === 'stitch-chorus') {
-                session.setBlindPhraseRange(
-                  stitchCta.action.rangeStart,
-                  stitchCta.action.rangeEnd,
-                );
-                session.setBlindScope('follow');
-              } else {
-                session.setBlindScope('follow');
-              }
-            }}
+            onClick={() => session.applyBlindStitchAction(stitchAction)}
           >
-            🔗 {t(stitchCta.labelKey)}
+            🔗 {t(stitchAction.labelKey)}
           </button>
         ) : null}
         {isFullStream ? (
