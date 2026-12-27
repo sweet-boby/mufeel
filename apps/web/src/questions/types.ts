@@ -16,8 +16,11 @@ import type {
   ChordTransitionDrillPlan,
   ChordTransitionPresetId,
   ChordVoicingStyle,
+  CoreFingeringEngineId,
   DrillSpec,
   Exercise,
+  FingeringEngineId,
+  HandSize,
   HarmonizeExercise,
   HarmonizeGradeSummary,
   Judgment,
@@ -146,10 +149,7 @@ export interface BlindStepTiming {
 
 export type BlindPracticeScope = 'phrase' | 'follow' | 'full';
 
-// TODO-MERGE: import HandSize, CoreFingeringEngineId, FingeringEngineId directly from '@yuegan/core'
-export type HandSize = 'small' | 'medium' | 'large';
-export type CoreFingeringEngineId = 'classic-v2' | 'ergonomic-v3';
-export type FingeringEngineId = CoreFingeringEngineId | 'ackit-beam' | 'lumikey-ai';
+export type { CoreFingeringEngineId, FingeringEngineId, HandSize };
 
 export interface BlindPhraseRange {
   readonly start: number;

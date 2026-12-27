@@ -256,7 +256,8 @@ export function FingeringCompareDrawer({
             }
 
             const diff = cardDiffs[id];
-            const diffPct = diff !== undefined ? Math.max(0, 100 - diff.agreementPct) : 0;
+            const diffPct =
+              diff !== undefined ? Math.round(Math.max(0, 100 - diff.agreementPct) * 10) / 10 : 0;
             const diffLabel =
               id === baselineEngine
                 ? t('blindplay.fingering.diffBaseline')

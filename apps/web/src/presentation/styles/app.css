@@ -49,8 +49,8 @@
   z-index: 60;
   display: flex;
   justify-content: flex-end;
-  background: rgba(5, 8, 15, 0.42);
-  backdrop-filter: blur(2px);
+  background: rgba(5, 8, 15, 0.16);
+  backdrop-filter: none;
   animation: fcdFadeIn 0.16s ease-out;
 }
 

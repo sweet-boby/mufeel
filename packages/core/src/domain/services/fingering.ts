@@ -1723,6 +1723,9 @@ const LH_CHORD_COMBOS: Readonly<Record<number, readonly (readonly Finger[])[]>> 
 };
 
 function scaledChordPairRule(a: Finger, b: Finger, handSize: HandSize): ChordPairSpanRule {
+  if (a === b) {
+    return { minComf: 0, ideal: 0, maxComf: 0, maxSpan: 0, stiff: 1 };
+  }
   const lo = Math.min(a, b);
   const hi = Math.max(a, b);
   const base = CHORD_PAIR_SPAN[`${lo}-${hi}`]!;
@@ -1752,11 +1755,10 @@ export function isChordComboAnatomicallyValid(
   const m = pitches.length;
   if (combo.length !== m) return false;
   for (let i = 0; i < m; i += 1) {
-    if (i > 0 && hand !== undefined) {
-      if (hand === 'R' && combo[i]! <= combo[i - 1]!) return false;
-      if (hand === 'L' && combo[i]! >= combo[i - 1]!) return false;
-    }
     for (let j = i + 1; j < m; j += 1) {
+      if (combo[i] === combo[j]) return false;
+      if (hand === 'R' && combo[i]! >= combo[j]!) return false;
+      if (hand === 'L' && combo[i]! <= combo[j]!) return false;
       const dp = Math.abs(pitches[j]! - pitches[i]!);
       const rule = scaledChordPairRule(combo[i]!, combo[j]!, handSize);
       if (dp > rule.maxSpan) return false;
@@ -2137,12 +2139,15 @@ export function retagBlindStepsWithFingers(
 
         const leadIdx = hand === 'R' ? resolved.length - 1 : 0;
         const outerSpan = resolved[resolved.length - 1]!.midi - resolved[0]!.midi;
-        const outerRule = scaledChordPairRule(
-          resolved[0]!.finger,
-          resolved[resolved.length - 1]!.finger,
-          handSize,
-        );
-        const chordStretched = outerSpan > outerRule.maxComf;
+        const outerRule =
+          resolved.length >= 2 && resolved[0]!.finger !== resolved[resolved.length - 1]!.finger
+            ? scaledChordPairRule(
+                resolved[0]!.finger,
+                resolved[resolved.length - 1]!.finger,
+                handSize,
+              )
+            : null;
+        const chordStretched = outerRule !== null && outerSpan > outerRule.maxComf;
         resolved = resolved.map((n, idx) => {
           const g =
             idx === leadIdx

@@ -4,6 +4,7 @@ import {
   compareFingeringSteps,
   evaluateFingeringMetrics,
   getScaledPairSpan,
+  isChordComboAnatomicallyValid,
   keyPhysicalPosCm,
   physicalKeyDistanceCm,
   planFullSong,
@@ -238,6 +239,49 @@ describe('fingering: retagBlindStepsWithFingers 自动修复与手势重算', ()
     const repaired = retagBlindStepsWithFingers(stretchSmall, [], 'small');
     expect(repaired.repairedCount).toBe(1);
     expect(evaluateFingeringMetrics(repaired.steps, 'small').anatomicalViolations).toBe(0);
+  });
+
+  it('重复指号（如 Lumikey AI 预测 [1, 1, 3]）与极端 15 半音跨度绝不抛错并自动修复', () => {
+    expect(isChordComboAnatomicallyValid([63, 66, 71], [1, 1, 3], 'medium', 'R')).toBe(false);
+
+    // 复现 POP909 #516 step 9：AI 对三音和弦预测重复指号 [1, 1, 3]
+    const dupInput: readonly BlindStep[] = [
+      {
+        notes: [
+          { midi: 63, hand: 'R', finger: 1, gesture: 'black' },
+          { midi: 66, hand: 'R', finger: 3, gesture: 'black' },
+          { midi: 71, hand: 'R', finger: 5, gesture: 'home' },
+        ],
+      },
+    ];
+    const dupFixed = retagBlindStepsWithFingers(
+      dupInput,
+      [
+        { stepIndex: 0, hand: 'R', midi: 63, finger: 1 },
+        { stepIndex: 0, hand: 'R', midi: 66, finger: 1 },
+        { stepIndex: 0, hand: 'R', midi: 71, finger: 3 },
+      ],
+      'medium',
+    );
+    expect(dupFixed.repairedCount).toBe(1);
+    const fixedFingers = dupFixed.steps[0]!.notes.map((n) => n.finger);
+    expect(new Set(fixedFingers).size).toBe(3);
+    expect(fixedFingers[0]!).toBeLessThan(fixedFingers[1]!);
+    expect(fixedFingers[1]!).toBeLessThan(fixedFingers[2]!);
+    expect(evaluateFingeringMetrics(dupFixed.steps, 'medium').anatomicalViolations).toBe(0);
+
+    // 极端 15 半音双音和弦（small 手型下超限）：不得抛出异常
+    const extremeInput: readonly BlindStep[] = [
+      {
+        notes: [
+          { midi: 60, hand: 'R', finger: 1, gesture: 'home' },
+          { midi: 75, hand: 'R', finger: 5, gesture: 'stretch' },
+        ],
+      },
+    ];
+    const extremeFixed = retagBlindStepsWithFingers(extremeInput, [], 'small');
+    expect(extremeFixed.repairedCount).toBeGreaterThanOrEqual(1);
+    expect(evaluateFingeringMetrics(extremeFixed.steps, 'small').anatomicalViolations).toBe(0);
   });
 });
 

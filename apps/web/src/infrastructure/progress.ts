@@ -14,12 +14,13 @@ import type {
   BlindErrorMode,
   BlindGuidanceTier,
   BlindHandFocus,
+  FingeringEngineId,
+  HandSize,
   RepertoireBarsPerPhrase,
   RepertoireTextureMode,
 } from '@yuegan/core';
 import type { Lang } from '../i18n/types';
 import { DEFAULT_LANG, isLang } from '../i18n/languages';
-import type { FingeringEngineId, HandSize } from './fingering/external-engines';
 
 const KEY = 'yuegan.progress.v1';
 

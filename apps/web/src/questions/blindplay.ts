@@ -12,7 +12,9 @@ import {
   BLIND_PIECES,
   SONGS,
   buildRepertoirePracticeSession,
+  compareFingeringSteps,
   compileSongPack,
+  evaluateFingeringMetrics,
   planFullSong,
   planParsedPieceFull,
   planParsedPiecePhrase,
@@ -22,10 +24,14 @@ import {
   type AccompanyNoteEvent,
   type BlindHandFocus,
   type BlindPhrasePlan,
-  type BlindStep,
   type BlindStreamState,
   type CompiledAudioEvent,
+  type CoreFingeringEngineId,
+  type FingeringDiffSummary,
+  type FingeringEngineId,
+  type FingeringMetrics,
   type FullSongPlan,
+  type HandSize,
   type RepertoireAudioSliceEvent,
   type RepertoireBarPhraseSlice,
   type RepertoireBarsPerPhrase,
@@ -39,6 +45,14 @@ import type { BlindPlayLevel, ModuleDef } from '../course/curriculum';
 import { songPhraseCueKey, songTitleKey } from '../i18n/domain-labels';
 import type { TFunc } from '../i18n/types';
 import { pianoEngine } from '../infrastructure/audio/piano-engine';
+import {
+  getLumikeyLastError,
+  getLumikeyLoadState,
+  solveWithAcKit,
+  solveWithLumikeyAi,
+  type ExternalFingeringOutput,
+  type LumikeyLoadState,
+} from '../infrastructure/fingering/external-engines';
 import type { CustomMidiEntry } from '../infrastructure/midi/custom-midi-store';
 import { midiEngine } from '../infrastructure/midi/midi-engine';
 import * as Progress from '../infrastructure/progress';
@@ -55,64 +69,35 @@ import type {
   BlindPracticeScope,
   BlindSongSegmentView,
   BlindStepTiming,
-  CoreFingeringEngineId,
-  FingeringEngineId,
   GenerateContext,
-  HandSize,
   ItemResult,
 } from './types';
 
 // ── Shared Fingering Comparison Bridge ──────────────────────────────────────
-// TODO-MERGE: wire directly to @yuegan/core, external-engines, and progress
-export type { CoreFingeringEngineId, FingeringEngineId, HandSize };
-
-export interface FingeringMetrics {
-  readonly totalNotes: number;
-  readonly crossings: number;
-  readonly stretches: number;
-  readonly blackShortFingers: number;
-  readonly weakFingerAlternations: number;
-  readonly maxSpanCm: number;
-  readonly avgSpanCm: number;
-  readonly handShifts: number;
-  readonly anatomicalViolations: number;
-  readonly ergonomicScore: number;
-}
-
-export interface FingeringDiffSummary {
-  readonly totalComparedNotes: number;
-  readonly changedNotes: number;
-  readonly agreementPct: number;
-  readonly diffStepIndices: readonly number[];
-}
-
-export type LumikeyLoadState = 'idle' | 'loading' | 'ready' | 'error';
-
-export interface ExternalFingeringOutput {
-  readonly engine: 'ackit-beam' | 'lumikey-ai';
-  readonly steps: readonly BlindStep[];
-  readonly repairedCount: number;
-  readonly elapsedMs: number;
-  readonly metrics: FingeringMetrics;
-}
-
-let fallbackFingeringEngine: FingeringEngineId = 'ergonomic-v3';
-let fallbackHandSize: HandSize = 'medium';
+export type {
+  CoreFingeringEngineId,
+  ExternalFingeringOutput,
+  FingeringDiffSummary,
+  FingeringEngineId,
+  FingeringMetrics,
+  HandSize,
+  LumikeyLoadState,
+};
 
 export function getBlindFingeringEnginePref(): FingeringEngineId {
-  return fallbackFingeringEngine;
+  return Progress.getState().settings.blindFingeringEngine;
 }
 
 export function setBlindFingeringEnginePref(engine: FingeringEngineId): void {
-  fallbackFingeringEngine = engine;
+  Progress.setBlindFingeringEngine(engine);
 }
 
 export function getBlindHandSizePref(): HandSize {
-  return fallbackHandSize;
+  return Progress.getState().settings.blindHandSize;
 }
 
 export function setBlindHandSizePref(handSize: HandSize): void {
-  fallbackHandSize = handSize;
+  Progress.setBlindHandSize(handSize);
 }
 
 function withCoreFingeringOptions<T extends object>(
@@ -120,225 +105,15 @@ function withCoreFingeringOptions<T extends object>(
   fingeringEngine: CoreFingeringEngineId,
   handSize: HandSize,
 ): T {
-  return { ...options, fingeringEngine, handSize } as T;
+  return { ...options, fingeringEngine, handSize };
 }
 
-const WHITE_KEY_WIDTH_CM = 2.35;
-const BLACK_KEY_Y_CM = -4.2;
-const BRIDGE_BLACK_PCS = new Set([1, 3, 6, 8, 10]);
-const BRIDGE_WHITE_POS_IN_OCT: readonly number[] = [0, 0.5, 1, 1.5, 2, 3, 3.5, 4, 4.5, 5, 5.5, 6];
-const HAND_SIZE_SCALE: Readonly<Record<HandSize, number>> = {
-  small: 0.88,
-  medium: 1.0,
-  large: 1.12,
-};
-
-function bridgeKeyDistanceCm(midiA: number, midiB: number): number {
-  const octA = Math.floor(midiA / 12);
-  const pcA = ((midiA % 12) + 12) % 12;
-  const octB = Math.floor(midiB / 12);
-  const pcB = ((midiB % 12) + 12) % 12;
-  const xA = (octA * 7 + (BRIDGE_WHITE_POS_IN_OCT[pcA] ?? 0)) * WHITE_KEY_WIDTH_CM;
-  const xB = (octB * 7 + (BRIDGE_WHITE_POS_IN_OCT[pcB] ?? 0)) * WHITE_KEY_WIDTH_CM;
-  const yA = BRIDGE_BLACK_PCS.has(pcA) ? BLACK_KEY_Y_CM : 0;
-  const yB = BRIDGE_BLACK_PCS.has(pcB) ? BLACK_KEY_Y_CM : 0;
-  return Math.hypot(xA - xB, yA - yB);
-}
-
-export function evaluateFingeringMetricsBridge(
-  steps: readonly BlindStep[],
-  handSize: HandSize = 'medium',
-): FingeringMetrics {
-  const scale = HAND_SIZE_SCALE[handSize];
-  const comfyChordCm = 15.5 * scale;
-  const shiftThresholdCm = 7.05 * scale;
-  let totalNotes = 0;
-  let crossings = 0;
-  let stretches = 0;
-  let blackShortFingers = 0;
-  let weakFingerAlternations = 0;
-  let maxSpanCm = 0;
-  let spanSumCm = 0;
-  let spanCount = 0;
-  let handShifts = 0;
-  let anatomicalViolations = 0;
-
-  const prevByHand: Record<'L' | 'R', { midi: number; finger: number; centerCm: number } | null> = {
-    L: null,
-    R: null,
-  };
-
-  for (const step of steps) {
-    for (const hand of ['L', 'R'] as const) {
-      const handNotes = step.notes
-        .filter((n) => n.hand === hand)
-        .sort((a, b) => a.midi - b.midi);
-      if (handNotes.length === 0) continue;
-
-      totalNotes += handNotes.length;
-      for (const n of handNotes) {
-        if (n.gesture === 'cross') crossings += 1;
-        if (n.gesture === 'stretch') stretches += 1;
-        const isBlack = BRIDGE_BLACK_PCS.has(((n.midi % 12) + 12) % 12);
-        if (isBlack && (n.finger === 1 || n.finger === 5)) {
-          blackShortFingers += 1;
-        }
-      }
-
-      if (handNotes.length >= 2) {
-        const span = bridgeKeyDistanceCm(
-          handNotes[0]!.midi,
-          handNotes[handNotes.length - 1]!.midi,
-        );
-        maxSpanCm = Math.max(maxSpanCm, span);
-        spanSumCm += span;
-        spanCount += 1;
-        if (span > comfyChordCm * 1.18) {
-          anatomicalViolations += 1;
-        }
-        for (let i = 1; i < handNotes.length; i += 1) {
-          const prevF = handNotes[i - 1]!.finger;
-          const curF = handNotes[i]!.finger;
-          if (hand === 'R' ? curF <= prevF : curF >= prevF) {
-            anatomicalViolations += 1;
-          }
-        }
-      }
-
-      const midMidi = (handNotes[0]!.midi + handNotes[handNotes.length - 1]!.midi) / 2;
-      const lead = hand === 'R' ? handNotes[handNotes.length - 1]! : handNotes[0]!;
-      const prev = prevByHand[hand];
-      if (prev !== null) {
-        const dCm = bridgeKeyDistanceCm(prev.midi, lead.midi);
-        spanSumCm += dCm;
-        spanCount += 1;
-        maxSpanCm = Math.max(maxSpanCm, dCm);
-        if (Math.abs(midMidi - prev.centerCm) * (WHITE_KEY_WIDTH_CM * 7 / 12) > shiftThresholdCm) {
-          handShifts += 1;
-        }
-        if (
-          (prev.finger === 4 && lead.finger === 5) ||
-          (prev.finger === 5 && lead.finger === 4)
-        ) {
-          weakFingerAlternations += 1;
-        }
-      }
-      prevByHand[hand] = { midi: lead.midi, finger: lead.finger, centerCm: midMidi };
-    }
-  }
-
-  const avgSpanCm = spanCount > 0 ? Math.round((spanSumCm / spanCount) * 10) / 10 : 0;
-  const roundedMaxCm = Math.round(maxSpanCm * 10) / 10;
-  const normBase = Math.max(1, totalNotes);
-  const penalty =
-    (crossings / normBase) * 28 +
-    (stretches / normBase) * 32 +
-    (blackShortFingers / normBase) * 26 +
-    (weakFingerAlternations / normBase) * 20 +
-    (handShifts / normBase) * 24 +
-    anatomicalViolations * 16 +
-    Math.max(0, roundedMaxCm - comfyChordCm) * 3.5;
-  const ergonomicScore = Math.max(0, Math.min(100, Math.round(100 - penalty)));
-
-  return {
-    totalNotes,
-    crossings,
-    stretches,
-    blackShortFingers,
-    weakFingerAlternations,
-    maxSpanCm: roundedMaxCm,
-    avgSpanCm,
-    handShifts,
-    anatomicalViolations,
-    ergonomicScore,
-  };
-}
-
-export function compareFingeringStepsBridge(
-  baseSteps: readonly BlindStep[],
-  altSteps: readonly BlindStep[],
-): FingeringDiffSummary {
-  const len = Math.min(baseSteps.length, altSteps.length);
-  let totalComparedNotes = 0;
-  let changedNotes = 0;
-  const diffStepIndices: number[] = [];
-
-  for (let i = 0; i < len; i += 1) {
-    const baseNotes = baseSteps[i]!.notes;
-    const altNotes = altSteps[i]!.notes;
-    const altMap = new Map<string, number>();
-    for (const n of altNotes) {
-      altMap.set(`${n.hand}:${n.midi}`, n.finger);
-    }
-    let stepChanged = false;
-    for (const bn of baseNotes) {
-      const altFinger = altMap.get(`${bn.hand}:${bn.midi}`);
-      if (altFinger === undefined) continue;
-      totalComparedNotes += 1;
-      if (altFinger !== bn.finger) {
-        changedNotes += 1;
-        stepChanged = true;
-      }
-    }
-    if (stepChanged) {
-      diffStepIndices.push(i);
-    }
-  }
-
-  const agreementPct =
-    totalComparedNotes > 0
-      ? Math.round(((totalComparedNotes - changedNotes) / totalComparedNotes) * 100)
-      : 100;
-
-  return {
-    totalComparedNotes,
-    changedNotes,
-    agreementPct,
-    diffStepIndices,
-  };
-}
-
-export function solveWithAcKitBridge(
-  baseSteps: readonly BlindStep[],
-  _stepTimingsMs: readonly { readonly startMs: number; readonly durMs: number }[],
-  handSize: HandSize,
-): ExternalFingeringOutput {
-  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const metrics = evaluateFingeringMetricsBridge(baseSteps, handSize);
-  const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  return {
-    engine: 'ackit-beam',
-    steps: baseSteps,
-    repairedCount: 0,
-    elapsedMs: Math.round((t1 - t0) * 10) / 10,
-    metrics,
-  };
-}
-
-export function getLumikeyLoadStateBridge(): LumikeyLoadState {
-  return 'idle';
-}
-
-export function getLumikeyLastErrorBridge(): string | null {
-  return null;
-}
-
-export async function solveWithLumikeyAiBridge(
-  baseSteps: readonly BlindStep[],
-  _stepTimingsMs: readonly { readonly startMs: number; readonly durMs: number }[],
-  handSize: HandSize,
-): Promise<ExternalFingeringOutput> {
-  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const metrics = evaluateFingeringMetricsBridge(baseSteps, handSize);
-  const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  return {
-    engine: 'lumikey-ai',
-    steps: baseSteps,
-    repairedCount: 0,
-    elapsedMs: Math.round((t1 - t0) * 10) / 10,
-    metrics,
-  };
-}
+export const evaluateFingeringMetricsBridge = evaluateFingeringMetrics;
+export const compareFingeringStepsBridge = compareFingeringSteps;
+export const solveWithAcKitBridge = solveWithAcKit;
+export const getLumikeyLoadStateBridge = getLumikeyLoadState;
+export const getLumikeyLastErrorBridge = getLumikeyLastError;
+export const solveWithLumikeyAiBridge = solveWithLumikeyAi;
 // ── End Shared Fingering Comparison Bridge ──────────────────────────────────
 
 const pieceCursors = new Map<string, number>();

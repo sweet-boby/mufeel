@@ -3,3 +3,5 @@ packages:
   - packages/core
   # Web 应用装配层：React 界面 + Tone.js 钢琴适配器 + localStorage 仓储。
   - apps/web
+allowBuilds:
+  protobufjs: false
