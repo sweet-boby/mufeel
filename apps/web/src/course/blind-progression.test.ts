@@ -25,6 +25,25 @@ describe('blind-progression', () => {
       tempoScale: 1,
       tier: 'guided',
     });
+    // 前四阶保持同一套简版单音按键（1 右手 + 2 左手 === 3 双手），绝不中途突然冒出多音和弦
+    expect(popBoth.slice(0, 4).map((s) => s.params.textureMode)).toEqual([
+      'melody',
+      'melody',
+      'melody',
+      'melody',
+    ]);
+    // 第五阶升级到和弦丰富版时主动降回 0.75× 并重开引导
+    expect(popBoth[4]?.params).toEqual({
+      scope: 'phrase',
+      barsPerPhrase: 2,
+      textureMode: 'chords',
+      handFocus: 'both',
+      tempoScale: 0.75,
+      tier: 'guided',
+    });
+    // 第六阶完整盲弹
+    expect(popBoth[5]?.params.textureMode).toBe('full');
+    expect(popBoth[5]?.params.tier).toBe('blind');
 
     const tradBoth = stagesForBlindQuestion({ pieceHands: 'both', hasTexture: false, hasBars: false });
     expect(tradBoth.map((s) => s.order)).toEqual([1, 2, 3, 4, 5]);

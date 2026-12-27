@@ -2980,26 +2980,12 @@ function extractStepsForBarWindow(
     );
   }
 
+  // 统一计算简版单音模式下的双手骨架（保证 Stage 1 右手 + Stage 2 左手 === Stage 3 双手，绝不突然换键）
   const rhEvents = rhClusters.map((cl) => ({
     rawStartSec: cl.startSec,
     rawDurSec: cl.topNote.rawDurSec,
     midi: clampPianoMidi(cl.topNote.midi + transposeSemitones),
   }));
-
-  if (handFocus === 'rh') {
-    if (rhEvents.length === 0) return null;
-    return {
-      sectionRole,
-      ...(leadSourceRole === undefined ? {} : { leadSourceRole }),
-      steps: rhEvents.map((ev) => ({
-        rawStartSec: ev.rawStartSec,
-        rawDurSec: ev.rawDurSec,
-        rhRawDurSec: ev.rawDurSec,
-        lhMidis: [],
-        rhMidis: [ev.midi],
-      })),
-    };
-  }
 
   const accompPool =
     pianoNotes.length > 0
@@ -3008,36 +2994,6 @@ function extractStepsForBarWindow(
         ? otherNotes
         : bridgeNotes;
   const lowBassPool = accompPool.filter((n) => n.midi < 60);
-
-  if (handFocus === 'lh') {
-    const lhSourcePool =
-      lowBassPool.length > 0
-        ? lowBassPool
-        : accompPool.length > 0
-          ? accompPool.filter((n) => n.midi < 72)
-          : melodyNotes.filter((n) => n.midi < 65);
-    const bassClusters = selectBeatAnchoredBassClusters(
-      clusterSimultaneousNotes(lhSourcePool.length > 0 ? lhSourcePool : groupNotes),
-      win.startSec,
-      win.endSec,
-      win.barCount,
-      6,
-    );
-    if (bassClusters.length === 0) return null;
-    return {
-      sectionRole,
-      ...(leadSourceRole === undefined ? {} : { leadSourceRole }),
-      steps: bassClusters.map((cl) => ({
-        rawStartSec: cl.startSec,
-        rawDurSec: cl.bottomNote.rawDurSec,
-        lhRawDurSec: cl.bottomNote.rawDurSec,
-        lhMidis: [clampPianoMidi(cl.bottomNote.midi + transposeSemitones)],
-        rhMidis: [],
-      })),
-    };
-  }
-
-  // handFocus === 'both' + textureMode === 'melody'：右手单音主旋律 + 左手结构根音
   const bassCandidatePool =
     lowBassPool.length > 0 ? lowBassPool : accompPool.filter((n) => n.midi < 64);
   const bassClusters = selectBeatAnchoredBassClusters(
@@ -3048,12 +3004,156 @@ function extractStepsForBarWindow(
     5,
   );
 
+  const combined: ExtractedRawStep[] = [];
   if (rhEvents.length === 0) {
-    if (bassClusters.length === 0) return null;
+    for (const cl of bassClusters) {
+      combined.push({
+        rawStartSec: cl.startSec,
+        rawDurSec: cl.bottomNote.rawDurSec,
+        lhRawDurSec: cl.bottomNote.rawDurSec,
+        lhMidis: [clampPianoMidi(cl.bottomNote.midi + transposeSemitones)],
+        rhMidis: [],
+      });
+    }
+  } else {
+    const pairedBassByRhIdx = new Map<number, { midi: number; durSec: number }>();
+    const usedBassIndices = new Set<number>();
+
+    for (let bIdx = 0; bIdx < bassClusters.length; bIdx += 1) {
+      const bCl = bassClusters[bIdx]!;
+      const lhMidi = clampPianoMidi(bCl.bottomNote.midi + transposeSemitones);
+      let bestRhIdx = -1;
+      let bestDt = Infinity;
+      for (let rIdx = 0; rIdx < rhEvents.length; rIdx += 1) {
+        const rhEv = rhEvents[rIdx]!;
+        const dt = Math.abs(bCl.startSec - rhEv.rawStartSec);
+        if (dt <= 0.065 && lhMidi <= rhEv.midi - 2 && dt < bestDt) {
+          bestDt = dt;
+          bestRhIdx = rIdx;
+        }
+      }
+      if (bestRhIdx >= 0) {
+        const existing = pairedBassByRhIdx.get(bestRhIdx);
+        if (existing === undefined || lhMidi < existing.midi) {
+          pairedBassByRhIdx.set(bestRhIdx, {
+            midi: lhMidi,
+            durSec: bCl.bottomNote.rawDurSec,
+          });
+        }
+        usedBassIndices.add(bIdx);
+      }
+    }
+
+    for (let rIdx = 0; rIdx < rhEvents.length; rIdx += 1) {
+      const rhEv = rhEvents[rIdx]!;
+      const paired = pairedBassByRhIdx.get(rIdx);
+      if (paired !== undefined) {
+        combined.push({
+          rawStartSec: rhEv.rawStartSec,
+          rawDurSec: rhEv.rawDurSec,
+          lhRawDurSec: paired.durSec,
+          rhRawDurSec: rhEv.rawDurSec,
+          lhMidis: [paired.midi],
+          rhMidis: [rhEv.midi],
+        });
+      } else {
+        combined.push({
+          rawStartSec: rhEv.rawStartSec,
+          rawDurSec: rhEv.rawDurSec,
+          rhRawDurSec: rhEv.rawDurSec,
+          lhMidis: [],
+          rhMidis: [rhEv.midi],
+        });
+      }
+    }
+
+    for (let bIdx = 0; bIdx < bassClusters.length; bIdx += 1) {
+      if (usedBassIndices.has(bIdx)) continue;
+      const bCl = bassClusters[bIdx]!;
+      if (bCl.bottomNote.midi >= 60) continue;
+      const lhMidi = clampPianoMidi(bCl.bottomNote.midi + transposeSemitones);
+      let tooCloseOrCrossed = false;
+      for (const rhEv of rhEvents) {
+        const dt = Math.abs(bCl.startSec - rhEv.rawStartSec);
+        if (dt < 0.14 || (dt < 0.6 && lhMidi > rhEv.midi - 2)) {
+          tooCloseOrCrossed = true;
+          break;
+        }
+      }
+      if (!tooCloseOrCrossed) {
+        combined.push({
+          rawStartSec: bCl.startSec,
+          rawDurSec: bCl.bottomNote.rawDurSec,
+          lhRawDurSec: bCl.bottomNote.rawDurSec,
+          lhMidis: [lhMidi],
+          rhMidis: [],
+        });
+      }
+    }
+
+    combined.sort((a, b) => a.rawStartSec - b.rawStartSec);
+  }
+
+  if (handFocus === 'rh') {
+    const rhSteps: ExtractedRawStep[] = combined
+      .filter((s) => s.rhMidis.length > 0)
+      .map((s) => {
+        const dur = s.rhRawDurSec ?? s.rawDurSec;
+        return {
+          rawStartSec: s.rawStartSec,
+          rawDurSec: dur,
+          rhRawDurSec: dur,
+          lhMidis: [],
+          rhMidis: s.rhMidis,
+        };
+      });
+    if (rhSteps.length === 0) return null;
     return {
       sectionRole,
       ...(leadSourceRole === undefined ? {} : { leadSourceRole }),
-      steps: bassClusters.map((cl) => ({
+      steps: rhSteps,
+    };
+  }
+
+  if (handFocus === 'lh') {
+    const projectedLh: ExtractedRawStep[] = combined
+      .filter((s) => s.lhMidis.length > 0)
+      .map((s) => {
+        const dur = s.lhRawDurSec ?? s.rawDurSec;
+        return {
+          rawStartSec: s.rawStartSec,
+          rawDurSec: dur,
+          lhRawDurSec: dur,
+          lhMidis: s.lhMidis,
+          rhMidis: [],
+        };
+      });
+    if (projectedLh.length > 0) {
+      return {
+        sectionRole,
+        ...(leadSourceRole === undefined ? {} : { leadSourceRole }),
+        steps: projectedLh,
+      };
+    }
+    // 兜底：若当前乐句低音极其稀疏（combined 未配出 LH），放宽音域以免单练左手为空
+    const lhFallbackPool =
+      lowBassPool.length > 0
+        ? lowBassPool
+        : accompPool.length > 0
+          ? accompPool.filter((n) => n.midi < 72)
+          : melodyNotes.filter((n) => n.midi < 65);
+    const fallbackClusters = selectBeatAnchoredBassClusters(
+      clusterSimultaneousNotes(lhFallbackPool.length > 0 ? lhFallbackPool : groupNotes),
+      win.startSec,
+      win.endSec,
+      win.barCount,
+      5,
+    );
+    if (fallbackClusters.length === 0) return null;
+    return {
+      sectionRole,
+      ...(leadSourceRole === undefined ? {} : { leadSourceRole }),
+      steps: fallbackClusters.map((cl) => ({
         rawStartSec: cl.startSec,
         rawDurSec: cl.bottomNote.rawDurSec,
         lhRawDurSec: cl.bottomNote.rawDurSec,
@@ -3063,83 +3163,8 @@ function extractStepsForBarWindow(
     };
   }
 
-  const pairedBassByRhIdx = new Map<number, { midi: number; durSec: number }>();
-  const usedBassIndices = new Set<number>();
-
-  for (let bIdx = 0; bIdx < bassClusters.length; bIdx += 1) {
-    const bCl = bassClusters[bIdx]!;
-    const lhMidi = clampPianoMidi(bCl.bottomNote.midi + transposeSemitones);
-    let bestRhIdx = -1;
-    let bestDt = Infinity;
-    for (let rIdx = 0; rIdx < rhEvents.length; rIdx += 1) {
-      const rhEv = rhEvents[rIdx]!;
-      const dt = Math.abs(bCl.startSec - rhEv.rawStartSec);
-      if (dt <= 0.065 && lhMidi <= rhEv.midi - 2 && dt < bestDt) {
-        bestDt = dt;
-        bestRhIdx = rIdx;
-      }
-    }
-    if (bestRhIdx >= 0) {
-      const existing = pairedBassByRhIdx.get(bestRhIdx);
-      if (existing === undefined || lhMidi < existing.midi) {
-        pairedBassByRhIdx.set(bestRhIdx, {
-          midi: lhMidi,
-          durSec: bCl.bottomNote.rawDurSec,
-        });
-      }
-      usedBassIndices.add(bIdx);
-    }
-  }
-
-  const combined: ExtractedRawStep[] = [];
-  for (let rIdx = 0; rIdx < rhEvents.length; rIdx += 1) {
-    const rhEv = rhEvents[rIdx]!;
-    const paired = pairedBassByRhIdx.get(rIdx);
-    if (paired !== undefined) {
-      combined.push({
-        rawStartSec: rhEv.rawStartSec,
-        rawDurSec: rhEv.rawDurSec,
-        lhRawDurSec: paired.durSec,
-        rhRawDurSec: rhEv.rawDurSec,
-        lhMidis: [paired.midi],
-        rhMidis: [rhEv.midi],
-      });
-    } else {
-      combined.push({
-        rawStartSec: rhEv.rawStartSec,
-        rawDurSec: rhEv.rawDurSec,
-        rhRawDurSec: rhEv.rawDurSec,
-        lhMidis: [],
-        rhMidis: [rhEv.midi],
-      });
-    }
-  }
-
-  for (let bIdx = 0; bIdx < bassClusters.length; bIdx += 1) {
-    if (usedBassIndices.has(bIdx)) continue;
-    const bCl = bassClusters[bIdx]!;
-    if (bCl.bottomNote.midi >= 60) continue;
-    const lhMidi = clampPianoMidi(bCl.bottomNote.midi + transposeSemitones);
-    let tooCloseOrCrossed = false;
-    for (const rhEv of rhEvents) {
-      const dt = Math.abs(bCl.startSec - rhEv.rawStartSec);
-      if (dt < 0.14 || (dt < 0.6 && lhMidi > rhEv.midi - 2)) {
-        tooCloseOrCrossed = true;
-        break;
-      }
-    }
-    if (!tooCloseOrCrossed) {
-      combined.push({
-        rawStartSec: bCl.startSec,
-        rawDurSec: bCl.bottomNote.rawDurSec,
-        lhRawDurSec: bCl.bottomNote.rawDurSec,
-        lhMidis: [lhMidi],
-        rhMidis: [],
-      });
-    }
-  }
-
-  combined.sort((a, b) => a.rawStartSec - b.rawStartSec);
+  // handFocus === 'both' + textureMode === 'melody'：直接返回同一套 combined（1 + 2 = 3）
+  if (combined.length === 0) return null;
   return {
     sectionRole,
     ...(leadSourceRole === undefined ? {} : { leadSourceRole }),

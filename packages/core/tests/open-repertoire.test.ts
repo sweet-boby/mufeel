@@ -1632,4 +1632,71 @@ describe('open-repertoire: 原版多轨 MIDI 无损解码与按小节切分练�
     expect(mBase236.ergonomicScore).toBeGreaterThan(40);
     expect(mErgo236.ergonomicScore).toBeGreaterThan(40);
   }, 30_000);
+
+  it('简版单音模式（melody）满足 1 + 2 = 3 严格投影不变量（#236 含第 44–45 小节副歌 & #516）', () => {
+    const handMidis = (steps: readonly { readonly notes: readonly { readonly hand: 'L' | 'R'; readonly midi: number }[] }[], hand: 'L' | 'R') =>
+      steps
+        .map((st) => st.notes.filter((n) => n.hand === hand).map((n) => n.midi))
+        .filter((arr) => arr.length > 0);
+
+    for (const song of [
+      { id: '236', title: '发如雪', artist: '周杰伦', key: 'B:maj' },
+      { id: '516', title: '晴天', artist: '周杰伦', key: 'G:maj' },
+    ]) {
+      const perf = decodeRawMidiPerformance(new Uint8Array(readFileSync(join(POP909_DIR, `${song.id}.mid`))));
+      const ann = loadPop909Annotation(song.id);
+      const sRh = buildRepertoirePracticeSession(perf, song, ann, {
+        barsPerPhrase: 2,
+        handFocus: 'rh',
+        textureMode: 'melody',
+      });
+      const sLh = buildRepertoirePracticeSession(perf, song, ann, {
+        barsPerPhrase: 2,
+        handFocus: 'lh',
+        textureMode: 'melody',
+      });
+      const sBoth = buildRepertoirePracticeSession(perf, song, ann, {
+        barsPerPhrase: 2,
+        handFocus: 'both',
+        textureMode: 'melody',
+      });
+
+      const rhByBar = new Map<string, readonly (readonly number[])[]>();
+      const lhByBar = new Map<string, readonly (readonly number[])[]>();
+      for (const sl of sRh.slices) {
+        rhByBar.set(`${sl.startBar}-${sl.endBar}`, handMidis(sRh.plan.steps.slice(sl.startStep, sl.endStep), 'R'));
+      }
+      for (const sl of sLh.slices) {
+        lhByBar.set(`${sl.startBar}-${sl.endBar}`, handMidis(sLh.plan.steps.slice(sl.startStep, sl.endStep), 'L'));
+      }
+
+      let comparedSlices = 0;
+      let checkedBar44 = false;
+      for (const sl of sBoth.slices) {
+        if (sl.musicalSection !== 'verse' && sl.musicalSection !== 'chorus') continue;
+        const barKey = `${sl.startBar}-${sl.endBar}`;
+        const bothSteps = sBoth.plan.steps.slice(sl.startStep, sl.endStep);
+        const bothRh = handMidis(bothSteps, 'R');
+        const bothLh = handMidis(bothSteps, 'L');
+        // 简版双手模式下左右手每步都应是单音，绝不突然冒出 4 音右手和弦
+        expect(bothRh.every((g) => g.length === 1)).toBe(true);
+        expect(bothLh.every((g) => g.length === 1)).toBe(true);
+        if (rhByBar.has(barKey)) {
+          expect(rhByBar.get(barKey)).toEqual(bothRh);
+        }
+        if (lhByBar.has(barKey) && bothLh.length > 0) {
+          expect(lhByBar.get(barKey)).toEqual(bothLh);
+        }
+        if (song.id === '236' && sl.startBar === 44 && sl.endBar === 45) {
+          checkedBar44 = true;
+        }
+        comparedSlices += 1;
+      }
+
+      expect(comparedSlices).toBeGreaterThan(8);
+      if (song.id === '236') {
+        expect(checkedBar44).toBe(true);
+      }
+    }
+  }, 30_000);
 });

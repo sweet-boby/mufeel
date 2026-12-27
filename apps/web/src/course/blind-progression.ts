@@ -94,7 +94,7 @@ const POP_BOTH_STAGES: readonly BlindStageDef[] = [
     params: {
       scope: 'phrase',
       barsPerPhrase: 2,
-      textureMode: 'chords',
+      textureMode: 'melody',
       handFocus: 'lh',
       tempoScale: 0.75,
       tier: 'guided',
@@ -110,7 +110,7 @@ const POP_BOTH_STAGES: readonly BlindStageDef[] = [
     params: {
       scope: 'phrase',
       barsPerPhrase: 2,
-      textureMode: 'chords',
+      textureMode: 'melody',
       handFocus: 'both',
       tempoScale: 0.75,
       tier: 'guided',
@@ -126,7 +126,7 @@ const POP_BOTH_STAGES: readonly BlindStageDef[] = [
     params: {
       scope: 'phrase',
       barsPerPhrase: 4,
-      textureMode: 'chords',
+      textureMode: 'melody',
       handFocus: 'both',
       tempoScale: 1,
       tier: 'fingering',
@@ -141,10 +141,10 @@ const POP_BOTH_STAGES: readonly BlindStageDef[] = [
     passAccuracyPct: 85,
     params: {
       scope: 'phrase',
-      barsPerPhrase: 4,
-      textureMode: 'full',
+      barsPerPhrase: 2,
+      textureMode: 'chords',
       handFocus: 'both',
-      tempoScale: 0.9,
+      tempoScale: 0.75,
       tier: 'guided',
     },
   },

@@ -1259,17 +1259,7 @@ export function useSession(cfg: SessionConfig): Session {
         return;
       }
       setBlindLevelHandFocus(current.levelId, handFocus);
-      const patch: Parameters<typeof Progress.updateBlindPiecePrefs>[1] = { handFocus };
-      if (current.textureMode !== undefined) {
-        if (handFocus === 'both' && current.textureMode === 'melody') {
-          setBlindLevelTextureMode(current.levelId, 'chords');
-          (patch as { textureMode?: RepertoireTextureMode }).textureMode = 'chords';
-        } else if (handFocus === 'rh' && current.textureMode === 'chords') {
-          setBlindLevelTextureMode(current.levelId, 'melody');
-          (patch as { textureMode?: RepertoireTextureMode }).textureMode = 'melody';
-        }
-      }
-      Progress.updateBlindPiecePrefs(current.pieceId, patch);
+      Progress.updateBlindPiecePrefs(current.pieceId, { handFocus });
       if (current.scope === 'phrase') {
         setBlindPieceCursor(current.pieceId, current.phraseIndex);
       }
@@ -1332,18 +1322,8 @@ export function useSession(cfg: SessionConfig): Session {
       if (current === null || current.kind !== 'blindplay') {
         return;
       }
-      const nextHand: BlindHandFocus =
-        textureMode === 'chords' || textureMode === 'full'
-          ? 'both'
-          : current.handFocus === 'both'
-            ? 'rh'
-            : current.handFocus;
       setBlindLevelTextureMode(current.levelId, textureMode);
-      setBlindLevelHandFocus(current.levelId, nextHand);
-      Progress.updateBlindPiecePrefs(current.pieceId, {
-        textureMode,
-        handFocus: nextHand,
-      });
+      Progress.updateBlindPiecePrefs(current.pieceId, { textureMode });
       if (current.scope === 'phrase') {
         setBlindPieceCursor(current.pieceId, current.phraseIndex);
       }
