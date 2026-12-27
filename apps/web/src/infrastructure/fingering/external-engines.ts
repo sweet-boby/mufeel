@@ -1,3 +1,4 @@
+import './compat-float16';
 import {
   estimatePianoFingering,
   type PianoFingeringNote,
