@@ -48,10 +48,28 @@ import {
   setSongChordDrillBridge,
   transposeRawChordSymbol,
 } from '../../questions';
+import {
+  evaluateFingeringMetricsBridge,
+  getBlindFingeringEnginePref,
+  getBlindHandSizePref,
+  getLumikeyLastErrorBridge,
+  getLumikeyLoadStateBridge,
+  setBlindFingeringEnginePref,
+  setBlindHandSizePref,
+  solveWithAcKitBridge,
+  solveWithLumikeyAiBridge,
+  type FingeringEngineId,
+  type HandSize,
+  type LumikeyLoadState,
+} from '../../questions/blindplay';
 import type { BlindPlayQuestion, BlindPracticeScope } from '../../questions/types';
 import { go } from '../hooks';
 import type { Session } from '../useSession';
 import { BlindRhythmRibbon } from './BlindRhythmRibbon';
+import {
+  FingeringCompareDrawer,
+  type EngineComparisonEntry,
+} from './FingeringCompareDrawer';
 import { HandFingeringDiagram, type FlashKeyFeedback } from './HandFingeringDiagram';
 import { MidiConnectControls } from './MidiConnectControls';
 import { Piano, type PianoHandle } from './Piano';
@@ -349,11 +367,240 @@ export function BlindPlayAnswer({
     () => question.phraseRange?.end ?? Math.max(0, question.totalPhrases - 1),
   );
   const [cmdToast, setCmdToast] = useState<string | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [fingeringEngine, setFingeringEngine] = useState<FingeringEngineId>(
+    () => question.initialFingeringEngine ?? getBlindFingeringEnginePref(),
+  );
+  const [handSize, setHandSize] = useState<HandSize>(
+    () => question.initialHandSize ?? getBlindHandSizePref(),
+  );
+  const [previewStepIdx, setPreviewStepIdx] = useState<number | null>(null);
+  const [lumikeyLoadState, setLumikeyLoadState] = useState<LumikeyLoadState>(
+    () => getLumikeyLoadStateBridge(),
+  );
+  const [lumikeyError, setLumikeyError] = useState<string | null>(
+    () => getLumikeyLastErrorBridge(),
+  );
+  const [engineCacheVersion, setEngineCacheVersion] = useState(0);
+  const engineCacheRef = useRef(new Map<string, EngineComparisonEntry>());
   const cmdToastTimerRef = useRef<number | null>(null);
   const flashSeqRef = useRef(0);
   const pedalHeldRef = useRef(false);
   const pressedKeysRef = useRef(new Map<string, number>());
   const activeBarChipRef = useRef<HTMLButtonElement | null>(null);
+
+  const phraseKey = useMemo(
+    () =>
+      [
+        question.pieceId,
+        question.scope,
+        question.phraseIndex,
+        question.transposeSemitones,
+        question.handFocus,
+        question.textureMode ?? '',
+        question.barsPerPhrase ?? '',
+        question.phraseRange ? `${question.phraseRange.start}-${question.phraseRange.end}` : '',
+        question.plan.steps.length,
+      ].join('|'),
+    [
+      question.barsPerPhrase,
+      question.handFocus,
+      question.phraseIndex,
+      question.phraseRange,
+      question.pieceId,
+      question.plan.steps.length,
+      question.scope,
+      question.textureMode,
+      question.transposeSemitones,
+    ],
+  );
+
+  const ensureSyncEngine = useCallback(
+    (engine: 'classic-v2' | 'ergonomic-v3' | 'ackit-beam', size: HandSize): EngineComparisonEntry => {
+      const cacheKey = `${phraseKey}|${size}|${engine}`;
+      const hit = engineCacheRef.current.get(cacheKey);
+      if (hit !== undefined) {
+        return hit;
+      }
+      let entry: EngineComparisonEntry;
+      if (engine === 'ackit-beam') {
+        const baseForAckit = ensureSyncEngine('ergonomic-v3', size).steps;
+        const out = solveWithAcKitBridge(baseForAckit, question.stepTimingsMs, size);
+        entry = {
+          steps: out.steps,
+          metrics: out.metrics,
+          elapsedMs: out.elapsedMs,
+          repairedCount: out.repairedCount,
+        };
+      } else {
+        const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const steps = question.computeCoreFingeringVariant(engine, size);
+        const metrics = evaluateFingeringMetricsBridge(steps, size);
+        const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        entry = {
+          steps,
+          metrics,
+          elapsedMs: Math.round((t1 - t0) * 10) / 10,
+          repairedCount: 0,
+        };
+      }
+      engineCacheRef.current.set(cacheKey, entry);
+      return entry;
+    },
+    [phraseKey, question],
+  );
+
+  const triggerLumikeyInference = useCallback(
+    (size: HandSize) => {
+      const cacheKey = `${phraseKey}|${size}|lumikey-ai`;
+      if (engineCacheRef.current.has(cacheKey)) {
+        setLumikeyLoadState('ready');
+        setLumikeyError(null);
+        return;
+      }
+      const baseForAi = ensureSyncEngine('ergonomic-v3', size).steps;
+      setLumikeyLoadState('loading');
+      setLumikeyError(null);
+      void solveWithLumikeyAiBridge(baseForAi, question.stepTimingsMs, size)
+        .then((out) => {
+          engineCacheRef.current.set(cacheKey, {
+            steps: out.steps,
+            metrics: out.metrics,
+            elapsedMs: out.elapsedMs,
+            repairedCount: out.repairedCount,
+          });
+          setLumikeyLoadState(getLumikeyLoadStateBridge() === 'error' ? 'error' : 'ready');
+          setLumikeyError(getLumikeyLastErrorBridge());
+          setEngineCacheVersion((v) => v + 1);
+        })
+        .catch((err: unknown) => {
+          setLumikeyLoadState('error');
+          setLumikeyError(err instanceof Error ? err.message : String(err));
+        });
+    },
+    [ensureSyncEngine, phraseKey, question.stepTimingsMs],
+  );
+
+  // Sync active engine & compute cached sync outputs when drawer opens or phrase/handSize changes
+  const engineOutputs = useMemo(() => {
+    void engineCacheVersion;
+    const out: Partial<Record<FingeringEngineId, EngineComparisonEntry>> = {};
+    if (compareOpen) {
+      out['classic-v2'] = ensureSyncEngine('classic-v2', handSize);
+      out['ergonomic-v3'] = ensureSyncEngine('ergonomic-v3', handSize);
+      out['ackit-beam'] = ensureSyncEngine('ackit-beam', handSize);
+    } else if (fingeringEngine === 'ackit-beam') {
+      out['ackit-beam'] = ensureSyncEngine('ackit-beam', handSize);
+    } else if (fingeringEngine === 'classic-v2' || fingeringEngine === 'ergonomic-v3') {
+      out[fingeringEngine] = ensureSyncEngine(fingeringEngine, handSize);
+    } else {
+      out['ergonomic-v3'] = ensureSyncEngine('ergonomic-v3', handSize);
+    }
+    const aiCached = engineCacheRef.current.get(`${phraseKey}|${handSize}|lumikey-ai`);
+    if (aiCached !== undefined) {
+      out['lumikey-ai'] = aiCached;
+    }
+    return out;
+  }, [compareOpen, engineCacheVersion, ensureSyncEngine, fingeringEngine, handSize, phraseKey]);
+
+  const activeSteps: readonly BlindStep[] = useMemo(() => {
+    const selected = engineOutputs[fingeringEngine];
+    if (selected !== undefined) {
+      return selected.steps;
+    }
+    if (fingeringEngine === 'lumikey-ai' && engineOutputs['ergonomic-v3'] !== undefined) {
+      return engineOutputs['ergonomic-v3'].steps;
+    }
+    return question.plan.steps;
+  }, [engineOutputs, fingeringEngine, question.plan.steps]);
+
+  useEffect(() => {
+    setPreviewStepIdx(null);
+  }, [phraseKey]);
+
+  useEffect(() => {
+    if (
+      fingeringEngine === 'lumikey-ai' &&
+      !engineCacheRef.current.has(`${phraseKey}|${handSize}|lumikey-ai`) &&
+      lumikeyLoadState !== 'loading'
+    ) {
+      triggerLumikeyInference(handSize);
+    }
+  }, [fingeringEngine, handSize, lumikeyLoadState, phraseKey, triggerLumikeyInference]);
+
+  const handleSelectEngine = useCallback(
+    (engine: FingeringEngineId) => {
+      setFingeringEngine(engine);
+      setBlindFingeringEnginePref(engine);
+      if (engine === 'lumikey-ai') {
+        const cacheKey = `${phraseKey}|${handSize}|lumikey-ai`;
+        if (!engineCacheRef.current.has(cacheKey)) {
+          triggerLumikeyInference(handSize);
+        }
+      }
+      setEngineCacheVersion((v) => v + 1);
+    },
+    [handSize, phraseKey, triggerLumikeyInference],
+  );
+
+  const handleChangeHandSize = useCallback(
+    (size: HandSize) => {
+      setHandSize(size);
+      setBlindHandSizePref(size);
+      if (fingeringEngine === 'lumikey-ai') {
+        const cacheKey = `${phraseKey}|${size}|lumikey-ai`;
+        if (!engineCacheRef.current.has(cacheKey)) {
+          triggerLumikeyInference(size);
+        }
+      }
+      setEngineCacheVersion((v) => v + 1);
+    },
+    [fingeringEngine, phraseKey, triggerLumikeyInference],
+  );
+
+  const handlePreviewStep = useCallback(
+    (stepIndex: number) => {
+      setPreviewStepIdx(stepIndex);
+      void question.playStepAudio(stepIndex);
+    },
+    [question],
+  );
+
+  const handleDemoActiveEngine = useCallback(() => {
+    setPreviewStepIdx(null);
+    session.replayBlindCurrentPhrase();
+  }, [session]);
+
+  const effectiveDemoFrames = useMemo(() => {
+    const raw = question.getDemoFrames?.();
+    if (raw === undefined || raw.length === 0 || activeSteps === question.plan.steps) {
+      return raw;
+    }
+    const timings = question.stepTimingsMs;
+    return raw.map((frame) => {
+      // Match frame onset to nearest step within 25ms to re-tag fingers cleanly
+      let matchedStep: BlindStep | undefined;
+      let bestDelta = 26;
+      for (let i = 0; i < timings.length; i += 1) {
+        const tm = timings[i];
+        if (tm === undefined) continue;
+        const delta = Math.abs(tm.startMs - frame.startMs);
+        if (delta < bestDelta) {
+          bestDelta = delta;
+          matchedStep = activeSteps[i];
+        }
+      }
+      if (matchedStep === undefined) return frame;
+      const lookup = new Map<string, BlindStep['notes'][number]>();
+      for (const n of matchedStep.notes) {
+        lookup.set(`${n.hand}:${n.midi}`, n);
+      }
+      return {
+        ...frame,
+        notes: frame.notes.map((n) => lookup.get(`${n.hand}:${n.midi}`) ?? n),
+      };
+    });
+  }, [activeSteps, question]);
 
   const isMidiConnected = midiSnapshot.status === 'connected';
   const isFullStream = question.scope === 'follow' || question.scope === 'full';
@@ -702,14 +949,21 @@ export function BlindPlayAnswer({
 
   const currentStep =
     stream !== null && !stream.completed
-      ? (question.plan.steps[stream.cursor] ?? null)
+      ? (activeSteps[stream.cursor] ?? null)
       : null;
 
   const isDemoPlaying = session.state.playing && demoStepIdx !== null;
-  const visualStepIndex = isDemoPlaying ? demoStepIdx : (stream?.cursor ?? null);
+  const isPreviewingStep = compareOpen && previewStepIdx !== null && !isDemoPlaying;
+  const visualStepIndex = isDemoPlaying
+    ? demoStepIdx
+    : isPreviewingStep
+      ? previewStepIdx
+      : (stream?.cursor ?? null);
   const visualStep = isDemoPlaying
-    ? (question.plan.steps[demoStepIdx] ?? null)
-    : currentStep;
+    ? (activeSteps[demoStepIdx] ?? null)
+    : isPreviewingStep
+      ? (activeSteps[previewStepIdx] ?? null)
+      : currentStep;
 
   const activeSegmentIndex = useMemo(() => {
     if (!isFullStream || question.segments.length === 0) {
@@ -732,10 +986,10 @@ export function BlindPlayAnswer({
 
   const visibleStartStep = currentSegment !== null ? currentSegment.startStep : 0;
   const visibleEndStep =
-    currentSegment !== null ? currentSegment.endStep : question.plan.steps.length;
+    currentSegment !== null ? currentSegment.endStep : activeSteps.length;
   const visibleSteps = useMemo(
-    () => question.plan.steps.slice(visibleStartStep, visibleEndStep),
-    [question.plan.steps, visibleEndStep, visibleStartStep],
+    () => activeSteps.slice(visibleStartStep, visibleEndStep),
+    [activeSteps, visibleEndStep, visibleStartStep],
   );
 
   const visibleTimingsMs = useMemo(
@@ -814,16 +1068,16 @@ export function BlindPlayAnswer({
     if (
       answered ||
       (tier !== 'guided' && tier !== 'anchor') ||
-      question.plan.steps.length === 0
+      activeSteps.length === 0
     ) {
       return null;
     }
     const targetIdx =
       visualStepIndex !== null
-        ? Math.max(0, Math.min(question.plan.steps.length - 1, visualStepIndex))
-        : Math.max(0, Math.min(question.plan.steps.length - 1, cursorStep));
+        ? Math.max(0, Math.min(activeSteps.length - 1, visualStepIndex))
+        : Math.max(0, Math.min(activeSteps.length - 1, cursorStep));
     return describeBlindStepCoaching({
-      steps: question.plan.steps,
+      steps: activeSteps,
       stepIndex: targetIdx,
       effectiveKeyRoot: question.effectiveKeyRoot,
       rawKeyRoot: question.rawKeyRoot ?? question.effectiveKeyRoot - question.transposeSemitones,
@@ -834,11 +1088,11 @@ export function BlindPlayAnswer({
       phraseEndStep: visibleEndStep,
     });
   }, [
+    activeSteps,
     answered,
     cursorStep,
     question.effectiveKeyRoot,
     question.keySignature,
-    question.plan.steps,
     question.rawKeyRoot,
     question.stepChords,
     question.transposeSemitones,
@@ -1000,7 +1254,7 @@ export function BlindPlayAnswer({
   // 电脑键盘快捷键与（未接电钢琴时的）双排虚拟琴键盲打映射
   useEffect(() => {
     const onKeydown = (event: KeyboardEvent): void => {
-      if (session.state.overlay !== 'none') return;
+      if (session.state.overlay !== 'none' || compareOpen) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
       const target = event.target as HTMLElement | null;
       if (
@@ -1139,7 +1393,7 @@ export function BlindPlayAnswer({
       document.removeEventListener('keydown', onKeydown);
       document.removeEventListener('keyup', onKeyup);
     };
-  }, [answered, currentSegment, handleKeyInput, isFullStream, isMidiConnected, question, session]);
+  }, [answered, compareOpen, currentSegment, handleKeyInput, isFullStream, isMidiConnected, question, session]);
 
   // 切窗口/切标签页/卸载时强制释放所有残留 QWERTY 按键，避免按住状态泄漏
   useEffect(() => {
@@ -1456,6 +1710,21 @@ export function BlindPlayAnswer({
                 ))}
               </div>
             ) : null}
+
+            <button
+              type="button"
+              className={`blind-engine-pill${compareOpen ? ' active' : ''}${lumikeyLoadState === 'loading' && fingeringEngine === 'lumikey-ai' ? ' is-loading' : ''}`}
+              aria-label={t('blindplay.fingering.triggerLabel')}
+              title={t('blindplay.fingering.triggerLabel')}
+              onClick={() => setCompareOpen((v) => !v)}
+            >
+              <span>⇄</span>
+              <span>{t(`blindplay.fingering.short.${fingeringEngine}`)}</span>
+              <span className="blind-engine-pill-sep">·</span>
+              <span className="blind-engine-pill-size">
+                {t(`blindplay.fingering.handSizeShort.${handSize}`)}
+              </span>
+            </button>
           </div>
         </div>
 
@@ -1685,7 +1954,7 @@ export function BlindPlayAnswer({
           keyRange={question.plan.keyRange}
           handsMode={question.hands}
           activeStep={visualStep}
-          phraseSteps={question.plan.steps}
+          phraseSteps={activeSteps}
           activeStepIndex={visualStepIndex}
           isDemoPlaying={isDemoPlaying}
           matchedMidis={stream?.currentMatchedMidis ?? []}
@@ -1699,7 +1968,7 @@ export function BlindPlayAnswer({
           blindNextPreview={settings.blindNextPreview}
           revealTarget={revealAnchorTarget}
           stageHeader={stageCoachingNode}
-          demoFrames={question.getDemoFrames?.()}
+          demoFrames={effectiveDemoFrames}
           getDemoTimeMs={question.getDemoElapsedMs}
           onPressKey={handleCanvasPress}
           onReleaseKey={handleCanvasRelease}
@@ -1874,6 +2143,24 @@ export function BlindPlayAnswer({
           {cmdToast}
         </div>
       ) : null}
+
+      <FingeringCompareDrawer
+        open={compareOpen}
+        activeEngine={fingeringEngine}
+        handSize={handSize}
+        engineOutputs={engineOutputs}
+        lumikeyLoadState={lumikeyLoadState}
+        lumikeyError={lumikeyError}
+        selectedStepIndex={previewStepIdx}
+        onClose={() => {
+          setCompareOpen(false);
+          setPreviewStepIdx(null);
+        }}
+        onSelectEngine={handleSelectEngine}
+        onChangeHandSize={handleChangeHandSize}
+        onDemoActive={handleDemoActiveEngine}
+        onPreviewStep={handlePreviewStep}
+      />
     </div>
   );
 }

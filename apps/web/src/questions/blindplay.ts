@@ -22,6 +22,7 @@ import {
   type AccompanyNoteEvent,
   type BlindHandFocus,
   type BlindPhrasePlan,
+  type BlindStep,
   type BlindStreamState,
   type CompiledAudioEvent,
   type FullSongPlan,
@@ -54,9 +55,291 @@ import type {
   BlindPracticeScope,
   BlindSongSegmentView,
   BlindStepTiming,
+  CoreFingeringEngineId,
+  FingeringEngineId,
   GenerateContext,
+  HandSize,
   ItemResult,
 } from './types';
+
+// ── Shared Fingering Comparison Bridge ──────────────────────────────────────
+// TODO-MERGE: wire directly to @yuegan/core, external-engines, and progress
+export type { CoreFingeringEngineId, FingeringEngineId, HandSize };
+
+export interface FingeringMetrics {
+  readonly totalNotes: number;
+  readonly crossings: number;
+  readonly stretches: number;
+  readonly blackShortFingers: number;
+  readonly weakFingerAlternations: number;
+  readonly maxSpanCm: number;
+  readonly avgSpanCm: number;
+  readonly handShifts: number;
+  readonly anatomicalViolations: number;
+  readonly ergonomicScore: number;
+}
+
+export interface FingeringDiffSummary {
+  readonly totalComparedNotes: number;
+  readonly changedNotes: number;
+  readonly agreementPct: number;
+  readonly diffStepIndices: readonly number[];
+}
+
+export type LumikeyLoadState = 'idle' | 'loading' | 'ready' | 'error';
+
+export interface ExternalFingeringOutput {
+  readonly engine: 'ackit-beam' | 'lumikey-ai';
+  readonly steps: readonly BlindStep[];
+  readonly repairedCount: number;
+  readonly elapsedMs: number;
+  readonly metrics: FingeringMetrics;
+}
+
+let fallbackFingeringEngine: FingeringEngineId = 'ergonomic-v3';
+let fallbackHandSize: HandSize = 'medium';
+
+export function getBlindFingeringEnginePref(): FingeringEngineId {
+  return fallbackFingeringEngine;
+}
+
+export function setBlindFingeringEnginePref(engine: FingeringEngineId): void {
+  fallbackFingeringEngine = engine;
+}
+
+export function getBlindHandSizePref(): HandSize {
+  return fallbackHandSize;
+}
+
+export function setBlindHandSizePref(handSize: HandSize): void {
+  fallbackHandSize = handSize;
+}
+
+function withCoreFingeringOptions<T extends object>(
+  options: T,
+  fingeringEngine: CoreFingeringEngineId,
+  handSize: HandSize,
+): T {
+  return { ...options, fingeringEngine, handSize } as T;
+}
+
+const WHITE_KEY_WIDTH_CM = 2.35;
+const BLACK_KEY_Y_CM = -4.2;
+const BRIDGE_BLACK_PCS = new Set([1, 3, 6, 8, 10]);
+const BRIDGE_WHITE_POS_IN_OCT: readonly number[] = [0, 0.5, 1, 1.5, 2, 3, 3.5, 4, 4.5, 5, 5.5, 6];
+const HAND_SIZE_SCALE: Readonly<Record<HandSize, number>> = {
+  small: 0.88,
+  medium: 1.0,
+  large: 1.12,
+};
+
+function bridgeKeyDistanceCm(midiA: number, midiB: number): number {
+  const octA = Math.floor(midiA / 12);
+  const pcA = ((midiA % 12) + 12) % 12;
+  const octB = Math.floor(midiB / 12);
+  const pcB = ((midiB % 12) + 12) % 12;
+  const xA = (octA * 7 + (BRIDGE_WHITE_POS_IN_OCT[pcA] ?? 0)) * WHITE_KEY_WIDTH_CM;
+  const xB = (octB * 7 + (BRIDGE_WHITE_POS_IN_OCT[pcB] ?? 0)) * WHITE_KEY_WIDTH_CM;
+  const yA = BRIDGE_BLACK_PCS.has(pcA) ? BLACK_KEY_Y_CM : 0;
+  const yB = BRIDGE_BLACK_PCS.has(pcB) ? BLACK_KEY_Y_CM : 0;
+  return Math.hypot(xA - xB, yA - yB);
+}
+
+export function evaluateFingeringMetricsBridge(
+  steps: readonly BlindStep[],
+  handSize: HandSize = 'medium',
+): FingeringMetrics {
+  const scale = HAND_SIZE_SCALE[handSize];
+  const comfyChordCm = 15.5 * scale;
+  const shiftThresholdCm = 7.05 * scale;
+  let totalNotes = 0;
+  let crossings = 0;
+  let stretches = 0;
+  let blackShortFingers = 0;
+  let weakFingerAlternations = 0;
+  let maxSpanCm = 0;
+  let spanSumCm = 0;
+  let spanCount = 0;
+  let handShifts = 0;
+  let anatomicalViolations = 0;
+
+  const prevByHand: Record<'L' | 'R', { midi: number; finger: number; centerCm: number } | null> = {
+    L: null,
+    R: null,
+  };
+
+  for (const step of steps) {
+    for (const hand of ['L', 'R'] as const) {
+      const handNotes = step.notes
+        .filter((n) => n.hand === hand)
+        .sort((a, b) => a.midi - b.midi);
+      if (handNotes.length === 0) continue;
+
+      totalNotes += handNotes.length;
+      for (const n of handNotes) {
+        if (n.gesture === 'cross') crossings += 1;
+        if (n.gesture === 'stretch') stretches += 1;
+        const isBlack = BRIDGE_BLACK_PCS.has(((n.midi % 12) + 12) % 12);
+        if (isBlack && (n.finger === 1 || n.finger === 5)) {
+          blackShortFingers += 1;
+        }
+      }
+
+      if (handNotes.length >= 2) {
+        const span = bridgeKeyDistanceCm(
+          handNotes[0]!.midi,
+          handNotes[handNotes.length - 1]!.midi,
+        );
+        maxSpanCm = Math.max(maxSpanCm, span);
+        spanSumCm += span;
+        spanCount += 1;
+        if (span > comfyChordCm * 1.18) {
+          anatomicalViolations += 1;
+        }
+        for (let i = 1; i < handNotes.length; i += 1) {
+          const prevF = handNotes[i - 1]!.finger;
+          const curF = handNotes[i]!.finger;
+          if (hand === 'R' ? curF <= prevF : curF >= prevF) {
+            anatomicalViolations += 1;
+          }
+        }
+      }
+
+      const midMidi = (handNotes[0]!.midi + handNotes[handNotes.length - 1]!.midi) / 2;
+      const lead = hand === 'R' ? handNotes[handNotes.length - 1]! : handNotes[0]!;
+      const prev = prevByHand[hand];
+      if (prev !== null) {
+        const dCm = bridgeKeyDistanceCm(prev.midi, lead.midi);
+        spanSumCm += dCm;
+        spanCount += 1;
+        maxSpanCm = Math.max(maxSpanCm, dCm);
+        if (Math.abs(midMidi - prev.centerCm) * (WHITE_KEY_WIDTH_CM * 7 / 12) > shiftThresholdCm) {
+          handShifts += 1;
+        }
+        if (
+          (prev.finger === 4 && lead.finger === 5) ||
+          (prev.finger === 5 && lead.finger === 4)
+        ) {
+          weakFingerAlternations += 1;
+        }
+      }
+      prevByHand[hand] = { midi: lead.midi, finger: lead.finger, centerCm: midMidi };
+    }
+  }
+
+  const avgSpanCm = spanCount > 0 ? Math.round((spanSumCm / spanCount) * 10) / 10 : 0;
+  const roundedMaxCm = Math.round(maxSpanCm * 10) / 10;
+  const normBase = Math.max(1, totalNotes);
+  const penalty =
+    (crossings / normBase) * 28 +
+    (stretches / normBase) * 32 +
+    (blackShortFingers / normBase) * 26 +
+    (weakFingerAlternations / normBase) * 20 +
+    (handShifts / normBase) * 24 +
+    anatomicalViolations * 16 +
+    Math.max(0, roundedMaxCm - comfyChordCm) * 3.5;
+  const ergonomicScore = Math.max(0, Math.min(100, Math.round(100 - penalty)));
+
+  return {
+    totalNotes,
+    crossings,
+    stretches,
+    blackShortFingers,
+    weakFingerAlternations,
+    maxSpanCm: roundedMaxCm,
+    avgSpanCm,
+    handShifts,
+    anatomicalViolations,
+    ergonomicScore,
+  };
+}
+
+export function compareFingeringStepsBridge(
+  baseSteps: readonly BlindStep[],
+  altSteps: readonly BlindStep[],
+): FingeringDiffSummary {
+  const len = Math.min(baseSteps.length, altSteps.length);
+  let totalComparedNotes = 0;
+  let changedNotes = 0;
+  const diffStepIndices: number[] = [];
+
+  for (let i = 0; i < len; i += 1) {
+    const baseNotes = baseSteps[i]!.notes;
+    const altNotes = altSteps[i]!.notes;
+    const altMap = new Map<string, number>();
+    for (const n of altNotes) {
+      altMap.set(`${n.hand}:${n.midi}`, n.finger);
+    }
+    let stepChanged = false;
+    for (const bn of baseNotes) {
+      const altFinger = altMap.get(`${bn.hand}:${bn.midi}`);
+      if (altFinger === undefined) continue;
+      totalComparedNotes += 1;
+      if (altFinger !== bn.finger) {
+        changedNotes += 1;
+        stepChanged = true;
+      }
+    }
+    if (stepChanged) {
+      diffStepIndices.push(i);
+    }
+  }
+
+  const agreementPct =
+    totalComparedNotes > 0
+      ? Math.round(((totalComparedNotes - changedNotes) / totalComparedNotes) * 100)
+      : 100;
+
+  return {
+    totalComparedNotes,
+    changedNotes,
+    agreementPct,
+    diffStepIndices,
+  };
+}
+
+export function solveWithAcKitBridge(
+  baseSteps: readonly BlindStep[],
+  _stepTimingsMs: readonly { readonly startMs: number; readonly durMs: number }[],
+  handSize: HandSize,
+): ExternalFingeringOutput {
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const metrics = evaluateFingeringMetricsBridge(baseSteps, handSize);
+  const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return {
+    engine: 'ackit-beam',
+    steps: baseSteps,
+    repairedCount: 0,
+    elapsedMs: Math.round((t1 - t0) * 10) / 10,
+    metrics,
+  };
+}
+
+export function getLumikeyLoadStateBridge(): LumikeyLoadState {
+  return 'idle';
+}
+
+export function getLumikeyLastErrorBridge(): string | null {
+  return null;
+}
+
+export async function solveWithLumikeyAiBridge(
+  baseSteps: readonly BlindStep[],
+  _stepTimingsMs: readonly { readonly startMs: number; readonly durMs: number }[],
+  handSize: HandSize,
+): Promise<ExternalFingeringOutput> {
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const metrics = evaluateFingeringMetricsBridge(baseSteps, handSize);
+  const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return {
+    engine: 'lumikey-ai',
+    steps: baseSteps,
+    repairedCount: 0,
+    elapsedMs: Math.round((t1 - t0) * 10) / 10,
+    metrics,
+  };
+}
+// ── End Shared Fingering Comparison Bridge ──────────────────────────────────
 
 const pieceCursors = new Map<string, number>();
 const levelScopeOverrides = new Map<string, BlindPracticeScope>();
@@ -264,7 +547,13 @@ interface UnifiedBlindPieceInput {
   readonly totalPhrases: number;
   readonly cueForPhrase: (phraseId: string, phraseIndex: number) => string;
   readonly beatSec: number;
-  readonly planSingle: (phraseIndex: number, semitones: number, handFocus: BlindHandFocus) => SongPhrasePlan;
+  readonly planSingle: (
+    phraseIndex: number,
+    semitones: number,
+    handFocus: BlindHandFocus,
+    fingeringEngine?: CoreFingeringEngineId,
+    handSize?: HandSize,
+  ) => SongPhrasePlan;
   readonly planSequence: (options: SongPlanOptions) => FullSongPlan;
   readonly phraseIds: readonly string[];
   readonly songPack?: SongPackSpec;
@@ -296,17 +585,25 @@ function buildBlindQuestion(
   const tempoScale = tempoPref?.tempoScale ?? saved.tempoScale;
   const autoRamp = tempoPref?.autoRamp ?? saved.autoRamp;
   const effectiveBeatSec = input.beatSec / tempoScale;
+  const initialFingeringEngine = getBlindFingeringEnginePref();
+  const initialHandSize = getBlindHandSizePref();
+  const initialCoreEngine: CoreFingeringEngineId =
+    initialFingeringEngine === 'classic-v2' ? 'classic-v2' : 'ergonomic-v3';
 
   if (scope === 'follow' || scope === 'full') {
-    const planOptions: SongPlanOptions = {
-      transposeSemitones,
-      handFocus,
-      ...(activeSubset !== null && activeSubset.length > 0
-        ? { phraseIndices: activeSubset }
-        : activeRange !== null
-          ? { startPhrase: activeRange.start, endPhrase: activeRange.end }
-          : {}),
-    };
+    const planOptions: SongPlanOptions = withCoreFingeringOptions(
+      {
+        transposeSemitones,
+        handFocus,
+        ...(activeSubset !== null && activeSubset.length > 0
+          ? { phraseIndices: activeSubset }
+          : activeRange !== null
+            ? { startPhrase: activeRange.start, endPhrase: activeRange.end }
+            : {}),
+      },
+      initialCoreEngine,
+      initialHandSize,
+    );
     const fullPlan = input.planSequence(planOptions);
     const plan: BlindPhrasePlan = {
       keyRoot: fullPlan.keyRoot,
@@ -434,6 +731,24 @@ function buildBlindQuestion(
       effectiveKeyRoot: fullPlan.keyRoot,
       phraseRange: activeRange,
       isSubsetDrill: activeSubset !== null && activeSubset.length > 0,
+      initialFingeringEngine,
+      initialHandSize,
+      computeCoreFingeringVariant: (engine, handSize) => {
+        const variantOptions = withCoreFingeringOptions(
+          {
+            transposeSemitones,
+            handFocus,
+            ...(activeSubset !== null && activeSubset.length > 0
+              ? { phraseIndices: activeSubset }
+              : activeRange !== null
+                ? { startPhrase: activeRange.start, endPhrase: activeRange.end }
+                : {}),
+          },
+          engine,
+          handSize,
+        );
+        return input.planSequence(variantOptions).steps;
+      },
       beatSec: effectiveBeatSec,
       ...(hasLeadIn ? { firstDownbeatOffsetMs: timingsMs[0]?.startMs ?? 0 } : {}),
       getPlayWindow: () => activeWindow,
@@ -540,7 +855,13 @@ function buildBlindQuestion(
 
   // 分句精练模式
   const currentIdx = getBlindPieceCursor(input.pieceId);
-  const plan: SongPhrasePlan = input.planSingle(currentIdx, transposeSemitones, handFocus);
+  const plan: SongPhrasePlan = input.planSingle(
+    currentIdx,
+    transposeSemitones,
+    handFocus,
+    initialCoreEngine,
+    initialHandSize,
+  );
   pieceCursors.set(input.pieceId, (plan.phraseIndex + 1) % plan.totalPhrases);
   Progress.updateBlindPiecePrefs(plan.pieceId, { lastPhraseIndex: plan.phraseIndex });
 
@@ -627,6 +948,10 @@ function buildBlindQuestion(
     effectiveKeyRoot: plan.keyRoot,
     phraseRange: null,
     isSubsetDrill: false,
+    initialFingeringEngine,
+    initialHandSize,
+    computeCoreFingeringVariant: (engine, handSize) =>
+      input.planSingle(plan.phraseIndex, transposeSemitones, handFocus, engine, handSize).steps,
     beatSec: effectiveBeatSec,
     ...(hasSingleLeadIn ? { firstDownbeatOffsetMs: timingsMs[0]?.startMs ?? 0 } : {}),
     getPlayWindow: () => activeWindow,
@@ -830,6 +1155,10 @@ export function generateOpenRepertoireBlindPlay(
   const autoRamp = tempoPref?.autoRamp ?? saved.autoRamp;
   const activeRange = levelPhraseRange.get(levelId) ?? null;
   const activeSubset = levelPhraseSubset.get(levelId) ?? null;
+  const initialFingeringEngine = getBlindFingeringEnginePref();
+  const initialHandSize = getBlindHandSizePref();
+  const initialCoreEngine: CoreFingeringEngineId =
+    initialFingeringEngine === 'classic-v2' ? 'classic-v2' : 'ergonomic-v3';
 
   const songTitle =
     loaded.meta.artist.trim().length > 0
@@ -852,14 +1181,18 @@ export function generateOpenRepertoireBlindPlay(
       loaded.performance,
       loaded.meta,
       loaded.annotation,
-      {
-        barsPerPhrase,
-        handFocus,
-        textureMode,
-        transposeSemitones,
-        tempoScale,
-        ...(phraseIndices === undefined ? {} : { phraseIndices }),
-      },
+      withCoreFingeringOptions(
+        {
+          barsPerPhrase,
+          handFocus,
+          textureMode,
+          transposeSemitones,
+          tempoScale,
+          ...(phraseIndices === undefined ? {} : { phraseIndices }),
+        },
+        initialCoreEngine,
+        initialHandSize,
+      ),
     );
     const fullPlan = rep.plan;
     const pieceHands: 'rh' | 'lh' | 'both' = rep.pieceHands;
@@ -1008,6 +1341,26 @@ export function generateOpenRepertoireBlindPlay(
       stepChords: rep.stepChords,
       phraseRange: activeRange,
       isSubsetDrill: activeSubset !== null && activeSubset.length > 0,
+      initialFingeringEngine,
+      initialHandSize,
+      computeCoreFingeringVariant: (engine, handSize) =>
+        buildRepertoirePracticeSession(
+          loaded.performance,
+          loaded.meta,
+          loaded.annotation,
+          withCoreFingeringOptions(
+            {
+              barsPerPhrase,
+              handFocus,
+              textureMode,
+              transposeSemitones,
+              tempoScale,
+              ...(phraseIndices === undefined ? {} : { phraseIndices }),
+            },
+            engine,
+            handSize,
+          ),
+        ).plan.steps,
       beatSec: rep.beatSec,
       beatsPerBar: rep.beatsPerBar,
       firstDownbeatOffsetMs: rep.firstDownbeatOffsetMs,
@@ -1121,25 +1474,43 @@ export function generateOpenRepertoireBlindPlay(
 
   // 分句精练模式（单练 1 个小节切片）
   const rawIdx = getBlindPieceCursor(pieceId);
-  let rep = buildRepertoirePracticeSession(loaded.performance, loaded.meta, loaded.annotation, {
-    barsPerPhrase,
-    handFocus,
-    textureMode,
-    transposeSemitones,
-    tempoScale,
-    phraseIndices: [rawIdx],
-  });
+  let rep = buildRepertoirePracticeSession(
+    loaded.performance,
+    loaded.meta,
+    loaded.annotation,
+    withCoreFingeringOptions(
+      {
+        barsPerPhrase,
+        handFocus,
+        textureMode,
+        transposeSemitones,
+        tempoScale,
+        phraseIndices: [rawIdx],
+      },
+      initialCoreEngine,
+      initialHandSize,
+    ),
+  );
   let safeIdx = rawIdx;
   if (rep.slices.length === 0 && rep.totalPhrases > 0) {
     safeIdx = ((rawIdx % rep.totalPhrases) + rep.totalPhrases) % rep.totalPhrases;
-    rep = buildRepertoirePracticeSession(loaded.performance, loaded.meta, loaded.annotation, {
-      barsPerPhrase,
-      handFocus,
-      textureMode,
-      transposeSemitones,
-      tempoScale,
-      phraseIndices: [safeIdx],
-    });
+    rep = buildRepertoirePracticeSession(
+      loaded.performance,
+      loaded.meta,
+      loaded.annotation,
+      withCoreFingeringOptions(
+        {
+          barsPerPhrase,
+          handFocus,
+          textureMode,
+          transposeSemitones,
+          tempoScale,
+          phraseIndices: [safeIdx],
+        },
+        initialCoreEngine,
+        initialHandSize,
+      ),
+    );
   }
   const activeSlice = rep.slices[0];
   const activePhraseIndex = activeSlice?.phraseIndex ?? 0;
@@ -1251,6 +1622,26 @@ export function generateOpenRepertoireBlindPlay(
     stepChords: rep.stepChords,
     phraseRange: null,
     isSubsetDrill: false,
+    initialFingeringEngine,
+    initialHandSize,
+    computeCoreFingeringVariant: (engine, handSize) =>
+      buildRepertoirePracticeSession(
+        loaded.performance,
+        loaded.meta,
+        loaded.annotation,
+        withCoreFingeringOptions(
+          {
+            barsPerPhrase,
+            handFocus,
+            textureMode,
+            transposeSemitones,
+            tempoScale,
+            phraseIndices: [activePhraseIndex],
+          },
+          engine,
+          handSize,
+        ),
+      ).plan.steps,
     beatSec: rep.beatSec,
     beatsPerBar: rep.beatsPerBar,
     firstDownbeatOffsetMs: activeSlice?.barOffsetMs ?? rep.firstDownbeatOffsetMs,
@@ -1370,11 +1761,19 @@ export function generateBlindPlay(
       phraseIds,
       cueForPhrase: (phraseId) => ctx.t(songPhraseCueKey(phraseId)),
       beatSec: eighthBeatSec,
-      planSingle: (phraseIndex, semitones, focus) =>
-        planSongPhrase(level.pieceId, phraseIndex, {
-          transposeSemitones: semitones,
-          handFocus: focus,
-        }),
+      planSingle: (phraseIndex, semitones, focus, engine, handSize) =>
+        planSongPhrase(
+          level.pieceId,
+          phraseIndex,
+          withCoreFingeringOptions(
+            {
+              transposeSemitones: semitones,
+              handFocus: focus,
+            },
+            engine ?? 'ergonomic-v3',
+            handSize ?? 'medium',
+          ),
+        ),
       planSequence: (opts) => planFullSong(level.pieceId, opts),
     },
     ctx,
@@ -1416,11 +1815,19 @@ export function generateCustomMidiBlindPlay(
       },
       beatSec,
       ...(entry.songPack === undefined ? {} : { songPack: entry.songPack }),
-      planSingle: (phraseIndex, semitones, focus) =>
-        planParsedPiecePhrase(entry.piece, phraseIndex, {
-          transposeSemitones: semitones,
-          handFocus: focus,
-        }),
+      planSingle: (phraseIndex, semitones, focus, engine, handSize) =>
+        planParsedPiecePhrase(
+          entry.piece,
+          phraseIndex,
+          withCoreFingeringOptions(
+            {
+              transposeSemitones: semitones,
+              handFocus: focus,
+            },
+            engine ?? 'ergonomic-v3',
+            handSize ?? 'medium',
+          ),
+        ),
       planSequence: (opts) => planParsedPieceFull(entry.piece, opts),
     },
     ctx,

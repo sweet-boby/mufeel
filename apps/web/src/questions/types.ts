@@ -9,6 +9,7 @@
 import type {
   BlindHandFocus,
   BlindPhrasePlan,
+  BlindStep,
   BlindStreamState,
   BlindStreamSummary,
   ChordPracticeHandsMode,
@@ -145,6 +146,11 @@ export interface BlindStepTiming {
 
 export type BlindPracticeScope = 'phrase' | 'follow' | 'full';
 
+// TODO-MERGE: import HandSize, CoreFingeringEngineId, FingeringEngineId directly from '@yuegan/core'
+export type HandSize = 'small' | 'medium' | 'large';
+export type CoreFingeringEngineId = 'classic-v2' | 'ergonomic-v3';
+export type FingeringEngineId = CoreFingeringEngineId | 'ackit-beam' | 'lumikey-ai';
+
 export interface BlindPhraseRange {
   readonly start: number;
   readonly end: number;
@@ -203,6 +209,14 @@ export interface BlindPlayQuestion extends QuestionCommon {
   readonly stepChords?: readonly (string | null)[];
   readonly phraseRange: BlindPhraseRange | null;
   readonly isSubsetDrill: boolean;
+  /** 构建题目时读取的持久化指法引擎与手型偏好。 */
+  readonly initialFingeringEngine?: FingeringEngineId;
+  readonly initialHandSize?: HandSize;
+  /** 针对当前精确乐句、移调、声部与织体，同步重算 core 内置指法变体（V2 / V3）。 */
+  computeCoreFingeringVariant(
+    engine: CoreFingeringEngineId,
+    handSize: HandSize,
+  ): readonly BlindStep[];
   /** 开源曲库（POP909）当前动态小节切分粒度（1 / 2 / 4 / 8 小节）；传统固定分句曲目为 undefined。 */
   readonly barsPerPhrase?: RepertoireBarsPerPhrase;
   /** 开源曲库（POP909）织体密度模式：主旋律 ('melody') / 双手和弦 ('chords') / 原谱全音 ('full')。 */
