@@ -326,6 +326,7 @@ export const en: Dict = {
   'blindplay.ribbon.beatCount': '{n} beats',
   'blindplay.ribbon.afterRest': 'rest {n}',
   'blindplay.ribbon.demoTag': 'Demo',
+  'blindplay.ribbon.anchorTag': 'Anchor',
   'blindplay.ribbon.holdTip': 'Hold',
   'blindplay.phraseCounter': 'Phrase {n}/{total}',
   'blindplay.phrasePicker': 'Select phrase',

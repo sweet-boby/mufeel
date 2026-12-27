@@ -1056,17 +1056,17 @@ noscript { display: block; padding: 2rem; text-align: center; color: var(--text-
   max-width: 900px;
 }
 .session-blindplay {
-  padding-bottom: 0.35rem;
+  padding-bottom: 0.25rem;
 }
 .session-blindplay .s-head {
-  padding: 0.38rem 0 0.2rem;
+  padding: 0.26rem 0 0.14rem;
 }
 .session-blindplay .s-feedback {
-  margin-top: 0.25rem;
+  margin-top: 0.2rem;
   min-height: 0;
 }
 .session-blindplay .s-actions {
-  margin-top: 0.25rem;
+  margin-top: 0.2rem;
   min-height: 0;
 }
 .s-body:has(.blind-wrap) {
@@ -1078,16 +1078,16 @@ noscript { display: block; padding: 2rem; text-align: center; color: var(--text-
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.44rem;
+  gap: 0.34rem;
   width: 100%;
 }
 
 .blind-hud-card {
   display: flex;
   flex-direction: column;
-  gap: 0.34rem;
+  gap: 0.24rem;
   width: 100%;
-  padding: 0.42rem 0.68rem;
+  padding: 0.32rem 0.62rem;
   border-radius: 12px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1097,7 +1097,7 @@ noscript { display: block; padding: 2rem; text-align: center; color: var(--text-
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 0.4rem 0.7rem;
+  gap: 0.28rem 0.6rem;
   width: 100%;
 }
 .blind-hud-left {
@@ -1393,6 +1393,17 @@ button.blind-midi-pill:hover {
   color: #fde68a;
   background: rgba(251, 191, 36, 0.16);
   border: 1px solid rgba(251, 191, 36, 0.4);
+}
+.brr-anchor-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: #bae6fd;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.46);
 }
 .brr-hold-pill {
   display: inline-flex;
@@ -1807,15 +1818,15 @@ button.blind-midi-pill:hover {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
-  padding: 0.48rem 0.65rem 0.55rem;
+  padding: 0.36rem 0.58rem 0.42rem;
 }
 /* ── 琴上实时钢琴教练提示栏（和弦级数 + 左右手人话按法） ── */
 .blind-coach-bar {
   display: flex;
   flex-direction: column;
-  gap: 0.32rem;
-  margin-bottom: 0.42rem;
-  padding: 0.42rem 0.56rem;
+  gap: 0.22rem;
+  margin-bottom: 0.3rem;
+  padding: 0.3rem 0.5rem;
   border-radius: 10px;
   background: rgba(11, 16, 28, 0.68);
   border: 1px solid rgba(148, 163, 184, 0.18);
@@ -1826,8 +1837,8 @@ button.blind-midi-pill:hover {
   align-items: center;
   justify-content: space-between;
   gap: 0.35rem 0.65rem;
-  height: 28px;
-  min-height: 28px;
+  height: 26px;
+  min-height: 26px;
   overflow-x: auto;
   scrollbar-width: none;
   white-space: nowrap;
@@ -2070,12 +2081,14 @@ button.blind-midi-pill:hover {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 0.5rem;
+  gap: 0.36rem 0.42rem;
 }
 .blind-actions-row .btn.small {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.3rem;
+  padding: 0.28rem 0.58rem;
+  font-size: 0.8rem;
 }
 .blind-kbd {
   display: inline-block;
@@ -2887,7 +2900,7 @@ button.blind-midi-pill:hover {
   align-items: center;
   gap: 0.42rem;
   width: 100%;
-  padding-top: 0.18rem;
+  padding-top: 0.1rem;
 }
 .blind-barmap-actions {
   display: inline-flex;

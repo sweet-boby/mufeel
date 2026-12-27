@@ -9,7 +9,7 @@
  *     L1+ / L2 / L3 自动拉平为纯节奏横轨，不泄露音高方向。
  */
 
-import { useEffect, useMemo, useRef, type JSX } from 'react';
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import type {
   BlindErrorMode,
   BlindGuidanceTier,
@@ -17,13 +17,21 @@ import type {
   BlindStreamState,
 } from '@yuegan/core';
 import { useT } from '../../i18n';
-import type { BlindStepTiming } from '../../questions/types';
+
+export interface BlindRhythmStepTiming {
+  readonly startMs: number;
+  readonly durMs: number;
+  readonly lhDurMs?: number;
+  readonly rhDurMs?: number;
+}
 
 export interface BlindRhythmTimelineItem {
   readonly localIndex: number;
   readonly globalIndex: number;
   readonly startSec: number;
   readonly durSec: number;
+  readonly lhDurSec: number;
+  readonly rhDurSec: number;
   readonly restAfterSec: number;
   readonly hasL: boolean;
   readonly hasR: boolean;
@@ -31,6 +39,17 @@ export interface BlindRhythmTimelineItem {
   readonly rCount: number;
   readonly totalNotes: number;
   readonly topMidi: number;
+}
+
+export interface BarlineTick {
+  readonly timeSec: number;
+  readonly isDownbeat: boolean;
+  readonly beatIndex: number;
+}
+
+export interface DemoCameraPosition {
+  readonly cameraSec: number;
+  readonly isAnchorLeadIn: boolean;
 }
 
 export interface BlindRhythmTimelineData {
@@ -84,9 +103,72 @@ export function formatRestBeatsValue(
   return Number.isInteger(snapped) ? String(snapped) : snapped.toFixed(1);
 }
 
+export function computeBarlineTicks(
+  viewLeftSec: number,
+  viewRightSec: number,
+  quarterBeatSec: number,
+  beatsPerBar = 4,
+  firstDownbeatOffsetMs = 0,
+): readonly BarlineTick[] {
+  const safeQuarter = Math.max(0.16, quarterBeatSec);
+  const safeBeatsPerBar =
+    Number.isFinite(beatsPerBar) && beatsPerBar >= 1 ? Math.round(beatsPerBar) : 4;
+  const anchorSec = Number.isFinite(firstDownbeatOffsetMs) ? firstDownbeatOffsetMs / 1000 : 0;
+
+  const firstBeatIdx = Math.floor((viewLeftSec - anchorSec) / safeQuarter);
+  const lastBeatIdx = Math.ceil((viewRightSec - anchorSec) / safeQuarter);
+  const ticks: BarlineTick[] = [];
+
+  for (let b = firstBeatIdx; b <= lastBeatIdx; b += 1) {
+    const timeSec = anchorSec + b * safeQuarter;
+    if (timeSec < -0.001) continue;
+    const mod = ((b % safeBeatsPerBar) + safeBeatsPerBar) % safeBeatsPerBar;
+    ticks.push({
+      timeSec,
+      isDownbeat: mod === 0,
+      beatIndex: b,
+    });
+  }
+  return ticks;
+}
+
+export function computeDemoCameraPosition(
+  songRelMs: number | null,
+  baseOffsetMs: number,
+  fallbackSec: number,
+): DemoCameraPosition {
+  if (songRelMs === null || !Number.isFinite(songRelMs)) {
+    return { cameraSec: fallbackSec, isAnchorLeadIn: false };
+  }
+  const relSec = (songRelMs - baseOffsetMs) / 1000;
+  // Clamp lead-in smoothly to -1.5s so the playhead glides toward 0 without flying off-screen
+  const cameraSec = Math.max(-1.5, relSec);
+  return {
+    cameraSec,
+    isAnchorLeadIn: relSec < -0.02,
+  };
+}
+
+export function isClippedShortRelease(
+  recordedHeldMs: number | null | undefined,
+  durSec: number,
+  quarterBeatSec: number,
+): boolean {
+  if (
+    recordedHeldMs === null ||
+    recordedHeldMs === undefined ||
+    !Number.isFinite(recordedHeldMs) ||
+    recordedHeldMs <= 0
+  ) {
+    return false;
+  }
+  if (durSec < 1.2 * Math.max(0.16, quarterBeatSec)) return false;
+  return recordedHeldMs / 1000 < durSec * 0.45;
+}
+
 export function buildBlindRhythmTimeline(
   steps: readonly BlindStep[],
-  stepTimingsMs: readonly BlindStepTiming[],
+  stepTimingsMs: readonly BlindRhythmStepTiming[],
   visibleStartStep: number,
   beatSec: number,
 ): BlindRhythmTimelineData {
@@ -108,6 +190,13 @@ export function buildBlindRhythmTimeline(
   let hiMidi = -Infinity;
   const rawStarts: number[] = [];
   const rawDurs: number[] = [];
+  const rawLhDurs: number[] = [];
+  const rawRhDurs: number[] = [];
+  const hasExplicitLhArr: boolean[] = [];
+  const hasExplicitRhArr: boolean[] = [];
+  const lCounts: number[] = [];
+  const rCounts: number[] = [];
+  const topMidis: number[] = [];
   let runningSec = 0;
 
   for (let i = 0; i < steps.length; i += 1) {
@@ -122,9 +211,50 @@ export function buildBlindRhythmTimeline(
       timing !== undefined && Number.isFinite(timing.durMs)
         ? Math.max(0.07, timing.durMs / 1000)
         : fallbackDurSec;
+    const hasExplicitLh =
+      timing?.lhDurMs !== undefined && Number.isFinite(timing.lhDurMs) && timing.lhDurMs > 0;
+    const hasExplicitRh =
+      timing?.rhDurMs !== undefined && Number.isFinite(timing.rhDurMs) && timing.rhDurMs > 0;
+    const lhRaw = hasExplicitLh ? Math.max(0.07, timing!.lhDurMs! / 1000) : durSec;
+    const rhRaw = hasExplicitRh ? Math.max(0.07, timing!.rhDurMs! / 1000) : durSec;
+
     rawStarts.push(startSec);
     rawDurs.push(durSec);
+    rawLhDurs.push(lhRaw);
+    rawRhDurs.push(rhRaw);
+    hasExplicitLhArr.push(hasExplicitLh);
+    hasExplicitRhArr.push(hasExplicitRh);
     runningSec = Math.max(runningSec, startSec + durSec);
+
+    let lCount = 0;
+    let rCount = 0;
+    let topMidi = 60;
+    let hasTop = false;
+    for (const n of step.notes) {
+      if (n.hand === 'L') lCount += 1;
+      else rCount += 1;
+      if (!hasTop || n.midi > topMidi) {
+        topMidi = n.midi;
+        hasTop = true;
+      }
+      if (n.midi < loMidi) loMidi = n.midi;
+      if (n.midi > hiMidi) hiMidi = n.midi;
+    }
+    lCounts.push(lCount);
+    rCounts.push(rCount);
+    topMidis.push(topMidi);
+  }
+
+  // Reverse scan for next same-hand onset index so independent IOI caps stay O(n)
+  const nextLIndex = new Array<number>(steps.length).fill(-1);
+  const nextRIndex = new Array<number>(steps.length).fill(-1);
+  let lastL = -1;
+  let lastR = -1;
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    nextLIndex[i] = lastL;
+    nextRIndex[i] = lastR;
+    if (lCounts[i]! > 0) lastL = i;
+    if (rCounts[i]! > 0) lastR = i;
   }
 
   const items: BlindRhythmTimelineItem[] = [];
@@ -141,23 +271,32 @@ export function buildBlindRhythmTimeline(
     const durSec = Math.max(0.06, Math.min(rawDurs[i]!, ioiSec));
     const restAfterSec = hasNext ? Math.max(0, rawStarts[i + 1]! - (startSec + durSec)) : 0;
 
-    let lCount = 0;
-    let rCount = 0;
-    let topMidi = 60;
-    let hasTop = false;
-    for (const n of step.notes) {
-      if (n.hand === 'L') lCount += 1;
-      else rCount += 1;
-      if (!hasTop || n.midi > topMidi) {
-        topMidi = n.midi;
-        hasTop = true;
-      }
-      if (n.midi < loMidi) loMidi = n.midi;
-      if (n.midi > hiMidi) hiMidi = n.midi;
-    }
+    const lCount = lCounts[i]!;
+    const rCount = rCounts[i]!;
+    const hasL = lCount > 0;
+    const hasR = rCount > 0;
+    const nextL = nextLIndex[i]!;
+    const nextR = nextRIndex[i]!;
 
-    if (startSec + durSec > totalSec) {
-      totalSec = startSec + durSec;
+    const lhCapSec =
+      nextL >= 0
+        ? Math.max(0.06, rawStarts[nextL]! - startSec)
+        : hasExplicitLhArr[i]!
+          ? rawLhDurs[i]!
+          : Math.max(0.12, (step.durBeats ?? 2) * beatSec);
+    const rhCapSec =
+      nextR >= 0
+        ? Math.max(0.06, rawStarts[nextR]! - startSec)
+        : hasExplicitRhArr[i]!
+          ? rawRhDurs[i]!
+          : Math.max(0.12, (step.durBeats ?? 2) * beatSec);
+
+    const lhDurSec = hasL ? Math.max(0.06, Math.min(rawLhDurs[i]!, lhCapSec)) : 0;
+    const rhDurSec = hasR ? Math.max(0.06, Math.min(rawRhDurs[i]!, rhCapSec)) : 0;
+
+    const itemEnd = Math.max(startSec + durSec, startSec + lhDurSec, startSec + rhDurSec);
+    if (itemEnd > totalSec) {
+      totalSec = itemEnd;
     }
 
     items.push({
@@ -165,13 +304,15 @@ export function buildBlindRhythmTimeline(
       globalIndex: visibleStartStep + i,
       startSec,
       durSec,
+      lhDurSec,
+      rhDurSec,
       restAfterSec,
-      hasL: lCount > 0,
-      hasR: rCount > 0,
+      hasL,
+      hasR,
       lCount,
       rCount,
       totalNotes: step.notes.length,
-      topMidi,
+      topMidi: topMidis[i]!,
     });
   }
 
@@ -192,7 +333,7 @@ export function buildBlindRhythmTimeline(
 
 export interface BlindRhythmRibbonProps {
   readonly steps: readonly BlindStep[];
-  readonly stepTimingsMs: readonly BlindStepTiming[];
+  readonly stepTimingsMs: readonly BlindRhythmStepTiming[];
   readonly visibleStartStep: number;
   readonly beatSec: number;
   readonly hands: 'rh' | 'lh' | 'both';
@@ -202,6 +343,8 @@ export interface BlindRhythmRibbonProps {
   readonly isDemoPlaying: boolean;
   readonly demoStepIdx: number | null;
   readonly getDemoSongRelMs: () => number | null;
+  readonly beatsPerBar?: number | undefined;
+  readonly firstDownbeatOffsetMs?: number | undefined;
   readonly liveStats: {
     readonly done: number;
     readonly total: number;
@@ -245,6 +388,8 @@ export function BlindRhythmRibbon({
   isDemoPlaying,
   demoStepIdx,
   getDemoSongRelMs,
+  beatsPerBar = 4,
+  firstDownbeatOffsetMs = 0,
   liveStats,
   combo,
   missHintText,
@@ -253,11 +398,43 @@ export function BlindRhythmRibbon({
   const t = useT();
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [isAnchorLeadIn, setIsAnchorLeadIn] = useState(false);
+  const leadInRef = useRef(false);
+
+  const setLeadInIfChanged = (next: boolean): void => {
+    if (leadInRef.current !== next) {
+      leadInRef.current = next;
+      setIsAnchorLeadIn(next);
+    }
+  };
+
+  useEffect(() => {
+    if (!isDemoPlaying) {
+      setLeadInIfChanged(false);
+    }
+  }, [isDemoPlaying]);
 
   const timeline = useMemo(
     () => buildBlindRhythmTimeline(steps, stepTimingsMs, visibleStartStep, beatSec),
     [beatSec, stepTimingsMs, steps, visibleStartStep],
   );
+
+  // Precompute per-hand next onset seconds for independent non-overlapping bar caps
+  const nextHandStartSecs = useMemo(() => {
+    const n = timeline.items.length;
+    const nextL = new Array<number | undefined>(n).fill(undefined);
+    const nextR = new Array<number | undefined>(n).fill(undefined);
+    let lastL: number | undefined;
+    let lastR: number | undefined;
+    for (let i = n - 1; i >= 0; i -= 1) {
+      const it = timeline.items[i]!;
+      nextL[i] = lastL;
+      nextR[i] = lastR;
+      if (it.hasL) lastL = it.startSec;
+      if (it.hasR) lastR = it.startSec;
+    }
+    return { nextL, nextR };
+  }, [timeline]);
 
   // 动态缩放：保证任意 BPM 下 1 个四分拍约 56px 宽度，既看清长短又预判 2.5~3 小节
   const pxPerSec = useMemo(
@@ -292,6 +469,8 @@ export function BlindRhythmRibbon({
   const showPitchContour = tier === 'guided' && hands !== 'both';
   const liveStateRef = useRef({
     timeline,
+    steps,
+    nextHandStartSecs,
     pxPerSec,
     hands,
     tier,
@@ -301,10 +480,14 @@ export function BlindRhythmRibbon({
     focusGlobal,
     focusLocalIdx,
     getDemoSongRelMs,
+    beatsPerBar,
+    firstDownbeatOffsetMs,
     showPitchContour,
   });
   liveStateRef.current = {
     timeline,
+    steps,
+    nextHandStartSecs,
     pxPerSec,
     hands,
     tier,
@@ -314,6 +497,8 @@ export function BlindRhythmRibbon({
     focusGlobal,
     focusLocalIdx,
     getDemoSongRelMs,
+    beatsPerBar,
+    firstDownbeatOffsetMs,
     showPitchContour,
   };
 
@@ -370,14 +555,13 @@ export function BlindRhythmRibbon({
 
       let cameraSec = cameraRef.current.sec;
       let keepAnimating = false;
+      let leadInActive = false;
 
       if (st.isDemoPlaying) {
         const songRelMs = st.getDemoSongRelMs();
-        if (songRelMs !== null && Number.isFinite(songRelMs)) {
-          cameraSec = Math.max(0, (songRelMs - st.timeline.baseOffsetMs) / 1000);
-        } else {
-          cameraSec = targetSec;
-        }
+        const cam = computeDemoCameraPosition(songRelMs, st.timeline.baseOffsetMs, targetSec);
+        cameraSec = cam.cameraSec;
+        leadInActive = cam.isAnchorLeadIn;
         cameraRef.current.sec = cameraSec;
         keepAnimating = true;
       } else {
@@ -391,6 +575,7 @@ export function BlindRhythmRibbon({
           cameraRef.current.sec = cameraSec;
         }
       }
+      setLeadInIfChanged(leadInActive);
 
       const activePresses = st.stream?.activePresses ?? [];
       if (activePresses.length > 0) {
@@ -430,45 +615,68 @@ export function BlindRhythmRibbon({
         ctx.fillRect(0, 29, width, 36);
       }
 
-      // Beat grid lines & bottom pulse dots
+      // Beat grid lines & bottom pulse dots (aligned to pickup / true barline offset)
       const qBeat = st.timeline.quarterBeatSec;
-      const firstBeatIdx = Math.max(0, Math.floor(viewLeftSec / qBeat));
-      const lastBeatIdx = Math.ceil(viewRightSec / qBeat);
-      for (let b = firstBeatIdx; b <= lastBeatIdx; b += 1) {
-        const beatTime = b * qBeat;
-        const bx = playheadX + (beatTime - cameraSec) * scale;
-        const isDownbeat = b % 4 === 0;
+      const barlineTicks = computeBarlineTicks(
+        viewLeftSec,
+        viewRightSec,
+        qBeat,
+        st.beatsPerBar,
+        st.firstDownbeatOffsetMs,
+      );
+      for (const tick of barlineTicks) {
+        const bx = playheadX + (tick.timeSec - cameraSec) * scale;
+        const isDownbeat = tick.isDownbeat;
 
         ctx.strokeStyle = isDownbeat
-          ? 'rgba(226, 232, 240, 0.18)'
+          ? 'rgba(226, 232, 240, 0.2)'
           : 'rgba(148, 163, 184, 0.07)';
-        ctx.lineWidth = isDownbeat ? 1.2 : 1;
+        ctx.lineWidth = isDownbeat ? 1.25 : 1;
         ctx.beginPath();
         ctx.moveTo(bx, 25);
         ctx.lineTo(bx, 70);
         ctx.stroke();
 
-        const nearHead = st.isDemoPlaying && Math.abs(beatTime - cameraSec) < 0.085;
+        const nearHead =
+          st.isDemoPlaying && !leadInActive && Math.abs(tick.timeSec - cameraSec) < 0.085;
         ctx.beginPath();
         ctx.arc(bx, 75.5, isDownbeat ? (nearHead ? 3.5 : 2.6) : nearHead ? 2.4 : 1.7, 0, Math.PI * 2);
         ctx.fillStyle = nearHead
           ? '#5eead4'
           : isDownbeat
-            ? 'rgba(226, 232, 240, 0.65)'
+            ? 'rgba(226, 232, 240, 0.68)'
             : 'rgba(148, 163, 184, 0.28)';
         ctx.fill();
       }
 
-      // Compute visible hold ratios per global step index
+      // Compute visible hold ratios per global step index (overall + independent L/R hand)
       const liveHoldByStep = new Map<number, number>();
+      const liveHoldLByStep = new Map<number, number>();
+      const liveHoldRByStep = new Map<number, number>();
+      const firstGlobal = st.timeline.items[0]?.globalIndex ?? 0;
       for (const press of activePresses) {
-        const localIdx = press.stepIndex - (st.timeline.items[0]?.globalIndex ?? 0);
+        const localIdx = press.stepIndex - firstGlobal;
         const item = st.timeline.items[localIdx];
         if (item === undefined) continue;
         const heldSec = Math.max(0, (nowMs - press.downAtMs) / 1000);
-        const ratio = clamp01(heldSec / Math.max(0.08, item.durSec));
-        const prev = liveHoldByStep.get(press.stepIndex) ?? 0;
-        if (ratio > prev) liveHoldByStep.set(press.stepIndex, ratio);
+        const stepRatio = clamp01(heldSec / Math.max(0.08, item.durSec));
+        const prevStep = liveHoldByStep.get(press.stepIndex) ?? 0;
+        if (stepRatio > prevStep) liveHoldByStep.set(press.stepIndex, stepRatio);
+
+        const stepObj = st.steps[localIdx];
+        const matchedNote = stepObj?.notes.find((n) => n.midi === press.midi);
+        const hand = matchedNote?.hand ?? (press.midi < 60 ? 'L' : 'R');
+        if (hand === 'L') {
+          const lDenom = Math.max(0.08, item.lhDurSec > 0 ? item.lhDurSec : item.durSec);
+          const lRatio = clamp01(heldSec / lDenom);
+          const prevL = liveHoldLByStep.get(press.stepIndex) ?? 0;
+          if (lRatio > prevL) liveHoldLByStep.set(press.stepIndex, lRatio);
+        } else {
+          const rDenom = Math.max(0.08, item.rhDurSec > 0 ? item.rhDurSec : item.durSec);
+          const rRatio = clamp01(heldSec / rDenom);
+          const prevR = liveHoldRByStep.get(press.stepIndex) ?? 0;
+          if (rRatio > prevR) liveHoldRByStep.set(press.stepIndex, rRatio);
+        }
       }
 
       // Optional subtle relative pitch-contour connector in L1 single-hand mode
@@ -501,8 +709,21 @@ export function BlindRhythmRibbon({
           nextItem !== undefined
             ? Math.max(8, (nextItem.startSec - item.startSec) * scale - 2.5)
             : Infinity;
-        const rawW = item.durSec * scale;
-        const barW = Math.max(10, Math.min(rawW, maxGapW));
+        const barW = Math.max(10, Math.min(item.durSec * scale, maxGapW));
+
+        const nextRStart = st.nextHandStartSecs.nextR[i];
+        const maxRhGapW =
+          nextRStart !== undefined ? Math.max(8, (nextRStart - item.startSec) * scale - 2.5) : Infinity;
+        const rhBarW = item.hasR
+          ? Math.max(10, Math.min(item.rhDurSec * scale, maxRhGapW))
+          : 0;
+
+        const nextLStart = st.nextHandStartSecs.nextL[i];
+        const maxLhGapW =
+          nextLStart !== undefined ? Math.max(8, (nextLStart - item.startSec) * scale - 2.5) : Infinity;
+        const lhBarW = item.hasL
+          ? Math.max(10, Math.min(item.lhDurSec * scale, maxLhGapW))
+          : 0;
 
         // Dashed rest marker in clear empty gap
         if (item.restAfterSec >= qBeat * 0.75 && nextItem !== undefined) {
@@ -521,17 +742,15 @@ export function BlindRhythmRibbon({
           }
         }
 
-        if (x0 + barW < -12 || x0 > width + 12) continue;
+        const cullW = st.hands === 'both' ? Math.max(rhBarW, lhBarW, barW) : barW;
+        if (x0 + cullW < -12 || x0 > width + 12) continue;
 
-        const isDemoHere = st.isDemoPlaying && item.globalIndex === st.focusGlobal;
+        const isDemoHere = st.isDemoPlaying && !leadInActive && item.globalIndex === st.focusGlobal;
         const isCurrent =
           !st.isDemoPlaying && st.stream !== null && !st.stream.completed && item.globalIndex === st.stream.cursor;
         const isPast = st.stream !== null && item.globalIndex < st.stream.cursor;
         const hadMistake = (st.stream?.mistakesByStep[item.globalIndex]?.length ?? 0) > 0;
         const recordedHeldMs = st.stream?.heldMsByStep[item.globalIndex] ?? null;
-        const liveHoldRatio = liveHoldByStep.get(item.globalIndex);
-        const demoProgress =
-          isDemoHere ? clamp01((cameraSec - item.startSec) / Math.max(0.08, item.durSec)) : 0;
 
         // Vertical lanes
         const drawLaneBar = (
@@ -539,7 +758,19 @@ export function BlindRhythmRibbon({
           h: number,
           isLeft: boolean,
           isChordInHand: boolean,
+          laneBarW: number,
+          laneDurSec: number,
+          laneLiveHoldRatio: number | undefined,
         ): void => {
+          const laneDemoActive =
+            st.isDemoPlaying &&
+            !leadInActive &&
+            (item.globalIndex === st.focusGlobal ||
+              (cameraSec >= item.startSec && cameraSec < item.startSec + laneDurSec));
+          const laneDemoProgress = laneDemoActive
+            ? clamp01((cameraSec - item.startSec) / Math.max(0.08, laneDurSec))
+            : 0;
+
           const accent = isLeft ? '#38bdf8' : '#2dd4bf';
           let fill = isLeft ? 'rgba(56, 189, 248, 0.16)' : 'rgba(45, 212, 191, 0.16)';
           let stroke = isLeft ? 'rgba(56, 189, 248, 0.42)' : 'rgba(45, 212, 191, 0.42)';
@@ -560,7 +791,7 @@ export function BlindRhythmRibbon({
             }
           }
 
-          if (isDemoHere) {
+          if (laneDemoActive) {
             fill = isLeft ? 'rgba(56, 189, 248, 0.28)' : 'rgba(45, 212, 191, 0.28)';
             stroke = accent;
             lineW = 1.6;
@@ -576,58 +807,63 @@ export function BlindRhythmRibbon({
             }
           }
 
-          drawRoundedBar(ctx, x0, y, barW, h, 5);
+          drawRoundedBar(ctx, x0, y, laneBarW, h, 5);
           ctx.fillStyle = fill;
           ctx.fill();
 
           // Live demo sweep fill
-          if (isDemoHere && demoProgress > 0) {
+          if (laneDemoActive && laneDemoProgress > 0) {
             ctx.save();
-            drawRoundedBar(ctx, x0, y, barW, h, 5);
+            drawRoundedBar(ctx, x0, y, laneBarW, h, 5);
             ctx.clip();
             ctx.fillStyle = isLeft ? 'rgba(56, 189, 248, 0.55)' : 'rgba(45, 212, 191, 0.55)';
-            ctx.fillRect(x0, y, barW * demoProgress, h);
+            ctx.fillRect(x0, y, laneBarW * laneDemoProgress, h);
             ctx.restore();
           }
 
           // Live active-press hold fill OR recorded held duration fill
-          if (liveHoldRatio !== undefined && liveHoldRatio > 0) {
+          if (laneLiveHoldRatio !== undefined && laneLiveHoldRatio > 0) {
             ctx.save();
-            drawRoundedBar(ctx, x0, y, barW, h, 5);
+            drawRoundedBar(ctx, x0, y, laneBarW, h, 5);
             ctx.clip();
             ctx.fillStyle =
-              liveHoldRatio >= 0.85 ? 'rgba(52, 211, 153, 0.78)' : 'rgba(52, 211, 153, 0.52)';
-            ctx.fillRect(x0, y, barW * liveHoldRatio, h);
+              laneLiveHoldRatio >= 0.85 ? 'rgba(52, 211, 153, 0.78)' : 'rgba(52, 211, 153, 0.52)';
+            ctx.fillRect(x0, y, laneBarW * laneLiveHoldRatio, h);
             ctx.restore();
           } else if (isPast && recordedHeldMs !== null && recordedHeldMs > 0) {
-            const heldRatio = clamp01(recordedHeldMs / 1000 / Math.max(0.08, item.durSec));
+            const heldRatio = clamp01(recordedHeldMs / 1000 / Math.max(0.08, laneDurSec));
             if (heldRatio > 0.05) {
               ctx.save();
-              drawRoundedBar(ctx, x0, y, barW, h, 5);
+              drawRoundedBar(ctx, x0, y, laneBarW, h, 5);
               ctx.clip();
               ctx.fillStyle =
                 st.errorMode === 'gate' && hadMistake
                   ? 'rgba(251, 191, 36, 0.34)'
                   : 'rgba(52, 211, 153, 0.34)';
-              ctx.fillRect(x0, y, barW * heldRatio, h);
+              ctx.fillRect(x0, y, laneBarW * heldRatio, h);
               ctx.restore();
+            }
+            if (isClippedShortRelease(recordedHeldMs, laneDurSec, qBeat)) {
+              const tickX = x0 + Math.max(2, Math.min(laneBarW - 2, laneBarW * heldRatio));
+              ctx.fillStyle = '#fb923c';
+              ctx.fillRect(tickX - 1, y + 1, 2, Math.max(4, h - 2));
             }
           }
 
-          drawRoundedBar(ctx, x0, y, barW, h, 5);
+          drawRoundedBar(ctx, x0, y, laneBarW, h, 5);
           ctx.strokeStyle = stroke;
           ctx.lineWidth = lineW;
           ctx.stroke();
 
           // Multi-note chord double-layer stripe (without showing pitch names)
-          if (isChordInHand && barW >= 14) {
+          if (isChordInHand && laneBarW >= 14) {
             ctx.strokeStyle = isPast
               ? 'rgba(226, 232, 240, 0.45)'
               : 'rgba(241, 245, 249, 0.55)';
             ctx.lineWidth = 1.4;
             ctx.beginPath();
             ctx.moveTo(x0 + 4, y + 3.5);
-            ctx.lineTo(x0 + barW - 4, y + 3.5);
+            ctx.lineTo(x0 + laneBarW - 4, y + 3.5);
             ctx.stroke();
           }
 
@@ -648,10 +884,26 @@ export function BlindRhythmRibbon({
             ctx.stroke();
           }
           if (item.hasR) {
-            drawLaneBar(29, 14, false, item.rCount >= 2);
+            drawLaneBar(
+              29,
+              14,
+              false,
+              item.rCount >= 2,
+              rhBarW,
+              item.rhDurSec,
+              liveHoldRByStep.get(item.globalIndex),
+            );
           }
           if (item.hasL) {
-            drawLaneBar(50, 14, true, item.lCount >= 2);
+            drawLaneBar(
+              50,
+              14,
+              true,
+              item.lCount >= 2,
+              lhBarW,
+              item.lhDurSec,
+              liveHoldLByStep.get(item.globalIndex),
+            );
           }
         } else {
           const isLeft = st.hands === 'lh';
@@ -659,19 +911,32 @@ export function BlindRhythmRibbon({
             ? getContourY(item.topMidi, st.timeline.minMidi, st.timeline.maxMidi)
             : 39;
           const barH = st.showPitchContour ? 12 : 15;
-          drawLaneBar(barY, barH, isLeft, item.totalNotes >= 2);
+          drawLaneBar(
+            barY,
+            barH,
+            isLeft,
+            item.totalNotes >= 2,
+            barW,
+            item.durSec,
+            liveHoldByStep.get(item.globalIndex),
+          );
         }
       }
 
-      // Playhead line + top pointer triangle
-      ctx.strokeStyle = st.isDemoPlaying ? '#2dd4bf' : 'rgba(94, 234, 212, 0.85)';
+      // Playhead line + top pointer triangle (subtle amber during anchor lead-in)
+      const headColor = leadInActive
+        ? 'rgba(251, 191, 36, 0.88)'
+        : st.isDemoPlaying
+          ? '#2dd4bf'
+          : 'rgba(94, 234, 212, 0.85)';
+      ctx.strokeStyle = headColor;
       ctx.lineWidth = st.isDemoPlaying ? 2 : 1.6;
       ctx.beginPath();
       ctx.moveTo(playheadX, 24);
       ctx.lineTo(playheadX, 78);
       ctx.stroke();
 
-      ctx.fillStyle = '#5eead4';
+      ctx.fillStyle = leadInActive ? '#fcd34d' : '#5eead4';
       ctx.beginPath();
       ctx.moveTo(playheadX - 4, 22);
       ctx.lineTo(playheadX + 4, 22);
@@ -708,16 +973,20 @@ export function BlindRhythmRibbon({
       ro.disconnect();
     };
   }, [
+    beatsPerBar,
     demoStepIdx,
     errorMode,
+    firstDownbeatOffsetMs,
     focusGlobal,
     focusLocalIdx,
     getDemoSongRelMs,
     hands,
     isDemoPlaying,
+    nextHandStartSecs,
     pxPerSec,
     shakeSeq,
     showPitchContour,
+    steps,
     stream,
     tier,
     timeline,
@@ -764,7 +1033,9 @@ export function BlindRhythmRibbon({
             </span>
           ) : null}
           {isDemoPlaying ? (
-            <span className="brr-demo-pill">{t('blindplay.ribbon.demoTag')}</span>
+            <span className={isAnchorLeadIn ? 'brr-anchor-pill' : 'brr-demo-pill'}>
+              {t(isAnchorLeadIn ? 'blindplay.ribbon.anchorTag' : 'blindplay.ribbon.demoTag')}
+            </span>
           ) : null}
           {!isDemoPlaying && isHoldingActive ? (
             <span className="brr-hold-pill">{t('blindplay.ribbon.holdTip')}</span>
