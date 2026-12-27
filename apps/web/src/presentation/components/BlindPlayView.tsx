@@ -382,6 +382,14 @@ export function BlindPlayAnswer({
   const [handSize, setHandSize] = useState<HandSize>(
     () => question.initialHandSize ?? getBlindHandSizePref(),
   );
+
+  useEffect(() => {
+    setFingeringEngine(settings.blindFingeringEngine);
+  }, [settings.blindFingeringEngine]);
+
+  useEffect(() => {
+    setHandSize(settings.blindHandSize);
+  }, [settings.blindHandSize]);
   const [previewStepIdx, setPreviewStepIdx] = useState<number | null>(null);
   const [lumikeyLoadState, setLumikeyLoadState] = useState<LumikeyLoadState>(
     () => getLumikeyLoadStateBridge(),

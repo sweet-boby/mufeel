@@ -3,7 +3,12 @@
  */
 
 import { useRef, useSyncExternalStore, type JSX } from 'react';
-import type { BlindErrorMode, BlindGuidanceTier } from '@yuegan/core';
+import type {
+  BlindErrorMode,
+  BlindGuidanceTier,
+  FingeringEngineId,
+  HandSize,
+} from '@yuegan/core';
 import { LANGUAGES, useLang, useT } from '../../i18n';
 import type { Lang } from '../../i18n/types';
 import * as Progress from '../../infrastructure/progress';
@@ -212,6 +217,35 @@ export function SettingsScreen(): JSX.Element {
         t('settings.blindAutoAccompanyDesc'),
         toggle(settings.blindAutoAccompany, (value) =>
           Progress.updateSettings({ blindAutoAccompany: value }),
+        ),
+      )}
+
+      {row(
+        t('settings.blindFingeringEngine'),
+        t('settings.blindFingeringEngineDesc'),
+        select(
+          settings.blindFingeringEngine,
+          [
+            ['ergonomic-v3', t('settings.blindFingeringEngine.ergonomicV3')],
+            ['classic-v2', t('settings.blindFingeringEngine.classicV2')],
+            ['ackit-beam', t('settings.blindFingeringEngine.ackitBeam')],
+            ['lumikey-ai', t('settings.blindFingeringEngine.lumikeyAi')],
+          ],
+          (value) => Progress.setBlindFingeringEngine(value as FingeringEngineId),
+        ),
+      )}
+
+      {row(
+        t('settings.blindHandSize'),
+        t('settings.blindHandSizeDesc'),
+        select(
+          settings.blindHandSize,
+          [
+            ['small', t('settings.blindHandSize.small')],
+            ['medium', t('settings.blindHandSize.medium')],
+            ['large', t('settings.blindHandSize.large')],
+          ],
+          (value) => Progress.setBlindHandSize(value as HandSize),
         ),
       )}
 
