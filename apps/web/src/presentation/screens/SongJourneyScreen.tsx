@@ -210,8 +210,8 @@ function formatTransposeSigned(semi: number): string {
 function formatChordListForDisplay(
   symbols: readonly string[],
   effectiveKeyRoot: number,
-): string {
-  if (symbols.length === 0) return '—';
+): readonly string[] {
+  if (symbols.length === 0) return [];
   const plan = planChordTransitionDrill({
     rawChordSymbols: symbols,
     keyRoot: effectiveKeyRoot,
@@ -228,7 +228,7 @@ function formatChordListForDisplay(
       out.push(sym);
     }
   }
-  return out.join(' · ');
+  return out;
 }
 
 interface ImprovLoopBundle {
@@ -255,6 +255,7 @@ export function SongJourneyScreen({
 }): JSX.Element {
   const t = useT();
   useProgressVersion();
+  const settings = Progress.getState().settings;
   const normalizedId = normalizePop909Id(songId);
   const catalog = usePop909Catalog();
   const songSnap = usePop909Song(normalizedId);
@@ -347,6 +348,8 @@ export function SongJourneyScreen({
       setIsFlowPlaying(false);
       setIsImprovPlaying(false);
       setStep1DemoPlaying(false);
+      setFlowActiveSlotIdx(0);
+      setFlowMatchedMidis([]);
       setCurrentStep(initialStep);
     }
   }, [initialStep]);
@@ -420,6 +423,14 @@ export function SongJourneyScreen({
     [normalizedId, lrcModalOpen],
   );
 
+  // Align minor-key degree reference with song-blueprint's relative major (e.g. A minor -> C major, so Am = 6级/vi across Steps 1–4)
+  const degreeRefKeyRoot = useMemo(() => {
+    if (blueprint === null) return 60;
+    return blueprint.effectiveMode === 'minor'
+      ? 60 + ((((blueprint.effectiveKeyRoot + 3) % 12) + 12) % 12)
+      : blueprint.effectiveKeyRoot;
+  }, [blueprint]);
+
   // Step 1 Plan
   const step1Plan = useMemo(() => {
     if (blueprint === null) return null;
@@ -429,12 +440,12 @@ export function SongJourneyScreen({
         : ['C', 'G', 'Am', 'F'];
     return planChordTransitionDrill({
       rawChordSymbols: rawSyms,
-      keyRoot: blueprint.effectiveKeyRoot,
+      keyRoot: degreeRefKeyRoot,
       voicingStyle: step1Voicing,
       handsMode: 'both-pop',
       loops: 1,
     });
-  }, [blueprint, step1Voicing]);
+  }, [blueprint, degreeRefKeyRoot, step1Voicing]);
 
   const step1Demo = useMemo(
     () => (step1Plan !== null ? buildStep1DemoFrames(step1Plan) : null),
@@ -560,6 +571,31 @@ export function SongJourneyScreen({
     };
   }, [activeImprovWindow, blueprint, improvMotif, improvSubMode, tempoScale]);
 
+  const scaledImprovWindow = useMemo<ImprovWindow | null>(() => {
+    if (activeImprovWindow === null) return null;
+    if (improvLoopBundle === null) return activeImprovWindow;
+    return {
+      ...activeImprovWindow,
+      startSec: 0,
+      endSec: improvLoopBundle.totalDurationSec,
+      chordSpans: activeImprovWindow.chordSpans.map((sp, idx) => {
+        const rel = improvLoopBundle.chordSpansRel[idx];
+        return rel !== undefined
+          ? { ...sp, startSec: rel.startSec, endSec: rel.endSec }
+          : sp;
+      }),
+    };
+  }, [activeImprovWindow, improvLoopBundle]);
+
+  const getImprovElapsedMs = useCallback((): number | null => {
+    const raw = pianoEngine.getPlaybackElapsedMs();
+    if (raw === null || improvLoopBundle === null || improvLoopBundle.totalDurationSec <= 0) {
+      return raw;
+    }
+    const loopMs = improvLoopBundle.totalDurationSec * 1000;
+    return ((raw % loopMs) + loopMs) % loopMs;
+  }, [improvLoopBundle]);
+
   const activeImprovSpan = useMemo(() => {
     if (improvLoopBundle === null || improvLoopBundle.chordSpansRel.length === 0) return null;
     const idx = Math.max(0, Math.min(improvLoopBundle.chordSpansRel.length - 1, improvActiveSpanIdx));
@@ -591,6 +627,8 @@ export function SongJourneyScreen({
     (step: SongJourneyStep) => {
       stopAllPlayback();
       setFlowSummary(null);
+      setFlowActiveSlotIdx(0);
+      setFlowMatchedMidis([]);
       setPedalHintState('idle');
       setCurrentStep(step);
       Progress.updateSongJourney(normalizedId, { currentStep: step });
@@ -607,6 +645,8 @@ export function SongJourneyScreen({
       setStep1MatchedMidis([]);
       setGateSlotIdx(0);
       setGateMatchedMidis([]);
+      setFlowActiveSlotIdx(0);
+      setFlowMatchedMidis([]);
       setFlowSummary(null);
       setKeyMode(nextMode);
       const customVal = nextCustom ?? customTranspose;
@@ -1316,10 +1356,11 @@ export function SongJourneyScreen({
   const keyDisplay = pitchClassLabel(blueprint.effectiveKeyRoot % 12, blueprint.effectiveKeyRoot);
   const modeDisplay =
     blueprint.effectiveMode === 'minor' ? t('songJourney.modeMinor') : t('songJourney.modeMajor');
-  const coreChordsText = formatChordListForDisplay(
+  const coreChordsList = formatChordListForDisplay(
     blueprint.coreChordSymbols,
-    blueprint.effectiveKeyRoot,
+    degreeRefKeyRoot,
   );
+  const coreChordsText = coreChordsList.length > 0 ? coreChordsList.join(' · ') : '—';
   const stepCompleted = savedJourney?.stepCompleted ?? [false, false, false, false, false];
   const masteredBlocks = new Set(savedJourney?.masteredBlockIds ?? []);
 
@@ -1346,7 +1387,7 @@ export function SongJourneyScreen({
         <div className="cac-top-row">
           <div className="cac-identity">
             <span className="cac-symbol">
-              {formatChordNodeSymbol(step1ActiveNode, blueprint.effectiveKeyRoot)}
+              {formatChordNodeSymbol(step1ActiveNode, degreeRefKeyRoot)}
             </span>
             <span className="cac-degree-pill">
               {t('chordtransition.degreeBadge', {
@@ -1414,7 +1455,10 @@ export function SongJourneyScreen({
   const toggleBlockSelection = (blockId: string): void => {
     stopAllPlayback();
     setFlowSummary(null);
+    setFlowActiveSlotIdx(0);
+    setFlowMatchedMidis([]);
     setGateSlotIdx(0);
+    setGateMatchedMidis([]);
     setSelectedBlockIds((prev) =>
       prev.includes(blockId) ? prev.filter((id) => id !== blockId) : [...prev, blockId],
     );
@@ -1479,6 +1523,8 @@ export function SongJourneyScreen({
             className={Math.abs(tempoScale - scale) < 0.02 ? 'blind-seg-btn active' : 'blind-seg-btn'}
             onClick={() => {
               stopAllPlayback();
+              setFlowActiveSlotIdx(0);
+              setFlowMatchedMidis([]);
               setTempoScale(scale);
             }}
           >
@@ -1505,7 +1551,10 @@ export function SongJourneyScreen({
         onClick={() => {
           stopAllPlayback();
           setFlowSummary(null);
+          setFlowActiveSlotIdx(0);
+          setFlowMatchedMidis([]);
           setGateSlotIdx(0);
+          setGateMatchedMidis([]);
           setSelectedBlockIds([]);
         }}
       >
@@ -1656,7 +1705,7 @@ export function SongJourneyScreen({
           <span>
             {t('songJourney.xrayChords', {
               list: coreChordsText,
-              n: blueprint.coreChordSymbols.length,
+              n: coreChordsList.length,
             })}
           </span>
           <span>
@@ -1709,14 +1758,22 @@ export function SongJourneyScreen({
                   <button
                     type="button"
                     className={step1Voicing === 'smooth' ? 'blind-seg-btn active' : 'blind-seg-btn'}
-                    onClick={() => setStep1Voicing('smooth')}
+                    onClick={() => {
+                      stopAllPlayback();
+                      setStep1MatchedMidis([]);
+                      setStep1Voicing('smooth');
+                    }}
                   >
                     {t('songJourney.step1.voicingSmooth')}
                   </button>
                   <button
                     type="button"
                     className={step1Voicing === 'root-only' ? 'blind-seg-btn active' : 'blind-seg-btn'}
-                    onClick={() => setStep1Voicing('root-only')}
+                    onClick={() => {
+                      stopAllPlayback();
+                      setStep1MatchedMidis([]);
+                      setStep1Voicing('root-only');
+                    }}
                   >
                     {t('songJourney.step1.voicingRoot')}
                   </button>
@@ -1728,7 +1785,7 @@ export function SongJourneyScreen({
               {step1Plan.chords.map((node, idx) => {
                 const isDone = step1Done || step1Cursor >= node.endStep;
                 const isActive = idx === step1ActiveChordIdx;
-                const sym = formatChordNodeSymbol(node, blueprint.effectiveKeyRoot);
+                const sym = formatChordNodeSymbol(node, degreeRefKeyRoot);
                 return (
                   <div key={`${idx}-${sym}`} className="chord-flow-item">
                     {idx > 0 ? <span className="chord-flow-arrow">→</span> : null}
@@ -1771,6 +1828,13 @@ export function SongJourneyScreen({
               matchedMidis={step1MatchedMidis}
               flashKey={flashKey}
               tier="guided"
+              handStyle={settings.handStyle}
+              handOpacity={settings.handOpacity}
+              handScale={settings.handScale}
+              fingerSpread={settings.fingerSpread}
+              stageZoom={settings.stageZoom}
+              blindNextPreview={settings.blindNextPreview}
+              handSize={settings.blindHandSize}
               stageHeader={step1StageHeader}
               commonToneMidis={
                 step1ActiveChordIdx > 0 && step1ActiveNode !== null
@@ -1917,46 +1981,6 @@ export function SongJourneyScreen({
               ) : null}
             </div>
 
-            {currentStep === 4 ? (
-              <div className="sj-transpose-bar">
-                <div className="sj-key-controls">
-                  <button type="button" className="btn small" onClick={() => shiftTranspose(-2)}>
-                    -2
-                  </button>
-                  <button type="button" className="btn small" onClick={() => shiftTranspose(-1)}>
-                    -1
-                  </button>
-                  <button
-                    type="button"
-                    className={`blind-seg-btn ${keyMode === 'beginner-white' ? 'active' : ''}`}
-                    onClick={() => switchKeyMode('beginner-white')}
-                  >
-                    {t('songJourney.keyMode.beginnerWhite')}
-                  </button>
-                  <button type="button" className="btn small" onClick={() => shiftTranspose(1)}>
-                    +1
-                  </button>
-                  <button type="button" className="btn small" onClick={() => shiftTranspose(2)}>
-                    +2
-                  </button>
-                  <button
-                    type="button"
-                    className={`blind-seg-btn ${keyMode === 'original' ? 'active' : ''}`}
-                    onClick={() => switchKeyMode('original')}
-                  >
-                    {t('songJourney.keyMode.original')}
-                  </button>
-                </div>
-                <span className="song-chip is-teal">
-                  {t('songJourney.transposeLabel', {
-                    key: keyDisplay,
-                    mode: modeDisplay,
-                    semi: formatTransposeSigned(blueprint.transposeSemitones),
-                  })}
-                </span>
-              </div>
-            ) : null}
-
             {renderBlockPills()}
 
             <FlowTimelineRibbon
@@ -2018,6 +2042,13 @@ export function SongJourneyScreen({
                 }
                 flashKey={flashKey}
                 tier={currentStep === 4 ? 'blind' : 'guided'}
+                handStyle={settings.handStyle}
+                handOpacity={settings.handOpacity}
+                handScale={settings.handScale}
+                fingerSpread={settings.fingerSpread}
+                stageZoom={settings.stageZoom}
+                blindNextPreview={settings.blindNextPreview}
+                handSize={settings.blindHandSize}
                 onPressKey={handleCanvasPress}
               />
             ) : null}
@@ -2090,8 +2121,8 @@ export function SongJourneyScreen({
               arrangement={null}
               mode="improv"
               isPlaying={isImprovPlaying}
-              getElapsedMs={getPlaybackElapsedMs}
-              activeImprovWindow={activeImprovWindow}
+              getElapsedMs={getImprovElapsedMs}
+              activeImprovWindow={scaledImprovWindow}
               improvSafeZone={improvSafeZone}
             />
 
@@ -2130,6 +2161,13 @@ export function SongJourneyScreen({
               activeStep={null}
               flashKey={flashKey}
               tier="anchor"
+              handStyle={settings.handStyle}
+              handOpacity={settings.handOpacity}
+              handScale={settings.handScale}
+              fingerSpread={settings.fingerSpread}
+              stageZoom={settings.stageZoom}
+              blindNextPreview={settings.blindNextPreview}
+              handSize={settings.blindHandSize}
               safeScaleMidis={improvSafeZone?.safeMidis}
               improvTargetMidis={improvSafeZone?.landingMidis}
               onPressKey={handleCanvasPress}

@@ -248,7 +248,7 @@ export function ChordTransitionAnswer({
       if (!fromMidiDevice || curSettings.midiSoundMode === 'web-echo') {
         const gain = Math.max(0.28, Math.min(0.95, (velocity / 127) * 0.85));
         pianoEngine.unlock();
-        pianoEngine.triggerNotes([midi], gain);
+        pianoEngine.triggerNotes([midi], 0.72, gain);
       }
       const curStep = question.plan.steps[stream.cursor];
       const isHit = curStep?.notes.some((n) => n.midi === midi) ?? false;
@@ -953,6 +953,7 @@ export function ChordTransitionAnswer({
           fingerSpread={settings.fingerSpread}
           stageZoom={settings.stageZoom}
           blindNextPreview={settings.blindNextPreview}
+          handSize={settings.blindHandSize}
           revealTarget={revealDiagramTarget}
           stageHeader={stageHeaderNode}
           commonToneMidis={

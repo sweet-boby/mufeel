@@ -98,7 +98,14 @@ export function SettingsScreen(): JSX.Element {
           }}
           onPointerUp={() => {
             pianoEngine.unlock();
-            void pianoEngine.playEvents([{ midi: 60, at: 0, dur: 0.4 }]);
+            if (pianoEngine.isReady()) {
+              void pianoEngine.playEvents([{ midi: 60, at: 0, dur: 0.4 }]).catch(() => {});
+            } else {
+              void pianoEngine
+                .load()
+                .then(() => pianoEngine.playEvents([{ midi: 60, at: 0, dur: 0.4 }]))
+                .catch(() => {});
+            }
           }}
         />,
       )}

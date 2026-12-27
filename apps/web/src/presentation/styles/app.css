@@ -769,3 +769,160 @@
 .blind-next-stage-btn:hover {
   filter: brightness(1.06);
 }
+
+.blind-stitch-cta-btn {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #bae6fd;
+  font-weight: 700;
+}
+
+.blind-stitch-cta-btn:hover {
+  background: rgba(56, 189, 248, 0.26);
+}
+
+/* ── Zero-CLS HUD stabilization (prevents Stage 2 → 3 vertical jump on both-hand topo pill) ── */
+.blind-hud-left {
+  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 28px;
+  overflow: hidden;
+}
+
+.blind-song-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 0.36rem;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 28px;
+  overflow: hidden;
+}
+
+.blind-song-title > span:first-child {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.blind-song-cue {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.blind-topo-pill {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 24px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.blind-topo-pill > span:first-child {
+  flex-shrink: 0;
+}
+
+.blind-topo-pill > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.blind-stage-guide {
+  min-height: 30px;
+}
+
+@media (max-width: 640px) {
+  .blind-hud-left,
+  .blind-song-title {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+}
+
+/* ── Ear-First Scale-Degree Contour Strip & Progressive Miss-Rescue Badges ── */
+.blind-ear-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.32rem 0.55rem;
+  width: 100%;
+  max-width: 860px;
+  min-height: 30px;
+  padding: 0.24rem 0.56rem;
+  border-radius: 10px;
+  background: rgba(15, 21, 33, 0.72);
+  border: 1px solid rgba(138, 148, 173, 0.2);
+}
+
+.blind-ear-degrees {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.34rem;
+}
+
+.blind-ear-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.26rem;
+  padding: 0.14rem 0.54rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.blind-ear-pill.is-rh {
+  background: rgba(45, 212, 191, 0.14);
+  border: 1px solid rgba(45, 212, 191, 0.4);
+  color: #99f6e4;
+}
+
+.blind-ear-pill.is-lh {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
+}
+
+.blind-rescue-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+  margin-left: auto;
+}
+
+.blind-rescue-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.14rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.52);
+  color: #fef3c7;
+}
+
+.blind-rescue-flash-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.24rem;
+  padding: 0.14rem 0.52rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(52, 211, 153, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+}

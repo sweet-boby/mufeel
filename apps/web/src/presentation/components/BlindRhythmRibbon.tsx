@@ -136,6 +136,7 @@ export function computeDemoCameraPosition(
   songRelMs: number | null,
   baseOffsetMs: number,
   fallbackSec: number,
+  anchorEndMs?: number,
 ): DemoCameraPosition {
   if (songRelMs === null || !Number.isFinite(songRelMs)) {
     return { cameraSec: fallbackSec, isAnchorLeadIn: false };
@@ -143,9 +144,11 @@ export function computeDemoCameraPosition(
   const relSec = (songRelMs - baseOffsetMs) / 1000;
   // Clamp lead-in smoothly to -1.5s so the playhead glides toward 0 without flying off-screen
   const cameraSec = Math.max(-1.5, relSec);
+  const cutoffMs =
+    anchorEndMs !== undefined && Number.isFinite(anchorEndMs) ? anchorEndMs : baseOffsetMs;
   return {
     cameraSec,
-    isAnchorLeadIn: relSec < -0.02,
+    isAnchorLeadIn: songRelMs < cutoffMs - 20,
   };
 }
 
@@ -343,6 +346,7 @@ export interface BlindRhythmRibbonProps {
   readonly isDemoPlaying: boolean;
   readonly demoStepIdx: number | null;
   readonly getDemoSongRelMs: () => number | null;
+  readonly getDemoPhraseStartMs?: (() => number | null) | undefined;
   readonly beatsPerBar?: number | undefined;
   readonly firstDownbeatOffsetMs?: number | undefined;
   readonly liveStats: {
@@ -388,6 +392,7 @@ export function BlindRhythmRibbon({
   isDemoPlaying,
   demoStepIdx,
   getDemoSongRelMs,
+  getDemoPhraseStartMs,
   beatsPerBar = 4,
   firstDownbeatOffsetMs = 0,
   liveStats,
@@ -467,6 +472,10 @@ export function BlindRhythmRibbon({
   }, [shakeSeq]);
 
   const showPitchContour = tier === 'guided' && hands !== 'both';
+  // Rebase firstDownbeatOffsetMs relative to step 0 when starting at visibleStartStep === 0
+  // so delayed entries and leadInAccompany are never double-counted on the ribbon.
+  const ribbonDownbeatOffsetMs =
+    visibleStartStep === 0 ? firstDownbeatOffsetMs - timeline.baseOffsetMs : firstDownbeatOffsetMs;
   const liveStateRef = useRef({
     timeline,
     steps,
@@ -477,11 +486,13 @@ export function BlindRhythmRibbon({
     errorMode,
     stream,
     isDemoPlaying,
+    demoStepIdx,
     focusGlobal,
     focusLocalIdx,
     getDemoSongRelMs,
+    getDemoPhraseStartMs,
     beatsPerBar,
-    firstDownbeatOffsetMs,
+    firstDownbeatOffsetMs: ribbonDownbeatOffsetMs,
     showPitchContour,
   });
   liveStateRef.current = {
@@ -494,11 +505,13 @@ export function BlindRhythmRibbon({
     errorMode,
     stream,
     isDemoPlaying,
+    demoStepIdx,
     focusGlobal,
     focusLocalIdx,
     getDemoSongRelMs,
+    getDemoPhraseStartMs,
     beatsPerBar,
-    firstDownbeatOffsetMs,
+    firstDownbeatOffsetMs: ribbonDownbeatOffsetMs,
     showPitchContour,
   };
 
@@ -559,7 +572,13 @@ export function BlindRhythmRibbon({
 
       if (st.isDemoPlaying) {
         const songRelMs = st.getDemoSongRelMs();
-        const cam = computeDemoCameraPosition(songRelMs, st.timeline.baseOffsetMs, targetSec);
+        const phraseStartMs = st.getDemoPhraseStartMs?.() ?? undefined;
+        const cam = computeDemoCameraPosition(
+          songRelMs,
+          st.timeline.baseOffsetMs,
+          targetSec,
+          phraseStartMs,
+        );
         cameraSec = cam.cameraSec;
         leadInActive = cam.isAnchorLeadIn;
         cameraRef.current.sec = cameraSec;
@@ -745,7 +764,11 @@ export function BlindRhythmRibbon({
         const cullW = st.hands === 'both' ? Math.max(rhBarW, lhBarW, barW) : barW;
         if (x0 + cullW < -12 || x0 > width + 12) continue;
 
-        const isDemoHere = st.isDemoPlaying && !leadInActive && item.globalIndex === st.focusGlobal;
+        const isDemoHere =
+          st.isDemoPlaying &&
+          !leadInActive &&
+          st.demoStepIdx !== null &&
+          item.globalIndex === st.focusGlobal;
         const isCurrent =
           !st.isDemoPlaying && st.stream !== null && !st.stream.completed && item.globalIndex === st.stream.cursor;
         const isPast = st.stream !== null && item.globalIndex < st.stream.cursor;
@@ -765,6 +788,7 @@ export function BlindRhythmRibbon({
           const laneDemoActive =
             st.isDemoPlaying &&
             !leadInActive &&
+            st.demoStepIdx !== null &&
             (item.globalIndex === st.focusGlobal ||
               (cameraSec >= item.startSec && cameraSec < item.startSec + laneDurSec));
           const laneDemoProgress = laneDemoActive
@@ -979,11 +1003,13 @@ export function BlindRhythmRibbon({
     firstDownbeatOffsetMs,
     focusGlobal,
     focusLocalIdx,
+    getDemoPhraseStartMs,
     getDemoSongRelMs,
     hands,
     isDemoPlaying,
     nextHandStartSecs,
     pxPerSec,
+    ribbonDownbeatOffsetMs,
     shakeSeq,
     showPitchContour,
     steps,
