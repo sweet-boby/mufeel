@@ -133,7 +133,7 @@ export interface RepertoireDemoFrame {
    */
   readonly startMs: number;
   readonly durMs: number;
-  /** 当前原始击键簇同时落下的全部左/右手多指目标（按低音→高音排列，每手最多 5 指）。 */
+  /** 当前练习步骤对应的真实左/右手目标（与 `plan.steps` 1:1 对齐，按低音→高音排列）。 */
   readonly notes: readonly FingerNoteTarget[];
   /** 当前帧仍在持续发声/踏板延音中的全部 MIDI 键号（用于键盘余音高亮）。 */
   readonly heldMidis: readonly number[];
@@ -4134,6 +4134,65 @@ export function buildRepertoirePracticeSession(
     return combinedEvents;
   };
 
+  const buildStepAlignedDemoFrames = (
+    fromStep: number,
+    toStepExclusive: number,
+    sliceOriginSec: number | null,
+  ): readonly RepertoireDemoFrame[] => {
+    if (steps.length === 0) return [];
+    const lo = Math.max(0, Math.trunc(fromStep));
+    const hi = Math.min(steps.length, Math.trunc(toStepExclusive));
+    if (lo >= hi) return [];
+
+    const count = hi - lo;
+    const frameStartMs: number[] = new Array<number>(count);
+    const frameEndMsByHand: { midi: number; endMs: number }[][] = new Array(count);
+
+    for (let k = 0; k < count; k += 1) {
+      const stepIdx = lo + k;
+      const timing = stepTimings[stepIdx]!;
+      const startMs =
+        sliceOriginSec === null
+          ? timing.startMs
+          : Math.max(0, Math.round(((flatRefs[stepIdx]!.rawStep.rawStartSec - sliceOriginSec) / tempoScale) * 1000));
+      frameStartMs[k] = startMs;
+      const stepNotes = steps[stepIdx]!.notes;
+      frameEndMsByHand[k] = stepNotes.map((n) => ({
+        midi: n.midi,
+        endMs:
+          startMs +
+          (n.hand === 'L' ? (timing.lhDurMs ?? timing.durMs) : (timing.rhDurMs ?? timing.durMs)),
+      }));
+    }
+
+    const frames: RepertoireDemoFrame[] = new Array(count);
+    for (let k = 0; k < count; k += 1) {
+      const stepIdx = lo + k;
+      const currStartMs = frameStartMs[k]!;
+      const currNotes = steps[stepIdx]!.notes;
+      const heldSet = new Set<number>();
+      for (const n of currNotes) {
+        heldSet.add(n.midi);
+      }
+      for (let j = 0; j < k; j += 1) {
+        const prevEnds = frameEndMsByHand[j]!;
+        for (const entry of prevEnds) {
+          if (entry.endMs > currStartMs) {
+            heldSet.add(entry.midi);
+          }
+        }
+      }
+      frames[k] = {
+        startMs: currStartMs,
+        durMs: stepTimings[stepIdx]!.durMs,
+        notes: currNotes,
+        heldMidis: [...heldSet].sort((a, b) => a - b),
+      };
+    }
+
+    return frames;
+  };
+
   const demoStepsCache = new Map<string, readonly RepertoireDemoFrame[]>();
   const sliceDemoFramesForSteps = (
     fromStep: number,
@@ -4147,17 +4206,7 @@ export function buildRepertoirePracticeSession(
     const hit = demoStepsCache.get(cacheKey);
     if (hit !== undefined) return hit;
 
-    const rawAudio = sliceRawAudioForSteps(lo, hi);
-    const baseStartMs = stepTimings[lo]?.startMs ?? 0;
-    const frames = buildPolyphonicDemoFramesFromAudio(
-      rawAudio,
-      baseStartMs,
-      keyRoot,
-      beatSec,
-      handFocus,
-      fingeringEngine,
-      handSize,
-    );
+    const frames = buildStepAlignedDemoFrames(lo, hi, null);
     demoStepsCache.set(cacheKey, frames);
     return frames;
   };
@@ -4168,6 +4217,16 @@ export function buildRepertoirePracticeSession(
   ): readonly RepertoireDemoFrame[] => {
     const hit = demoPhraseCache.get(phraseIndex);
     if (hit !== undefined) return hit;
+    const targetSlice = slices.find((s) => s.phraseIndex === phraseIndex);
+    if (targetSlice !== undefined && targetSlice.endStep > targetSlice.startStep) {
+      const frames = buildStepAlignedDemoFrames(
+        targetSlice.startStep,
+        targetSlice.endStep,
+        targetSlice.startSec,
+      );
+      demoPhraseCache.set(phraseIndex, frames);
+      return frames;
+    }
     const rawAudio = sliceRawAudioForPhrase(phraseIndex);
     const frames = buildPolyphonicDemoFramesFromAudio(
       rawAudio,

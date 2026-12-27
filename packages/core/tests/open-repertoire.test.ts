@@ -1699,4 +1699,65 @@ describe('open-repertoire: 原版多轨 MIDI 无损解码与按小节切分练�
       }
     }
   }, 30_000);
+
+  it('简版单音模式下演示帧（phrase 与 steps）必须与 plan.steps 的键位及指法 1:1 完全一致', () => {
+    for (const song of [
+      { id: '236', title: '发如雪', artist: '周杰伦', key: 'B:maj' },
+      { id: '516', title: '晴天', artist: '周杰伦', key: 'G:maj' },
+    ]) {
+      const perf = decodeRawMidiPerformance(new Uint8Array(readFileSync(join(POP909_DIR, `${song.id}.mid`))));
+      const ann = loadPop909Annotation(song.id);
+
+      for (const handFocus of ['rh', 'lh', 'both'] as const) {
+        const session = buildRepertoirePracticeSession(perf, song, ann, {
+          barsPerPhrase: 2,
+          handFocus,
+          textureMode: 'melody',
+        });
+
+        let checkedBar44 = false;
+        for (const sl of session.slices) {
+          const expectedSteps = session.plan.steps.slice(sl.startStep, sl.endStep);
+          const phraseFrames = session.sliceDemoFramesForPhrase(sl.phraseIndex);
+          const stepFrames = session.sliceDemoFramesForSteps(sl.startStep, sl.endStep);
+
+          expect(phraseFrames.length).toBe(expectedSteps.length);
+          expect(stepFrames.length).toBe(expectedSteps.length);
+
+          for (let i = 0; i < expectedSteps.length; i += 1) {
+            const expectedNotes = expectedSteps[i]!.notes.map((n) => ({
+              hand: n.hand,
+              midi: n.midi,
+              finger: n.finger,
+            }));
+            expect(
+              phraseFrames[i]!.notes.map((n) => ({
+                hand: n.hand,
+                midi: n.midi,
+                finger: n.finger,
+              })),
+            ).toEqual(expectedNotes);
+            expect(
+              stepFrames[i]!.notes.map((n) => ({
+                hand: n.hand,
+                midi: n.midi,
+                finger: n.finger,
+              })),
+            ).toEqual(expectedNotes);
+            // 简版单音模式下每只手每帧最多只有 1 个目标键，绝无多指幽灵和弦
+            expect(expectedNotes.filter((n) => n.hand === 'R').length).toBeLessThanOrEqual(1);
+            expect(expectedNotes.filter((n) => n.hand === 'L').length).toBeLessThanOrEqual(1);
+          }
+
+          if (song.id === '236' && sl.startBar === 44 && sl.endBar === 45) {
+            checkedBar44 = true;
+          }
+        }
+
+        if (song.id === '236') {
+          expect(checkedBar44).toBe(true);
+        }
+      }
+    }
+  }, 30_000);
 });

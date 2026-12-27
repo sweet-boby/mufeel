@@ -592,7 +592,17 @@ export function BlindPlayAnswer({
     if (raw === undefined || raw.length === 0 || activeSteps === question.plan.steps) {
       return raw;
     }
+    const win = question.getPlayWindow();
+    const sliceSteps =
+      win !== null ? activeSteps.slice(win.fromStep, win.toStepExclusive) : activeSteps;
+    if (raw.length === sliceSteps.length) {
+      return raw.map((frame, idx) => {
+        const matchedStep = sliceSteps[idx];
+        return matchedStep === undefined ? frame : { ...frame, notes: matchedStep.notes };
+      });
+    }
     const timings = question.stepTimingsMs;
+    const baseOffsetMs = win !== null ? win.baseStartMs : 0;
     return raw.map((frame) => {
       // Match frame onset to nearest step within 25ms to re-tag fingers cleanly
       let matchedStep: BlindStep | undefined;
@@ -601,8 +611,10 @@ export function BlindPlayAnswer({
         const tm = timings[i];
         if (tm === undefined) continue;
         const delta = Math.abs(tm.startMs - frame.startMs);
-        if (delta < bestDelta) {
-          bestDelta = delta;
+        const relDelta = Math.abs(tm.startMs - baseOffsetMs - frame.startMs);
+        const bestLocal = Math.min(delta, relDelta);
+        if (bestLocal < bestDelta) {
+          bestDelta = bestLocal;
           matchedStep = activeSteps[i];
         }
       }
@@ -616,7 +628,7 @@ export function BlindPlayAnswer({
         notes: frame.notes.map((n) => lookup.get(`${n.hand}:${n.midi}`) ?? n),
       };
     });
-  }, [activeSteps, question]);
+  }, [activeSteps, demoStepIdx !== null, question, session.state.playing]);
 
   const isMidiConnected = midiSnapshot.status === 'connected';
   const isFullStream = question.scope === 'follow' || question.scope === 'full';

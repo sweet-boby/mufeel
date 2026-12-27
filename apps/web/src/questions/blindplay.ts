@@ -24,6 +24,7 @@ import {
   type AccompanyNoteEvent,
   type BlindHandFocus,
   type BlindPhrasePlan,
+  type BlindStep,
   type BlindStreamState,
   type CompiledAudioEvent,
   type CoreFingeringEngineId,
@@ -896,6 +897,67 @@ function repertoireAudioToPlayback(
   }));
 }
 
+/**
+ * 简版单音模式（melody）下平衡演示音频：保留原曲伴奏音高作为低音量背景铺底（vel ≤ 0.16），
+ * 同时把当前阶段实际要弹的练习音拉到前景（vel ≥ 0.92），确保听感清晰不喧宾夺主；
+ * 若某个练习音在 ±60ms 内未命中原始事件，则补发一条干净的前景事件。
+ */
+function balanceMelodyDemoAudio(
+  rawEvents: readonly PlaybackEvent[],
+  steps: readonly BlindStep[],
+  stepStartSecList: readonly number[],
+  stepDurSecList: readonly number[],
+  stepLhDurSecList: readonly (number | undefined)[],
+  stepRhDurSecList: readonly (number | undefined)[],
+): PlaybackEvent[] {
+  const out: PlaybackEvent[] = rawEvents.map((ev) => ({
+    ...ev,
+    vel: Math.min(ev.vel ?? 0.5, 0.16),
+  }));
+  const MATCH_WINDOW_SEC = 0.06;
+
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i];
+    const startSec = stepStartSecList[i];
+    if (step === undefined || startSec === undefined) continue;
+    const defaultDur = stepDurSecList[i] ?? 0.25;
+    for (const n of step.notes) {
+      let bestIdx = -1;
+      let bestDelta = MATCH_WINDOW_SEC + 1e-6;
+      for (let j = 0; j < out.length; j += 1) {
+        const ev = out[j]!;
+        if (ev.midi !== n.midi) continue;
+        const delta = Math.abs(ev.at - startSec);
+        if (delta < bestDelta) {
+          bestDelta = delta;
+          bestIdx = j;
+        }
+      }
+      if (bestIdx >= 0) {
+        const rawMatch = rawEvents[bestIdx]!;
+        out[bestIdx] = {
+          ...out[bestIdx]!,
+          vel: Math.max(rawMatch.vel ?? 0.85, 0.92),
+        };
+      } else {
+        const handDur =
+          n.hand === 'L'
+            ? (stepLhDurSecList[i] ?? defaultDur)
+            : (stepRhDurSecList[i] ?? defaultDur);
+        out.push({
+          midi: n.midi,
+          at: startSec,
+          dur: Math.max(0.05, handDur),
+          vel: 0.92,
+        });
+      }
+    }
+  }
+
+  out.sort((a, b) => a.at - b.at || (a.midi ?? 0) - (b.midi ?? 0));
+  return out;
+}
+
 export function generateOpenRepertoireBlindPlay(
   mod: ModuleDef,
   loaded: LoadedOpenRepertoireSong,
@@ -1030,8 +1092,30 @@ export function generateOpenRepertoireBlindPlay(
       slice: RepertoireBarPhraseSlice,
       includeAnchor: boolean,
     ): Promise<void> => {
-      const rawEvents = repertoireAudioToPlayback(rep.sliceRawAudioForPhrase(slice.phraseIndex));
-      activeDemoFrames = rep.sliceDemoFramesForPhrase(slice.phraseIndex);
+      const baseRawEvents = repertoireAudioToPlayback(rep.sliceRawAudioForPhrase(slice.phraseIndex));
+      const frames = rep.sliceDemoFramesForPhrase(slice.phraseIndex);
+      const rawEvents =
+        textureMode === 'melody'
+          ? balanceMelodyDemoAudio(
+              baseRawEvents,
+              plan.steps.slice(slice.startStep, slice.endStep),
+              rep.stepTimings
+                .slice(slice.startStep, slice.endStep)
+                .map((st, idx) =>
+                  frames[idx] !== undefined
+                    ? frames[idx]!.startMs / 1000
+                    : Math.max(0, (st.rawStartSec - slice.startSec) / tempoScale),
+                ),
+              rep.stepTimings.slice(slice.startStep, slice.endStep).map((st) => st.durMs / 1000),
+              rep.stepTimings
+                .slice(slice.startStep, slice.endStep)
+                .map((st) => (st.lhDurMs === undefined ? undefined : st.lhDurMs / 1000)),
+              rep.stepTimings
+                .slice(slice.startStep, slice.endStep)
+                .map((st) => (st.rhDurMs === undefined ? undefined : st.rhDurMs / 1000)),
+            )
+          : baseRawEvents;
+      activeDemoFrames = frames;
       activeDemoBaseMs = 0;
       const leadSec = includeAnchor ? anchorLeadSec : 0;
       const eventsToPlay = includeAnchor
@@ -1063,11 +1147,28 @@ export function generateOpenRepertoireBlindPlay(
       toStepExclusive: number,
       includeAnchor: boolean,
     ): Promise<void> => {
-      const rawEvents = repertoireAudioToPlayback(
+      const baseRawEvents = repertoireAudioToPlayback(
         rep.sliceRawAudioForSteps(fromStep, toStepExclusive),
       );
       const frames = rep.sliceDemoFramesForSteps(fromStep, toStepExclusive);
       const baseStartMs = timingsMs[fromStep]?.startMs ?? 0;
+      const rawEvents =
+        textureMode === 'melody'
+          ? balanceMelodyDemoAudio(
+              baseRawEvents,
+              plan.steps.slice(fromStep, toStepExclusive),
+              timingsMs
+                .slice(fromStep, toStepExclusive)
+                .map((st) => Math.max(0, (st.startMs - baseStartMs) / 1000)),
+              timingsMs.slice(fromStep, toStepExclusive).map((st) => st.durMs / 1000),
+              timingsMs
+                .slice(fromStep, toStepExclusive)
+                .map((st) => (st.lhDurMs === undefined ? undefined : st.lhDurMs / 1000)),
+              timingsMs
+                .slice(fromStep, toStepExclusive)
+                .map((st) => (st.rhDurMs === undefined ? undefined : st.rhDurMs / 1000)),
+            )
+          : baseRawEvents;
       activeDemoFrames = frames;
       activeDemoBaseMs = baseStartMs;
       const leadSec = includeAnchor ? anchorLeadSec : 0;
@@ -1316,7 +1417,20 @@ export function generateOpenRepertoireBlindPlay(
   }));
   const rawPhraseAudio = rep.sliceRawAudioForPhrase(activePhraseIndex);
   const singleDemoFrames = rep.sliceDemoFramesForPhrase(activePhraseIndex);
-  const phraseEvents = repertoireAudioToPlayback(rawPhraseAudio);
+  const basePhraseEvents = repertoireAudioToPlayback(rawPhraseAudio);
+  const phraseEvents =
+    textureMode === 'melody'
+      ? balanceMelodyDemoAudio(
+          basePhraseEvents,
+          plan.steps,
+          timingsMs.map((st, idx) =>
+            singleDemoFrames[idx] !== undefined ? singleDemoFrames[idx]!.startMs / 1000 : st.startMs / 1000,
+          ),
+          timingsMs.map((st) => st.durMs / 1000),
+          timingsMs.map((st) => (st.lhDurMs === undefined ? undefined : st.lhDurMs / 1000)),
+          timingsMs.map((st) => (st.rhDurMs === undefined ? undefined : st.rhDurMs / 1000)),
+        )
+      : basePhraseEvents;
   const fullEvents: PlaybackEvent[] = [
     ...anchorEvents,
     ...shiftEvents(phraseEvents, phraseStartSec),
