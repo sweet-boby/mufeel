@@ -32,6 +32,7 @@ import {
   type FingerNoteTarget,
   type Hand,
   type HandAnchor,
+  type HandSize,
 } from '@yuegan/core';
 import { useT } from '../../i18n';
 import * as Progress from '../../infrastructure/progress';
@@ -75,7 +76,10 @@ export interface HandFingeringDiagramProps {
   fingerSpread?: number | undefined;
   stageZoom?: StageZoomMode | undefined;
   blindNextPreview?: boolean | undefined;
+  handSize?: HandSize | undefined;
   revealTarget?: boolean | undefined;
+  /** Progressive miss-rescue: softly light up current step's target key(s) on 3+ consecutive misses. */
+  rescueRevealTarget?: boolean | undefined;
   stageHeader?: ReactNode | undefined;
   /** Optional MIDI keys that remain stationary from the previous chord ("Common-Tone Anchors ⚓"). */
   commonToneMidis?: readonly number[] | undefined;
@@ -189,10 +193,17 @@ const MAX_PAIR_SPAN_SEMI: Readonly<Record<string, number>> = {
   '4-5': 4,
 };
 
-function pairMaxSemitones(a: Finger, b: Finger): number {
+function pairMaxSemitones(a: Finger, b: Finger, handSize: HandSize = 'medium'): number {
   const lo = Math.min(a, b);
   const hi = Math.max(a, b);
-  return MAX_PAIR_SPAN_SEMI[`${lo}-${hi}`] ?? 12;
+  const base = MAX_PAIR_SPAN_SEMI[`${lo}-${hi}`] ?? 12;
+  if (handSize === 'medium') return base;
+  const scale = handSize === 'small' ? 0.88 : 1.12;
+  const scaled = Math.max(1, Math.round(base * scale));
+  if (lo === 1 && hi === 5) {
+    return handSize === 'small' ? Math.max(12, scaled) : Math.max(14, scaled);
+  }
+  return scaled;
 }
 
 interface Vec3 {
@@ -401,17 +412,19 @@ function chooseFallbackChordFingers(
 function isAnatomicallyValidChord(
   hand: Hand,
   sorted: readonly FingerNoteTarget[],
+  handSize: HandSize = 'medium',
 ): boolean {
   if (sorted.length <= 1) return true;
   if (sorted.length > 5) return false;
-  if (sorted[sorted.length - 1]!.midi - sorted[0]!.midi > 12) return false;
+  const maxOuterSpan = pairMaxSemitones(1, 5, handSize);
+  if (sorted[sorted.length - 1]!.midi - sorted[0]!.midi > maxOuterSpan) return false;
   for (let i = 0; i < sorted.length; i += 1) {
     for (let j = i + 1; j < sorted.length; j += 1) {
       const a = sorted[i]!;
       const b = sorted[j]!;
       const orderOk = hand === 'R' ? a.finger < b.finger : a.finger > b.finger;
       if (!orderOk) return false;
-      if (b.midi - a.midi > pairMaxSemitones(a.finger, b.finger)) {
+      if (b.midi - a.midi > pairMaxSemitones(a.finger, b.finger, handSize)) {
         return false;
       }
     }
@@ -420,12 +433,13 @@ function isAnatomicallyValidChord(
 }
 
 /**
- * 规整单手和弦目标：严格校验双指人体解剖跨度表（1-5 <= 12、3-5 <= 6、4-5 <= 4 等）。
+ * 规整单手和弦目标：严格校验双指人体解剖跨度表（1-5 <= 12、3-5 <= 6、4-5 <= 4 等，并随手掌尺码 S/M/L 缩放）。
  * 若输入已合法则 100% 原样保留；若有超出人手极限的异常音簇则自动收敛到可弹奏子集并分配自然指法。
  */
 function resolveHandTargets(
   hand: Hand,
   rawTargets: readonly FingerNoteTarget[],
+  handSize: HandSize = 'medium',
 ): readonly FingerNoteTarget[] {
   if (rawTargets.length <= 1) return rawTargets;
 
@@ -438,18 +452,19 @@ function resolveHandTargets(
   let sorted = Array.from(byMidi.values()).sort((a, b) => a.midi - b.midi);
   if (sorted.length <= 1) return sorted;
 
-  if (isAnatomicallyValidChord(hand, sorted)) {
+  if (isAnatomicallyValidChord(hand, sorted, handSize)) {
     return sorted;
   }
 
-  // 收敛到 12 半音人手跨度内（右手优先保留高音声部旋律，左手优先保留低音根音）
-  if (sorted[sorted.length - 1]!.midi - sorted[0]!.midi > 12) {
+  // 收敛到当前手掌尺码的最大外跨度内（右手优先保留高音声部旋律，左手优先保留低音根音）
+  const maxOuterSpan = pairMaxSemitones(1, 5, handSize);
+  if (sorted[sorted.length - 1]!.midi - sorted[0]!.midi > maxOuterSpan) {
     if (hand === 'R') {
       const topMidi = sorted[sorted.length - 1]!.midi;
-      sorted = sorted.filter((n) => topMidi - n.midi <= 12);
+      sorted = sorted.filter((n) => topMidi - n.midi <= maxOuterSpan);
     } else {
       const lowMidi = sorted[0]!.midi;
-      sorted = sorted.filter((n) => n.midi - lowMidi <= 12);
+      sorted = sorted.filter((n) => n.midi - lowMidi <= maxOuterSpan);
     }
   }
 
@@ -475,7 +490,7 @@ function resolveHandTargets(
       finger: fingers[idx] ?? t.finger,
       gesture: isBlackMidi(t.midi) && t.gesture === 'home' ? 'black' : t.gesture,
     }));
-    if (isAnatomicallyValidChord(hand, candidate)) {
+    if (isAnatomicallyValidChord(hand, candidate, handSize)) {
       return candidate;
     }
     if (sorted.length === 2) {
@@ -639,10 +654,11 @@ function computeHandPose(
   handScale: number,
   fingerSpread: number,
   mirrorOnly = false,
+  handSize: HandSize = 'medium',
 ): HandPose3D {
   const dir = hand === 'R' ? 1 : -1;
-  const targets = resolveHandTargets(hand, rawTargets);
-  const nextTargets = resolveHandTargets(hand, rawNextTargets);
+  const targets = resolveHandTargets(hand, rawTargets, handSize);
+  const nextTargets = resolveHandTargets(hand, rawNextTargets, handSize);
   const orderedFingers = hand === 'R' ? ORDERED_FINGERS_R : ORDERED_FINGERS_L;
   const restCenterWhite = defaultRestCenterWhite(hand, anchors, layout, handsMode, showKeys);
 
@@ -2748,10 +2764,11 @@ function isCompatibleHeldChordFinger(
   hand: Hand,
   held: FingerNoteTarget,
   struckList: readonly FingerNoteTarget[],
+  handSize: HandSize = 'medium',
 ): boolean {
   for (const s of struckList) {
     if (held.finger === s.finger || held.midi === s.midi) return false;
-    if (Math.abs(held.midi - s.midi) > pairMaxSemitones(held.finger, s.finger)) return false;
+    if (Math.abs(held.midi - s.midi) > pairMaxSemitones(held.finger, s.finger, handSize)) return false;
     if (hand === 'R') {
       if (
         (held.midi < s.midi && held.finger >= s.finger) ||
@@ -2774,6 +2791,7 @@ function isCompatibleHeldChordFinger(
 function prepareDemoTimeline(
   demoFrames: readonly PolyphonicDemoFrame[] | undefined,
   handsMode: 'rh' | 'lh' | 'both',
+  handSize: HandSize = 'medium',
 ): PreparedDemoTimeline | null {
   if (demoFrames === undefined || demoFrames.length === 0) return null;
 
@@ -2817,19 +2835,21 @@ function prepareDemoTimeline(
       ? resolveHandTargets(
           'L',
           frame.notes.filter((n) => n.hand === 'L'),
+          handSize,
         )
       : [];
     const struckR = allowR
       ? resolveHandTargets(
           'R',
           frame.notes.filter((n) => n.hand === 'R'),
+          handSize,
         )
       : [];
 
     if (struckL.length > 0) {
       hasLeft = true;
       for (const [f, prev] of heldL) {
-        if (!isCompatibleHeldChordFinger('L', prev, struckL)) {
+        if (!isCompatibleHeldChordFinger('L', prev, struckL, handSize)) {
           heldL.delete(f);
         }
       }
@@ -2841,7 +2861,7 @@ function prepareDemoTimeline(
     if (struckR.length > 0) {
       hasRight = true;
       for (const [f, prev] of heldR) {
-        if (!isCompatibleHeldChordFinger('R', prev, struckR)) {
+        if (!isCompatibleHeldChordFinger('R', prev, struckR, handSize)) {
           heldR.delete(f);
         }
       }
@@ -2850,8 +2870,8 @@ function prepareDemoTimeline(
       }
     }
 
-    let lhTargets = allowL ? resolveHandTargets('L', Array.from(heldL.values())) : [];
-    const rhTargets = allowR ? resolveHandTargets('R', Array.from(heldR.values())) : [];
+    let lhTargets = allowL ? resolveHandTargets('L', Array.from(heldL.values()), handSize) : [];
+    const rhTargets = allowR ? resolveHandTargets('R', Array.from(heldR.values()), handSize) : [];
 
     // 双手同帧防撞键：保证左手最高音严格低于右手最低音至少 2 半音
     if (lhTargets.length > 0 && rhTargets.length > 0) {
@@ -2949,6 +2969,7 @@ interface CachedDemoFramePose {
   readonly layout: KeyboardLayout;
   readonly handScale: number;
   readonly fingerSpread: number;
+  readonly handSize: HandSize;
   readonly showKeyboard: boolean;
   readonly handsMode: 'rh' | 'lh' | 'both';
   readonly poseL: HandPose3D;
@@ -2980,7 +3001,9 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
   fingerSpread = Progress.DEFAULT_SETTINGS.fingerSpread,
   stageZoom = Progress.DEFAULT_SETTINGS.stageZoom,
   blindNextPreview = Progress.DEFAULT_SETTINGS.blindNextPreview,
+  handSize = 'medium',
   revealTarget = true,
+  rescueRevealTarget = false,
   stageHeader,
   commonToneMidis,
   safeScaleMidis,
@@ -2988,9 +3011,12 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
 }: HandFingeringDiagramProps): JSX.Element | null {
   const t = useT();
 
-  const showKeyboard = tier === 'guided' || tier === 'anchor' || reviewMode;
-  const showTargetGuide = isDemoPlaying || reviewMode || tier !== 'anchor' || revealTarget;
-  const showDetails = (tier === 'guided' || tier === 'anchor' || reviewMode) && showTargetGuide;
+  const isRescueActive = rescueRevealTarget && !reviewMode && !isDemoPlaying;
+  const showKeyboard = tier === 'guided' || tier === 'anchor' || reviewMode || isRescueActive;
+  const showTargetGuide =
+    isDemoPlaying || reviewMode || tier !== 'anchor' || revealTarget || isRescueActive;
+  const showDetails =
+    (tier === 'guided' || tier === 'anchor' || reviewMode || isRescueActive) && showTargetGuide;
   const commonToneSet = useMemo(
     () =>
       commonToneMidis !== undefined && commonToneMidis.length > 0 && showDetails && !isDemoPlaying
@@ -3016,8 +3042,8 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
   );
 
   const preparedDemo = useMemo(
-    () => prepareDemoTimeline(demoFrames, handsMode),
-    [demoFrames, handsMode],
+    () => prepareDemoTimeline(demoFrames, handsMode, handSize),
+    [demoFrames, handSize, handsMode],
   );
 
   const activeNotes = useMemo(() => {
@@ -3030,12 +3056,12 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
   }, [activeStep]);
 
   const lhTargets = useMemo(
-    () => resolveHandTargets('L', activeNotes.filter((n) => n.hand === 'L')),
-    [activeNotes],
+    () => resolveHandTargets('L', activeNotes.filter((n) => n.hand === 'L'), handSize),
+    [activeNotes, handSize],
   );
   const rhTargets = useMemo(
-    () => resolveHandTargets('R', activeNotes.filter((n) => n.hand === 'R')),
-    [activeNotes],
+    () => resolveHandTargets('R', activeNotes.filter((n) => n.hand === 'R'), handSize),
+    [activeNotes, handSize],
   );
 
   // L1+ 首音模式在后续音隐藏答案引导时，不让手型僵死，而是实时镜像跟随用户刚弹过的琴键
@@ -3123,6 +3149,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
       handScale,
       fingerSpread,
       mirrorOnly,
+      handSize,
     );
     const rawR = computeHandPose(
       'R',
@@ -3139,6 +3166,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
       handScale,
       fingerSpread,
       mirrorOnly,
+      handSize,
     );
     const separated = resolveTwoHandCollision(
       rawL,
@@ -3156,6 +3184,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     fingerSpread,
     flashKey,
     handScale,
+    handSize,
     handsMode,
     isDemoPlaying,
     layout,
@@ -3294,6 +3323,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     handOpacity,
     handScale,
     fingerSpread,
+    handSize,
     stageZoom,
     handsMode,
     showLeft,
@@ -3322,6 +3352,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     handOpacity,
     handScale,
     fingerSpread,
+    handSize,
     stageZoom,
     handsMode,
     showLeft,
@@ -3333,7 +3364,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     rightLabel: t('blindplay.handRightShort'),
   };
 
-  const activeLoopDeps = tier !== 'blind' || reviewMode;
+  const activeLoopDeps = tier !== 'blind' || reviewMode || isRescueActive;
   const kickRafRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -3395,6 +3426,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
             prevCache.layout === params.layout &&
             prevCache.handScale === params.handScale &&
             prevCache.fingerSpread === params.fingerSpread &&
+            prevCache.handSize === params.handSize &&
             prevCache.showKeyboard === params.showKeyboard &&
             prevCache.handsMode === params.handsMode;
 
@@ -3415,6 +3447,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
               params.handScale,
               params.fingerSpread,
               false,
+              params.handSize,
             );
             const rawR = computeHandPose(
               'R',
@@ -3431,6 +3464,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
               params.handScale,
               params.fingerSpread,
               false,
+              params.handSize,
             );
             const separated = resolveTwoHandCollision(
               rawL,
@@ -3516,6 +3550,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
               layout: params.layout,
               handScale: params.handScale,
               fingerSpread: params.fingerSpread,
+              handSize: params.handSize,
               showKeyboard: params.showKeyboard,
               handsMode: params.handsMode,
               poseL: separated.L,
@@ -3842,6 +3877,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     getDemoTimeMs,
     handOpacity,
     handScale,
+    handSize,
     handStyle,
     hoverTick,
     improvTargetSet,
@@ -3966,7 +4002,7 @@ export const HandFingeringDiagram = memo(function HandFingeringDiagram({
     }
   };
 
-  if (tier === 'blind' && !reviewMode) {
+  if (tier === 'blind' && !reviewMode && !isRescueActive) {
     return null;
   }
 

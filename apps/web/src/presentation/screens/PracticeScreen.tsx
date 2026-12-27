@@ -51,6 +51,17 @@ import { useSession, type Session, type SessionConfig } from '../useSession';
 
 const DAILY_TOTAL = 15;
 
+function formatShortcutKeyBadge(key: string, spaceLabel: string, enterLabel: string): string {
+  if (key === ' ') return spaceLabel;
+  if (key === 'Enter') return enterLabel;
+  if (key === 'ArrowUp') return '↑';
+  if (key === 'ArrowDown') return '↓';
+  if (key === 'ArrowLeft') return '←';
+  if (key === 'ArrowRight') return '→';
+  if (key.length === 1) return key.toUpperCase();
+  return key;
+}
+
 export function PracticeScreen({
   moduleId,
   levelParam,
@@ -493,7 +504,17 @@ function SessionView({ cfg, title, subtitle, color, backTo }: SessionViewProps):
           {answered && state.overlay === 'none' ? (
             <button type="button" className="btn primary" onClick={session.next}>
               <span>{state.pendingCelebration ? t('practice.seeResult') : t('practice.next')} →</span>
-              {isBlindPlay ? <kbd className="blind-kbd">{t('blindplay.pedalNextBadge')}</kbd> : null}
+              {isBlindPlay ? (
+                <kbd className="blind-kbd">
+                  {q.kind === 'blindplay'
+                    ? `${t('blindplay.pedalBadge.single')} / ${formatShortcutKeyBadge(
+                        Progress.getState().settings.blindKeyNextPhrase,
+                        t('blindplay.key.space'),
+                        t('blindplay.key.enter'),
+                      )}`
+                    : t('blindplay.pedalNextBadge')}
+                </kbd>
+              ) : null}
             </button>
           ) : null}
         </div>
