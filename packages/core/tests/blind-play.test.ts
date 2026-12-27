@@ -3,6 +3,7 @@ import {
   advanceBlindStream,
   assignSingleHandFingering,
   BLIND_PIECES,
+  buildCadenceAnchorMidis,
   buildHandAnchor,
   createBlindStreamState,
   describeAnchorTopography,
@@ -792,5 +793,102 @@ describe('盲弹流式状态机时值与按键生命周期硬化', () => {
     });
     expect(slowSum.rhythmScorePct).toBe(100);
     expect(slowSum.stepResults.map((r) => r.timingTag)).toEqual(['steady', 'steady', null]);
+  });
+
+  it('中段起弹（jumpBlindStreamToStep）只评已弹区间：从第 6 步全对弹完 100% 满分，有错时不被跳过步虚高拉分', () => {
+    const steps = Array.from({ length: 10 }, (_, i) => ({
+      notes: [{ midi: 60 + (i % 5), hand: 'R' as const, finger: ((i % 5) + 1) as 1 | 2 | 3 | 4 | 5, gesture: 'home' as const }],
+      durBeats: 1,
+    }));
+
+    // 1) 开弹前连续两次跳步（0 -> 3 -> 6），startedAtStep 同步更新为 6
+    let s = createBlindStreamState(steps, 'gate');
+    expect(s.startedAtStep).toBe(0);
+    expect(s.consecutiveMissesOnStep).toBe(0);
+    s = jumpBlindStreamToStep(s, 3);
+    expect(s.startedAtStep).toBe(3);
+    s = jumpBlindStreamToStep(s, 6);
+    expect(s.startedAtStep).toBe(6);
+
+    // 从第 6 步一路 100% 干净弹到结尾
+    for (let i = 6; i < steps.length; i += 1) {
+      s = advanceBlindStream(s, steps[i]!.notes[0]!.midi, 1000 + (i - 6) * 400);
+    }
+    expect(s.completed).toBe(true);
+
+    const perfect = summarizeBlindStream(s, 1600);
+    expect(perfect.isCorrect).toBe(true);
+    expect(perfect.firstTryAccuracyPct).toBe(100);
+    expect(perfect.totalMistakes).toBe(0);
+    expect(perfect.totalSteps).toBe(4);
+    expect(perfect.cleanSteps).toBe(4);
+    expect(perfect.totalNotes).toBe(4);
+    for (let i = 0; i < 6; i += 1) {
+      expect(perfect.stepResults[i]!.skipped).toBe(true);
+      expect(perfect.stepResults[i]!.clean).toBe(true);
+    }
+    for (let i = 6; i < 10; i += 1) {
+      expect(perfect.stepResults[i]!.skipped).toBeUndefined();
+      expect(perfect.stepResults[i]!.clean).toBe(true);
+    }
+
+    // 2) 中段起弹若在 4 步中错了 1 步，准确率应为 75%（3/4），绝不被前 6 个跳过步稀释成 90%
+    let imperfect = jumpBlindStreamToStep(createBlindStreamState(steps, 'gate'), 6);
+    imperfect = advanceBlindStream(imperfect, steps[6]!.notes[0]!.midi);
+    imperfect = advanceBlindStream(imperfect, 99); // miss on step 7
+    expect(imperfect.consecutiveMissesOnStep).toBe(1);
+    imperfect = advanceBlindStream(imperfect, 98); // second consecutive miss on step 7
+    expect(imperfect.consecutiveMissesOnStep).toBe(2);
+    imperfect = advanceBlindStream(imperfect, steps[7]!.notes[0]!.midi); // hit -> resets consecutiveMissesOnStep
+    expect(imperfect.consecutiveMissesOnStep).toBe(0);
+    imperfect = advanceBlindStream(imperfect, steps[8]!.notes[0]!.midi);
+    imperfect = advanceBlindStream(imperfect, steps[9]!.notes[0]!.midi);
+
+    const impSum = summarizeBlindStream(imperfect);
+    expect(impSum.isCorrect).toBe(false);
+    expect(impSum.totalSteps).toBe(4);
+    expect(impSum.cleanSteps).toBe(3);
+    expect(impSum.totalMistakes).toBe(2);
+    expect(impSum.firstTryAccuracyPct).toBe(75);
+
+    // 3) flow 模式中段起弹全对同样 100% 满分，且向回跳低于 startedAtStep 会拉低 startedAtStep
+    let flow = jumpBlindStreamToStep(createBlindStreamState(steps, 'flow'), 6);
+    expect(flow.startedAtStep).toBe(6);
+    for (let i = 6; i < steps.length; i += 1) {
+      flow = advanceBlindStream(flow, steps[i]!.notes[0]!.midi);
+    }
+    const flowSum = summarizeBlindStream(flow);
+    expect(flowSum.isCorrect).toBe(true);
+    expect(flowSum.firstTryAccuracyPct).toBe(100);
+    expect(flowSum.totalMistakes).toBe(0);
+
+    const jumpedBack = jumpBlindStreamToStep(imperfect, 4);
+    expect(jumpedBack.startedAtStep).toBe(4);
+    expect(jumpedBack.consecutiveMissesOnStep).toBe(0);
+  });
+
+  it('buildCadenceAnchorMidis 在全部 12 调大小调与极端八度输入下均返回 48..72 中音区 [I, V, I] / [i, V, i]', () => {
+    for (const root of [36, 48, 52, 53, 60, 64, 65, 66, 67, 69, 71, 84]) {
+      for (const isMinor of [false, true]) {
+        const chords = buildCadenceAnchorMidis(root, isMinor);
+        expect(chords).toHaveLength(3);
+        const [c1, c2, c3] = chords;
+        expect(c1).toEqual(c3);
+        expect(c1).toHaveLength(3);
+        expect(c2).toHaveLength(3);
+
+        const normRoot = c1![0]!;
+        expect(((normRoot - root) % 12 + 12) % 12).toBe(0);
+        expect(c1).toEqual([normRoot, normRoot + (isMinor ? 3 : 4), normRoot + 7]);
+        expect(c2).toEqual([normRoot - 5, normRoot - 1, normRoot + 2]);
+
+        for (const ch of chords) {
+          for (const midi of ch) {
+            expect(midi).toBeGreaterThanOrEqual(48);
+            expect(midi).toBeLessThanOrEqual(72);
+          }
+        }
+      }
+    }
   });
 });

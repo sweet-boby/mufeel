@@ -1218,21 +1218,128 @@ function buildSongBlocks(
   return resolved;
 }
 
+function isPrimaryDiatonicSpan(sp: SongChordSpan): boolean {
+  return sp.accidental === '' && sp.quality !== 'dim' && sp.quality !== 'aug';
+}
+
 function extractCoreProgression(
   blocks: readonly SongBlock[],
   allSpans: readonly SongChordSpan[],
+  effectiveMode: 'major' | 'minor',
 ): {
   readonly coreChordSymbols: readonly string[];
   readonly coreChordDegrees: readonly string[];
   readonly coreChordMask: number;
 } {
-  const orderedSourceSpans: SongChordSpan[] = [];
-  const chorusBlock = blocks.find((b) => b.section === 'chorus' && b.chordSpans.length > 0);
-  const verseBlock = blocks.find((b) => b.section === 'verse' && b.chordSpans.length > 0);
+  // 统计全曲各化简和弦的总时值与代表 span，避免单一副歌窗口里的罕见变音/减和弦（如 #714 的 F#dim）抢占 Step 1 首和弦
+  let totalDurSec = 0;
+  const symbolStats = new Map<
+    string,
+    { durSec: number; count: number; sample: SongChordSpan }
+  >();
+  for (const sp of allSpans) {
+    const dur = Math.max(0.05, sp.endSec - sp.startSec);
+    totalDurSec += dur;
+    const prev = symbolStats.get(sp.simplifiedSymbol);
+    if (prev === undefined) {
+      symbolStats.set(sp.simplifiedSymbol, { durSec: dur, count: 1, sample: sp });
+    } else {
+      prev.durSec += dur;
+      prev.count += 1;
+    }
+  }
+  const safeTotalDur = Math.max(0.05, totalDurSec);
 
-  if (chorusBlock !== undefined) orderedSourceSpans.push(...chorusBlock.chordSpans);
-  if (orderedSourceSpans.length < 4 && verseBlock !== undefined) {
-    orderedSourceSpans.push(...verseBlock.chordSpans);
+  const rankedPrimaryDiatonic = [...symbolStats.values()]
+    .filter((entry) => isPrimaryDiatonicSpan(entry.sample))
+    .sort((a, b) => b.durSec - a.durSec || b.count - a.count);
+  const hasRichDiatonicPool = rankedPrimaryDiatonic.length >= 3;
+
+  const isRareChromatic = (sp: SongChordSpan): boolean => {
+    if (isPrimaryDiatonicSpan(sp)) return false;
+    const share = (symbolStats.get(sp.simplifiedSymbol)?.durSec ?? 0) / safeTotalDur;
+    return share < 0.12;
+  };
+
+  // 在所有非空副歌/主歌区块中综合评分选出最能代表全曲调性骨架的区块
+  // （8 小节乐句会被拆成 4+4 两个同段落 block，评分与采样时按自然 8 和弦窗口连贯看待）
+  const candidateEntries: { readonly index: number; readonly block: SongBlock; readonly windowSpans: readonly SongChordSpan[] }[] = [];
+  for (let i = 0; i < blocks.length; i += 1) {
+    const blk = blocks[i]!;
+    if ((blk.section !== 'chorus' && blk.section !== 'verse') || blk.chordSpans.length === 0) {
+      continue;
+    }
+    const windowSpans: SongChordSpan[] = [...blk.chordSpans];
+    const nextBlk = blocks[i + 1];
+    if (
+      windowSpans.length < 8 &&
+      nextBlk !== undefined &&
+      nextBlk.section === blk.section &&
+      nextBlk.chordSpans.length > 0
+    ) {
+      windowSpans.push(...nextBlk.chordSpans);
+    }
+    candidateEntries.push({ index: i, block: blk, windowSpans });
+  }
+
+  const isTonicSpan = (sp: SongChordSpan): boolean =>
+    effectiveMode === 'minor'
+      ? sp.accidental === '' && sp.degree === 6 && sp.quality === 'min'
+      : sp.accidental === '' && sp.degree === 1 && sp.quality === 'maj';
+
+  const scoreCandidate = (entry: {
+    readonly block: SongBlock;
+    readonly windowSpans: readonly SongChordSpan[];
+  }): number => {
+    const spans = entry.windowSpans.slice(0, 10);
+    const first = spans[0]!;
+    let startScore = 0;
+    if (!isPrimaryDiatonicSpan(first)) {
+      startScore = -1.6;
+    } else if (isTonicSpan(first)) {
+      startScore = 1.25;
+    } else if (first.degree === 4 || first.degree === 5) {
+      startScore = 0.45;
+    } else {
+      startScore = 0.3;
+    }
+
+    const uniqSymbols = new Set<string>();
+    const uniqDiatonic = new Set<string>();
+    let diatonicSpans = 0;
+    for (const sp of spans) {
+      uniqSymbols.add(sp.simplifiedSymbol);
+      if (isPrimaryDiatonicSpan(sp)) {
+        diatonicSpans += 1;
+        uniqDiatonic.add(sp.simplifiedSymbol);
+      }
+    }
+
+    let coverageShare = 0;
+    for (const sym of uniqSymbols) {
+      coverageShare += (symbolStats.get(sym)?.durSec ?? 0) / safeTotalDur;
+    }
+    const diatonicRatio = diatonicSpans / Math.max(1, spans.length);
+    const varietyScore = Math.min(4, uniqDiatonic.size) / 4;
+    const sectionBonus = entry.block.section === 'chorus' ? 0.25 : 0.1;
+
+    return (
+      startScore +
+      coverageShare * 2.0 +
+      diatonicRatio * 0.8 +
+      varietyScore * 0.5 +
+      sectionBonus
+    );
+  };
+
+  const sortedCandidates = [...candidateEntries].sort((a, b) => scoreCandidate(b) - scoreCandidate(a));
+
+  const orderedSourceSpans: SongChordSpan[] = [];
+  if (sortedCandidates.length > 0) {
+    orderedSourceSpans.push(...sortedCandidates[0]!.windowSpans);
+  }
+  if (orderedSourceSpans.length < 4 && sortedCandidates.length > 1) {
+    orderedSourceSpans.push(...sortedCandidates[1]!.windowSpans);
   }
   if (orderedSourceSpans.length < 4) {
     orderedSourceSpans.push(...allSpans);
@@ -1241,13 +1348,15 @@ function extractCoreProgression(
   const coreChordSymbols: string[] = [];
   const coreChordDegrees: string[] = [];
   const seenDegrees = new Set<string>();
+  const includedSymbols = new Set<string>();
   let coreChordMask = 0;
 
-  for (const sp of orderedSourceSpans) {
+  const pushCoreSpan = (sp: SongChordSpan): void => {
     if (coreChordSymbols.length < 8) {
       const prev = coreChordSymbols[coreChordSymbols.length - 1];
       if (prev !== sp.simplifiedSymbol) {
         coreChordSymbols.push(sp.simplifiedSymbol);
+        includedSymbols.add(sp.simplifiedSymbol);
       }
     }
     const degTag = formatDegreeTag(sp.degree, sp.accidental, sp.quality);
@@ -1256,7 +1365,49 @@ function extractCoreProgression(
       coreChordDegrees.push(degTag);
     }
     coreChordMask |= 1 << chordMaskBitForSpan(sp.degree, sp.quality);
+  };
+
+  const filteredSourceSpans = orderedSourceSpans.filter(
+    (sp) => !(hasRichDiatonicPool && isRareChromatic(sp)),
+  );
+  const effectiveSource =
+    filteredSourceSpans.length > 0 ? filteredSourceSpans : orderedSourceSpans;
+
+  // 若选出的乐句以 1 个非主和弦弱起/过门起手（如 #714 副歌前 1 小节属和弦 G 弱起接入主和弦 C），
+  // 且紧随其后的首个不同和弦就是调性主和弦且后续仍有完整进行，则对齐到主和弦强拍起手
+  let startOffset = 0;
+  if (effectiveSource.length >= 5 && !isTonicSpan(effectiveSource[0]!)) {
+    const firstSym = effectiveSource[0]!.simplifiedSymbol;
+    let nextDistinctIdx = 1;
+    while (
+      nextDistinctIdx < effectiveSource.length &&
+      effectiveSource[nextDistinctIdx]!.simplifiedSymbol === firstSym
+    ) {
+      nextDistinctIdx += 1;
+    }
+    if (
+      nextDistinctIdx <= 2 &&
+      nextDistinctIdx < effectiveSource.length &&
+      isTonicSpan(effectiveSource[nextDistinctIdx]!) &&
+      effectiveSource.length - nextDistinctIdx >= 4
+    ) {
+      startOffset = nextDistinctIdx;
+    }
+  }
+
+  for (let i = startOffset; i < effectiveSource.length; i += 1) {
+    pushCoreSpan(effectiveSource[i]!);
     if (coreChordSymbols.length >= 8 && seenDegrees.size >= 6) break;
+  }
+
+  // 确保全曲最高频的自然正三和弦（如主和弦、下属 IV、属 V、关系小调 vi，占比 >= 8%）不会被单个短片段遗漏
+  for (const entry of rankedPrimaryDiatonic.slice(0, 4)) {
+    if (coreChordSymbols.length >= 8) break;
+    const share = entry.durSec / safeTotalDur;
+    if (share < 0.08 && !isTonicSpan(entry.sample)) continue;
+    if (!includedSymbols.has(entry.sample.simplifiedSymbol)) {
+      pushCoreSpan(entry.sample);
+    }
   }
 
   // Also set bits for all primary chords appearing in unique blocks so 14-bit mask reflects the whole song vocabulary
@@ -1429,6 +1580,7 @@ export function buildSongBlueprint(
   const { coreChordSymbols, coreChordDegrees, coreChordMask } = extractCoreProgression(
     blocks,
     chordSpans,
+    effectiveMode,
   );
   const improvWindows = extractImprovWindows(
     blocks,

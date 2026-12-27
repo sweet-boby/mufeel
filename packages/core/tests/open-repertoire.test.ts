@@ -1684,9 +1684,8 @@ describe('open-repertoire: 原版多轨 MIDI 无损解码与按小节切分练�
         if (rhByBar.has(barKey)) {
           expect(rhByBar.get(barKey)).toEqual(bothRh);
         }
-        if (lhByBar.has(barKey) && bothLh.length > 0) {
-          expect(lhByBar.get(barKey)).toEqual(bothLh);
-        }
+        // 严格 1 + 2 = 3：无论 bothLh 是否为空，LH 投影都必须与 Stage 3 的 LH 完全一致，绝不兜底掺入高音区音符
+        expect(lhByBar.get(barKey) ?? []).toEqual(bothLh);
         if (song.id === '236' && sl.startBar === 44 && sl.endBar === 45) {
           checkedBar44 = true;
         }
@@ -1760,4 +1759,97 @@ describe('open-repertoire: 原版多轨 MIDI 无损解码与按小节切分练�
       }
     }
   }, 30_000);
+
+  it('回归测试：纯高音句 LH 绝不回退高音（1+2=3）、step[0] 不齐爆前置伴奏音、移调同步更新 slice.chords 且不双移调 stepChords', () => {
+    const tpq = 480; // @120 BPM: 1 beat = 0.5s, 1 bar = 2.0s
+    const conductor = buildSmfTrack('', [{ tick: 0, bytes: tempoMeta(120) }]);
+
+    // 1) 纯高音 MELODY 切片（没有任何 < 64 低音），验证 textureMode='melody' + handFocus='lh' 严格为空
+    const trebleOnlyMelody = buildSmfTrack('MELODY', [
+      { tick: 0, bytes: [0x90, 72, 95] },
+      { tick: 480, bytes: [0x80, 72, 0] },
+      { tick: 480, bytes: [0x90, 74, 95] },
+      { tick: 960, bytes: [0x80, 74, 0] },
+      { tick: 960, bytes: [0x90, 76, 95] },
+      { tick: 1920, bytes: [0x80, 76, 0] },
+    ]);
+    const treblePerf = decodeRawMidiPerformance(buildSmfFile(tpq, [conductor, trebleOnlyMelody]));
+    const trebleMeta: OpenRepertoireSongMeta = { id: 'synth-treble', title: 'Treble Only', artist: 'Test', key: 'C:maj', bpm: 120 };
+    const trebleBoth = buildRepertoirePracticeSession(treblePerf, trebleMeta, { downbeats: [0, 2] }, {
+      barsPerPhrase: 1,
+      handFocus: 'both',
+      textureMode: 'melody',
+    });
+    const trebleLh = buildRepertoirePracticeSession(treblePerf, trebleMeta, { downbeats: [0, 2] }, {
+      barsPerPhrase: 1,
+      handFocus: 'lh',
+      textureMode: 'melody',
+    });
+    const bothLhNotes = trebleBoth.plan.steps.flatMap((s) => s.notes.filter((n) => n.hand === 'L'));
+    expect(bothLhNotes).toHaveLength(0);
+    expect(trebleLh.plan.steps).toHaveLength(0);
+
+    // 2) step[0] 延迟 1.5s（tick 1440）进入，前 1.2s 内有 6 个前置 PIANO 伴奏音 + 1 个 -20ms 齐奏低音（tick 1421）+ 1 个后拍伴奏（tick 1680）
+    const delayedMelody = buildSmfTrack('MELODY', [
+      { tick: 1440, bytes: [0x90, 72, 100] }, // 1.500s
+      { tick: 1920, bytes: [0x80, 72, 0] },
+      { tick: 1920, bytes: [0x90, 74, 100] }, // 2.000s
+      { tick: 2880, bytes: [0x80, 74, 0] },
+    ]);
+    const preAccompPiano = buildSmfTrack('PIANO', [
+      // 6 pre-step[0] notes at 0.00s..1.00s (all earlier than 1.50 - 0.035 = 1.465s)
+      { tick: 0, bytes: [0x91, 48, 80] },
+      { tick: 160, bytes: [0x81, 48, 0] },
+      { tick: 192, bytes: [0x91, 52, 80] },
+      { tick: 350, bytes: [0x81, 52, 0] },
+      { tick: 384, bytes: [0x91, 55, 80] },
+      { tick: 540, bytes: [0x81, 55, 0] },
+      { tick: 576, bytes: [0x91, 60, 80] },
+      { tick: 730, bytes: [0x81, 60, 0] },
+      { tick: 768, bytes: [0x91, 64, 80] },
+      { tick: 920, bytes: [0x81, 64, 0] },
+      { tick: 960, bytes: [0x91, 67, 80] },
+      { tick: 1120, bytes: [0x81, 67, 0] },
+      // 1 simultaneous bass note at 1.480s (within 0.035s window of 1.500s) -> MIDI 43
+      { tick: 1421, bytes: [0x91, 43, 85] },
+      { tick: 1600, bytes: [0x81, 43, 0] },
+      // 1 after-beat accompany note at 1.750s -> MIDI 50
+      { tick: 1680, bytes: [0x91, 50, 82] },
+      { tick: 1900, bytes: [0x81, 50, 0] },
+    ]);
+    const blastPerf = decodeRawMidiPerformance(buildSmfFile(tpq, [conductor, delayedMelody, preAccompPiano]));
+    const blastAnn: OpenRepertoireAnnotation = {
+      downbeats: [0, 2, 4],
+      chords: [
+        [0, 1.0, 'G:maj'],
+        [1.0, 2.0, 'C:maj7/5'],
+        [2.0, 3.0, 'E:min/b3'],
+        [3.0, 4.0, 'D/F#'],
+      ],
+    };
+    const blastMeta: OpenRepertoireSongMeta = { id: 'synth-blast', title: 'Blast Check', artist: 'Test', key: 'G:maj', bpm: 120 };
+    const rhNoBlast = buildRepertoirePracticeSession(blastPerf, blastMeta, blastAnn, {
+      barsPerPhrase: 2,
+      handFocus: 'rh',
+      textureMode: 'melody',
+    });
+    const step0Acc = rhNoBlast.plan.steps[0]!.accompany ?? [];
+    // 前置 6 个音绝不能被挤压到 offsetBeats = 0 齐爆
+    const accMidisAtZero = step0Acc.filter((a) => a.offsetBeats === 0).map((a) => a.target.midi);
+    expect(accMidisAtZero).toEqual([43]);
+    expect(step0Acc.map((a) => a.target.midi)).toEqual([43, 50]);
+    expect(step0Acc.find((a) => a.target.midi === 50)!.offsetBeats).toBeGreaterThan(0);
+
+    // 3) 移调 +3 半音（G:maj -> Bb:maj）：slice.chords 与 allSlicesMeta.chords 移调，stepChords 保持原谱未移调
+    const shifted = buildRepertoirePracticeSession(blastPerf, blastMeta, blastAnn, {
+      barsPerPhrase: 2,
+      handFocus: 'rh',
+      textureMode: 'melody',
+      transposeSemitones: 3,
+    });
+    expect(shifted.slices[0]!.chords).toEqual(['Bb:maj', 'Eb:maj7/5', 'G:min/b3', 'F/A']);
+    expect(shifted.allSlicesMeta[0]!.chords).toEqual(['Bb:maj', 'Eb:maj7/5', 'G:min/b3', 'F/A']);
+    expect(shifted.stepChords[0]).toBe('C:maj7/5');
+    expect(shifted.stepChords[1]).toBe('E:min/b3');
+  });
 });

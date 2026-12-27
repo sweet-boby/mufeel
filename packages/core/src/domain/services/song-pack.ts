@@ -428,38 +428,80 @@ export function compileSongPack(
   const profile = resolvePerformanceProfile(spec.performance);
   const tempoScale = Math.max(0.4, Math.min(1.6, options?.tempoScale ?? 1));
   const parsed = songPackToParsedPiece(spec);
+  const handFocus = options?.handFocus ?? 'both';
   const plan = planParsedPieceFull(parsed, {
     transposeSemitones: options?.transposeSemitones ?? 0,
-    handFocus: options?.handFocus ?? 'both',
+    handFocus,
     ...(options?.phraseIndices === undefined ? {} : { phraseIndices: options.phraseIndices }),
   });
 
   const beatSec = 60 / spec.meter.bpm / 2 / tempoScale;
   const beatUnitScale = spec.meter.beatUnit === 'quarter' ? 2 : 1;
 
-  // 把原配置里的 step 表现力属性按编译后的顺序平铺对齐
+  // 把原配置里的 step 表现力属性按编译后的 plan.steps 顺序精确对齐（兼容 handFocus: 'rh' | 'lh' 过滤）
+  const validPhraseIndices =
+    options?.phraseIndices !== undefined && options.phraseIndices.length > 0
+      ? options.phraseIndices.filter(
+          (i) => Number.isInteger(i) && i >= 0 && i < spec.phrases.length,
+        )
+      : [];
   const selectedIndices =
-    options?.phraseIndices ?? spec.phrases.map((_, idx) => idx);
-  const flatMeta: {
+    validPhraseIndices.length > 0
+      ? validPhraseIndices
+      : spec.phrases.map((_, idx) => idx);
+
+  interface StepExpressiveMeta {
     restBeforeBeats: number;
     vel?: number;
     articulation?: SongArticulation;
     isPhraseStart: boolean;
     isPhraseEnd: boolean;
-  }[] = [];
+  }
+
+  const unfilteredMeta: StepExpressiveMeta[] = [];
+  const focusedMeta: StepExpressiveMeta[] = [];
+  const filterBySingleHand = spec.hands === 'both' && handFocus !== 'both';
+  let pendingRestBeforeBeats = 0;
+
   for (const pIdx of selectedIndices) {
     const phrase = spec.phrases[pIdx];
     if (phrase === undefined) continue;
+    const focusedPhraseStart = focusedMeta.length;
+
     phrase.steps.forEach((st, sIdx) => {
-      flatMeta.push({
-        restBeforeBeats: (st.restBefore ?? 0) * beatUnitScale,
+      const ownRestBeats = (st.restBefore ?? 0) * beatUnitScale;
+      unfilteredMeta.push({
+        restBeforeBeats: ownRestBeats,
         ...(st.vel === undefined ? {} : { vel: st.vel }),
         ...(st.articulation === undefined ? {} : { articulation: st.articulation }),
         isPhraseStart: sIdx === 0,
         isPhraseEnd: sIdx === phrase.steps.length - 1,
       });
+
+      if (filterBySingleHand) {
+        const hasWantedHand = handFocus === 'rh' ? st.rh !== undefined : st.lh !== undefined;
+        if (hasWantedHand) {
+          focusedMeta.push({
+            restBeforeBeats: pendingRestBeforeBeats + ownRestBeats,
+            ...(st.vel === undefined ? {} : { vel: st.vel }),
+            ...(st.articulation === undefined ? {} : { articulation: st.articulation }),
+            isPhraseStart: focusedMeta.length === focusedPhraseStart,
+            isPhraseEnd: false,
+          });
+          pendingRestBeforeBeats = 0;
+        } else {
+          pendingRestBeforeBeats += ownRestBeats;
+        }
+      }
     });
+
+    if (filterBySingleHand && focusedMeta.length > focusedPhraseStart) {
+      focusedMeta[focusedMeta.length - 1]!.isPhraseEnd = true;
+    }
   }
+
+  const flatMeta: StepExpressiveMeta[] =
+    filterBySingleHand && focusedMeta.length === plan.steps.length ? focusedMeta : unfilteredMeta;
 
   const audioEvents: CompiledAudioEvent[] = [];
   const animationFrames: CompiledAnimationFrame[] = [];

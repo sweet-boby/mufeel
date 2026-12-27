@@ -312,4 +312,74 @@ describe('SongPackSpec v1 与统一演奏编译器（compileSongPack）', () => 
     const fastIoi3 = (fast.animationFrames[4]!.startMs - fast.animationFrames[3]!.startMs) / 1000;
     expect(fastRh3.durSec).toBeLessThanOrEqual(fastIoi3 + 0.002);
   });
+
+  it('handFocus 为 rh / lh 时 flatMeta 与过滤后的 plan.steps 精确对齐（restBefore / staccato / phraseEndRubato 不错位不丢失）', () => {
+    const spec: SongPackSpec = {
+      schemaVersion: 1,
+      id: 'hand-focus-meta-alignment',
+      title: 'Hand Focus Alignment',
+      key: { root: 'C4', mode: 'major' },
+      meter: { bpm: 120, timeSig: '4/4', beatUnit: 'eighth' },
+      hands: 'both',
+      performance: {
+        preset: 'pop-ballad',
+        legatoRatio: 0.9,
+        swing: 0,
+        phraseEndRubato: 1.3,
+      },
+      phrases: [
+        {
+          id: 'p1',
+          cue: 'Phrase 1',
+          steps: [
+            // raw 0: LH-only lead-in (folded to leadInAccompany under rh focus)
+            { lh: 'C3', dur: 1 },
+            // raw 1: RH + LH (rh step 0, lh step 1)
+            { rh: 'E4', lh: 'G3', dur: 2 },
+            // raw 2: LH-only interlude with staccato (lh step 2)
+            { lh: 'F3', dur: 1, articulation: 'staccato' },
+            // raw 3: RH-only with restBefore=2 and staccato (rh step 1)
+            { rh: 'G4', dur: 2, restBefore: 2, articulation: 'staccato' },
+            // raw 4: RH-only final RH step (rh step 2 -> must get phraseEndRubato!)
+            { rh: 'C5', dur: 2 },
+            // raw 5: trailing LH-only step (folded into rh step 2 accompany; lh step 3 -> must get phraseEndRubato!)
+            { lh: 'C3', dur: 2 },
+          ],
+        },
+      ],
+    };
+
+    const rhCompiled = compileSongPack(spec, { handFocus: 'rh' });
+    // RH 有 3 个过滤步：E4 (dur 2 + folded LH dur 1 = 3), G4 (restBefore=2, staccato, dur 2), C5 (dur 2 + folded LH dur 2 = 4, phraseEnd)
+    expect(rhCompiled.plan.steps).toHaveLength(3);
+    expect(rhCompiled.animationFrames).toHaveLength(3);
+
+    const beatSec = rhCompiled.beatSec; // 0.25s
+    const rhFrame0 = rhCompiled.animationFrames[0]!;
+    const rhFrame1 = rhCompiled.animationFrames[1]!;
+    const rhFrame2 = rhCompiled.animationFrames[2]!;
+
+    // restBefore=2 (0.5s) 必须精准落在 rh step 0 与 rh step 1 之间，绝不前移到 step 0 之前
+    expect(rhFrame0.startMs).toBe(Math.round(1 * beatSec * 1000)); // right after 1-beat lead-in
+    const gap01Ms = rhFrame1.startMs - (rhFrame0.startMs + rhFrame0.durMs);
+    expect(gap01Ms).toBeGreaterThanOrEqual(450);
+
+    // staccato 必须精准落在 rh step 1 (G4) 上，使其时长显著短于普通 legato（<= 0.48 * stepSec）
+    const rhEv0 = rhCompiled.audioEvents.find((e) => !e.isAccompany && e.stepIndex === 0)!;
+    const rhEv1 = rhCompiled.audioEvents.find((e) => !e.isAccompany && e.stepIndex === 1)!;
+    expect(rhEv1.durSec).toBeLessThan(2 * beatSec * 0.55);
+    expect(rhEv0.durSec).toBeGreaterThan(2 * beatSec * 0.7);
+
+    // phraseEndRubato=1.3 必须落在 rh step 2（最后一个 RH 步，哪怕后面还有拖尾 LH 步）
+    expect(rhFrame2.durMs).toBeGreaterThanOrEqual(Math.round(4 * beatSec * 1.25 * 1000));
+
+    // 同理验证 handFocus='lh'：lh step 2 (raw 2, F3) 必须命中 staccato，且 lh step 3 (raw 5, C3) 拿到 phraseEndRubato
+    const lhCompiled = compileSongPack(spec, { handFocus: 'lh' });
+    expect(lhCompiled.plan.steps).toHaveLength(4);
+    const lhEv2 = lhCompiled.audioEvents.find((e) => !e.isAccompany && e.stepIndex === 2)!;
+    const lhStep2Beats = lhCompiled.plan.steps[2]!.durBeats ?? 1;
+    expect(lhEv2.durSec).toBeLessThan(lhStep2Beats * beatSec * 0.55);
+    const lhFrame3 = lhCompiled.animationFrames[3]!;
+    expect(lhFrame3.durMs).toBeGreaterThanOrEqual(Math.round(2 * beatSec * 1.25 * 1000));
+  });
 });

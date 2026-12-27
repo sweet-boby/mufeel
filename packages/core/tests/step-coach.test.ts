@@ -395,4 +395,32 @@ describe('step-coach: 实时功能级数与左右手触键动作教练服务', (
     expect(coaching.phraseProgression.length).toBeGreaterThanOrEqual(2);
     expect(coaching.leftHand.active || coaching.rightHand.active).toBe(true);
   }, 30_000);
+
+  it('纯右手乐句向下移调跌破 MIDI 60 时，按手别（hand === L）判低音，绝不误判转位或级数漂移', () => {
+    // 无外部和弦标注的纯右手 C 大调分解和弦（E4, G4, C5）
+    const baseMidis = [64, 67, 72] as const;
+    const makeRhOnlySteps = (semi: number): readonly BlindStep[] => [
+      { notes: [note('R', baseMidis[0] + semi, 1), note('R', baseMidis[1] + semi, 3), note('R', baseMidis[2] + semi, 5)], durBeats: 4 },
+    ];
+
+    const orig = describeBlindStepCoaching({
+      steps: makeRhOnlySteps(0),
+      stepIndex: 0,
+      effectiveKeyRoot: 60,
+      phraseStartStep: 0,
+      phraseEndStep: 1,
+    }).chord;
+
+    // 向下移调 -6 半音（E4=64 -> A#3=58 < 60），仍是纯右手而非左手低音
+    const shiftedDown = describeBlindStepCoaching({
+      steps: makeRhOnlySteps(-6),
+      stepIndex: 0,
+      effectiveKeyRoot: 54,
+      phraseStartStep: 0,
+      phraseEndStep: 1,
+    }).chord;
+
+    expect(orig).toMatchObject({ degree: 1, numeral: 'I', isInversion: false });
+    expect(shiftedDown).toEqual(orig);
+  });
 });

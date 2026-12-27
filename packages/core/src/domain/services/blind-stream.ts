@@ -44,6 +44,10 @@ export interface BlindStreamState {
   readonly steps: readonly BlindStep[];
   readonly errorMode: BlindErrorMode;
   readonly cursor: number;
+  /** 本次盲弹实际起弹的游标步索引（默认 0；未落键前跳至某小节时同步更新，以便中段起弹仅评已弹区间）。 */
+  readonly startedAtStep: number;
+  /** 当前步连续按错次数（每次 miss +1；游标推进、重置或跳转时归零）。 */
+  readonly consecutiveMissesOnStep: number;
   /** 卡位模式下当前步已经按对的 MIDI 集合（用于双手齐奏步）。 */
   readonly currentMatchedMidis: readonly number[];
   /** 连续模式下当前步已经收集到的 MIDI 集合（用于双手齐奏步）。 */
@@ -73,6 +77,7 @@ export interface BlindStepResult {
   readonly playedMidis: readonly number[];
   readonly wrongMidis: readonly number[];
   readonly clean: boolean;
+  readonly skipped?: boolean;
   readonly timingTag: BlindTimingTag | null;
 }
 
@@ -113,6 +118,8 @@ export function createBlindStreamState(
     steps,
     errorMode,
     cursor: 0,
+    startedAtStep: 0,
+    consecutiveMissesOnStep: 0,
     currentMatchedMidis: [],
     currentPickedMidis: [],
     playedByStep: steps.map(() => []),
@@ -223,6 +230,7 @@ export function advanceBlindStream(
         return {
           ...state,
           cursor: nextCursor,
+          consecutiveMissesOnStep: 0,
           currentMatchedMidis: [],
           playedByStep: nextPlayed,
           onsetMsByStep: nextOnset,
@@ -272,6 +280,7 @@ export function advanceBlindStream(
     );
     return {
       ...state,
+      consecutiveMissesOnStep: state.consecutiveMissesOnStep + 1,
       mistakesByStep: nextMistakes,
       totalMistakes: state.totalMistakes + 1,
       lastOutcome: 'miss',
@@ -306,6 +315,7 @@ export function advanceBlindStream(
   return {
     ...state,
     cursor: nextCursor,
+    consecutiveMissesOnStep: 0,
     currentPickedMidis: [],
     playedByStep: nextPlayed,
     onsetMsByStep: nextOnset,
@@ -393,7 +403,7 @@ export function undoBlindStream(state: BlindStreamState): BlindStreamState {
       lastMidi: null,
     };
   }
-  if (state.cursor === 0) {
+  if (state.cursor <= state.startedAtStep) {
     return state;
   }
   const prevCursor = state.cursor - 1;
@@ -405,6 +415,7 @@ export function undoBlindStream(state: BlindStreamState): BlindStreamState {
   return {
     ...state,
     cursor: prevCursor,
+    consecutiveMissesOnStep: 0,
     playedByStep: nextPlayed,
     onsetMsByStep: nextOnset,
     heldMsByStep: nextHeld,
@@ -444,10 +455,23 @@ export function jumpBlindStreamToStep(
     idx >= clamped && idx <= clearEnd ? [] : arr,
   );
   const totalMistakes = nextMistakes.reduce((sum, arr) => sum + arr.length, 0);
+  const hasPlayedBeforeJump =
+    state.totalMistakes > 0 ||
+    state.currentMatchedMidis.length > 0 ||
+    state.currentPickedMidis.length > 0 ||
+    state.playedByStep.some((arr) => arr.length > 0);
+  const nextStartedAtStep =
+    !state.completed && !hasPlayedBeforeJump && state.cursor === state.startedAtStep
+      ? clamped
+      : clamped < state.startedAtStep
+        ? clamped
+        : state.startedAtStep;
 
   return {
     ...state,
     cursor: clamped,
+    startedAtStep: nextStartedAtStep,
+    consecutiveMissesOnStep: 0,
     currentMatchedMidis: [],
     currentPickedMidis: [],
     playedByStep: nextPlayed,
@@ -460,6 +484,7 @@ export function jumpBlindStreamToStep(
     completed: false,
     lastOutcome: null,
     lastMidi: null,
+    lastMissHint: null,
   };
 }
 
@@ -587,6 +612,18 @@ export function summarizeBlindStream(
     const wrongMidis = state.mistakesByStep[index] ?? [];
     const timingTag = tags[index] ?? null;
 
+    if (index < state.startedAtStep && playedMidis.length === 0 && wrongMidis.length === 0) {
+      return {
+        stepIndex: index,
+        targetMidis,
+        playedMidis,
+        wrongMidis,
+        clean: true,
+        skipped: true,
+        timingTag: null,
+      };
+    }
+
     if (state.errorMode === 'gate') {
       const clean = sameMidiSet(playedMidis, targetMidis) && wrongMidis.length === 0;
       return { stepIndex: index, targetMidis, playedMidis, wrongMidis, clean, timingTag };
@@ -605,18 +642,22 @@ export function summarizeBlindStream(
     };
   });
 
-  const totalSteps = stepResults.length;
-  const cleanSteps = stepResults.filter((r) => r.clean).length;
-  const totalNotes = state.steps.reduce((sum, s) => sum + s.notes.length, 0);
+  const attemptedResults = stepResults.filter((r) => !r.skipped);
+  const totalSteps = attemptedResults.length;
+  const cleanSteps = attemptedResults.filter((r) => r.clean).length;
+  const totalNotes = attemptedResults.reduce((sum, r) => sum + r.targetMidis.length, 0);
   const totalMistakes =
     state.errorMode === 'gate'
-      ? state.totalMistakes
-      : stepResults.reduce((sum, r) => sum + (r.clean ? 0 : Math.max(1, r.wrongMidis.length)), 0);
+      ? attemptedResults.reduce((sum, r) => sum + r.wrongMidis.length, 0)
+      : attemptedResults.reduce(
+          (sum, r) => sum + (r.clean ? 0 : Math.max(1, r.wrongMidis.length)),
+          0,
+        );
 
   const firstTryAccuracyPct =
     totalSteps === 0 ? 100 : Math.round((cleanSteps / totalSteps) * 100);
 
-  const isCorrect = state.completed && stepResults.every((r) => r.clean);
+  const isCorrect = state.completed && attemptedResults.every((r) => r.clean);
 
   const notesPerMinute =
     elapsedMs !== undefined && elapsedMs >= 400 && totalNotes >= 2
@@ -653,4 +694,21 @@ export function summarizeBlindStream(
     notesPerMinute,
     stepResults,
   };
+}
+
+/**
+ * 构建中音区温暖的调性锚定终止式和弦序列（[I, V, I] 或小调 [i, V, i]），
+ * 所有和弦音均规范在舒适的中音钢琴音区（MIDI 48..72），供盲听开弹前建立调性主音感。
+ */
+export function buildCadenceAnchorMidis(
+  keyRoot: number,
+  isMinor = false,
+): readonly (readonly number[])[] {
+  let root = Number.isFinite(keyRoot) ? Math.round(keyRoot) : 60;
+  while (root - 5 < 48) root += 12;
+  while (root + 7 > 72) root -= 12;
+  const third = isMinor ? 3 : 4;
+  const tonic: readonly number[] = [root, root + third, root + 7];
+  const dominant: readonly number[] = [root - 5, root - 1, root + 2];
+  return [tonic, dominant, tonic];
 }

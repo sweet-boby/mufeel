@@ -2127,10 +2127,87 @@ function buildBarGroupWindows(
   return { windows, estimatedBpm, beatsPerBar, sortedDownbeats, medianBarDurSec };
 }
 
+const CHORD_SHARP_ROOTS: readonly string[] = [
+  'C',
+  'C#',
+  'D',
+  'Eb',
+  'E',
+  'F',
+  'F#',
+  'G',
+  'Ab',
+  'A',
+  'Bb',
+  'B',
+];
+
+const CHORD_FLAT_ROOTS: readonly string[] = [
+  'C',
+  'Db',
+  'D',
+  'Eb',
+  'E',
+  'F',
+  'Gb',
+  'G',
+  'Ab',
+  'A',
+  'Bb',
+  'B',
+];
+
+const CHORD_FLAT_KEY_PCS = new Set([1, 3, 5, 6, 8, 10]);
+
+function formatTransposedPitchClass(pc: number, targetKeyRoot: number): string {
+  const normKeyPc = ((targetKeyRoot % 12) + 12) % 12;
+  const names = CHORD_FLAT_KEY_PCS.has(normKeyPc) ? CHORD_FLAT_ROOTS : CHORD_SHARP_ROOTS;
+  return names[((pc % 12) + 12) % 12] ?? 'C';
+}
+
+function transposeChordLabel(
+  label: string,
+  transposeSemitones: number,
+  targetKeyRoot: number,
+): string {
+  if (transposeSemitones === 0) return label;
+  const match = /^([A-Ga-g])([#b♯♭]?)(.*)$/.exec(label);
+  if (match === null) return label;
+  const letter = (match[1] ?? 'C').toUpperCase();
+  const accRaw = match[2] ?? '';
+  const acc = accRaw === '♯' ? '#' : accRaw === '♭' ? 'B' : accRaw.toUpperCase();
+  const rootPc = KEY_PITCH_CLASS[`${letter}${acc}`];
+  if (rootPc === undefined) return label;
+
+  const transposedRoot = formatTransposedPitchClass(rootPc + transposeSemitones, targetKeyRoot);
+  let tail = match[3] ?? '';
+
+  // 若斜杠后是音名（如 C/G、Am7/Bb），同步移调低音音名；若是 POP909 相对音程（如 /3、/5、/b7）则保持不变
+  const slashIdx = tail.lastIndexOf('/');
+  if (slashIdx >= 0) {
+    const bassPart = tail.slice(slashIdx + 1);
+    const bassMatch = /^([A-G])([#b♯♭]?)$/.exec(bassPart);
+    if (bassMatch !== null) {
+      const bLetter = bassMatch[1]!;
+      const bAccRaw = bassMatch[2] ?? '';
+      const bAcc = bAccRaw === '♯' ? '#' : bAccRaw === '♭' ? 'B' : bAccRaw.toUpperCase();
+      const bPc = KEY_PITCH_CLASS[`${bLetter}${bAcc}`];
+      if (bPc !== undefined) {
+        const transposedBass = formatTransposedPitchClass(bPc + transposeSemitones, targetKeyRoot);
+        tail = `${tail.slice(0, slashIdx + 1)}${transposedBass}`;
+      }
+    }
+  }
+
+  return `${transposedRoot}${tail}`;
+}
+
 function collectChordsForWindow(
   chords: OpenRepertoireAnnotation['chords'],
   startSec: number,
   endSec: number,
+  transposeSemitones = 0,
+  targetKeyRoot = 60,
 ): readonly string[] {
   if (chords === undefined || chords.length === 0) return [];
   const result: string[] = [];
@@ -2141,8 +2218,9 @@ function collectChordsForWindow(
     if (label.length === 0 || label === 'N' || label === 'X') continue;
     const overlap = Math.min(cEnd, endSec) - Math.max(cStart, startSec);
     if (overlap >= 0.1) {
-      if (result[result.length - 1] !== label) {
-        result.push(label);
+      const formatted = transposeChordLabel(label, transposeSemitones, targetKeyRoot);
+      if (result[result.length - 1] !== formatted) {
+        result.push(formatted);
       }
     }
   }
@@ -3128,38 +3206,12 @@ function extractStepsForBarWindow(
           rhMidis: [],
         };
       });
-    if (projectedLh.length > 0) {
-      return {
-        sectionRole,
-        ...(leadSourceRole === undefined ? {} : { leadSourceRole }),
-        steps: projectedLh,
-      };
-    }
-    // 兜底：若当前乐句低音极其稀疏（combined 未配出 LH），放宽音域以免单练左手为空
-    const lhFallbackPool =
-      lowBassPool.length > 0
-        ? lowBassPool
-        : accompPool.length > 0
-          ? accompPool.filter((n) => n.midi < 72)
-          : melodyNotes.filter((n) => n.midi < 65);
-    const fallbackClusters = selectBeatAnchoredBassClusters(
-      clusterSimultaneousNotes(lhFallbackPool.length > 0 ? lhFallbackPool : groupNotes),
-      win.startSec,
-      win.endSec,
-      win.barCount,
-      5,
-    );
-    if (fallbackClusters.length === 0) return null;
+    // 严格保持 1 + 2 = 3：简版左手切片只投影 Stage 3（both）的 LH，不再兜底掺入高音区或 Stage 3 不存在的音
+    if (projectedLh.length === 0) return null;
     return {
       sectionRole,
       ...(leadSourceRole === undefined ? {} : { leadSourceRole }),
-      steps: fallbackClusters.map((cl) => ({
-        rawStartSec: cl.startSec,
-        rawDurSec: cl.bottomNote.rawDurSec,
-        lhRawDurSec: cl.bottomNote.rawDurSec,
-        lhMidis: [clampPianoMidi(cl.bottomNote.midi + transposeSemitones)],
-        rhMidis: [],
-      })),
+      steps: projectedLh,
     };
   }
 
@@ -3392,8 +3444,11 @@ function buildStepAccompaniment(
   const playedSet = new Set<number>(handFocus === 'rh' ? step.rhMidis : step.lhMidis);
   const events: AccompanyNoteEvent[] = [];
 
+  // 过滤早于本步起音容差（step.rawStartSec - 0.035s）的前置伴奏音，防止 step[0] 把此前多拍音符全部挤压到 offsetBeats=0 齐爆
+  const minAllowedStartSec = Math.max(winStartSec, step.rawStartSec - SIMULTANEOUS_ONSET_SEC);
+
   for (const n of sliceNotes) {
-    if (n.startSec < winStartSec || n.startSec >= winEndSec) continue;
+    if (n.startSec < minAllowedStartSec || n.startSec >= winEndSec) continue;
     const transposed = clampPianoMidi(n.midi + transposeSemitones);
 
     if (
@@ -3677,7 +3732,13 @@ export function buildRepertoirePracticeSession(
     if (extracted === null || extracted.steps.length === 0) continue;
     const phraseIndex = allBuiltSlices.length;
     const phraseId = `${pieceId}_b${barsPerPhrase}_p${phraseIndex + 1}`;
-    const chords = collectChordsForWindow(annotation?.chords, win.startSec, win.endSec);
+    const chords = collectChordsForWindow(
+      annotation?.chords,
+      win.startSec,
+      win.endSec,
+      transposeSemitones,
+      keyRoot,
+    );
     const { noteCount, difficulty } = scoreSliceDifficulty(
       extracted.steps,
       win.endSec - win.startSec,
@@ -3819,12 +3880,7 @@ export function buildRepertoirePracticeSession(
       );
 
       const accWinStart =
-        sIdx === 0
-          ? Math.min(
-              sl.startSec - DOWNBEAT_ANTICIPATION_SEC,
-              rawStep.rawStartSec - DOWNBEAT_ANTICIPATION_SEC,
-            )
-          : rawStep.rawStartSec;
+        sIdx === 0 ? rawStep.rawStartSec - SIMULTANEOUS_ONSET_SEC : rawStep.rawStartSec;
       const accWinEnd =
         sIdx + 1 < sl.rawSteps.length ? sl.rawSteps[sIdx + 1]!.rawStartSec : sl.endSec;
       const accompany = buildStepAccompaniment(

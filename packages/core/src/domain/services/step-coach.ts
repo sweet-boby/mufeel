@@ -409,7 +409,8 @@ function inferChordFromStepsWindow(
       const pc = (((n.midi - majorTonicPc) % 12) + 12) % 12;
       const handMul = n.hand === 'L' ? 1.85 : 1.0;
       pcWeights.set(pc, (pcWeights.get(pc) ?? 0) + durWeight * handMul);
-      if (i === focusIdx && (n.hand === 'L' || n.midi < 60) && n.midi < lowestBassMidi) {
+      const isBassNote = n.hand !== undefined ? n.hand === 'L' : n.midi < 60;
+      if (i === focusIdx && isBassNote && n.midi < lowestBassMidi) {
         lowestBassMidi = n.midi;
       }
     }
@@ -419,7 +420,8 @@ function inferChordFromStepsWindow(
         const weight = acc.offsetBeats <= 0.35 ? 1.35 * focusMul : 0.65 * focusMul;
         const pc = (((acc.target.midi - majorTonicPc) % 12) + 12) % 12;
         pcWeights.set(pc, (pcWeights.get(pc) ?? 0) + weight);
-        if (i === focusIdx && acc.offsetBeats <= 0.35 && acc.target.midi < lowestBassMidi) {
+        const isAccBass = acc.target.hand !== undefined ? acc.target.hand === 'L' : acc.target.midi < 60;
+        if (i === focusIdx && isAccBass && acc.offsetBeats <= 0.35 && acc.target.midi < lowestBassMidi) {
           lowestBassMidi = acc.target.midi;
         }
       }

@@ -501,4 +501,29 @@ describe('song-journey: Song-First 5-Step Pop Journey 核心领域引擎', () =>
     expect(findActiveLrcLine(lines, 95.0)?.timeSec).toBe(90.125);
     expect(findActiveLrcLine([], 10)).toBeNull();
   });
+
+  it('回归测试：#714《红豆》及全部 POP909 代表曲目的 Step 1 coreChordSymbols 以自然核心和弦起手，绝不以罕见 #iv°（F#:dim）起手', () => {
+    const s714 = loadPop909Song('714');
+    const bp714 = buildSongBlueprint(s714.meta, s714.perf, s714.ann, {
+      keyMode: 'beginner-white',
+      simplifyMode: 'beginner',
+    });
+    expect(bp714.coreChordSymbols[0]).toBe('C:maj');
+    expect(bp714.coreChordSymbols).toContain('C:maj');
+    expect(bp714.coreChordSymbols).toContain('F:maj');
+    expect(bp714.coreChordSymbols).toContain('G:maj');
+    expect(bp714.coreChordSymbols).not.toContain('F#:dim');
+    expect(bp714.coreChordDegrees[0]).toBe('1');
+
+    for (const id of TEST_IDS) {
+      const { meta, perf, ann } = loadPop909Song(id);
+      const bp = buildSongBlueprint(meta, perf, ann, {
+        keyMode: 'beginner-white',
+        simplifyMode: 'beginner',
+      });
+      // 首和弦不得为减/增和弦或罕见带升降记号离调和弦
+      expect(bp.coreChordSymbols[0], `#${id} coreChordSymbols=${bp.coreChordSymbols.join(',')}`).not.toMatch(/:dim$|:aug$/);
+      expect(bp.coreChordDegrees[0], `#${id} coreChordDegrees=${bp.coreChordDegrees.join(',')}`).not.toMatch(/^[#b]/);
+    }
+  });
 });
