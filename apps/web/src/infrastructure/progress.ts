@@ -102,13 +102,17 @@ export type BlindTempoScale = 0.6 | 0.75 | 0.9 | 1 | 1.15;
 
 export interface BlindPieceRecord {
   lastPhraseIndex: number;
+  phraseCursorExplicit?: boolean;
   transposeSemitones: number;
+  transposeExplicit?: boolean;
   tempoScale: BlindTempoScale;
   autoRamp: boolean;
   scope?: 'phrase' | 'follow' | 'full';
   handFocus?: BlindHandFocus;
   barsPerPhrase?: RepertoireBarsPerPhrase;
   textureMode?: RepertoireTextureMode;
+  tier?: BlindGuidanceTier;
+  l3ErrorMode?: BlindErrorMode;
   bestTier: BlindGuidanceTier | null;
   bestAccuracyPct: number;
   bestSpeedNpm: number | null;
@@ -160,7 +164,7 @@ export const DEFAULT_SETTINGS: Settings = {
   melodyTempo: 0.55,
   freeRoam: false,
   language: DEFAULT_LANG,
-  blindTier: 'guided',
+  blindTier: 'anchor',
   blindL3ErrorMode: 'gate',
   midiSoundMode: 'piano-only',
   midiOutPlayback: false,
@@ -396,6 +400,12 @@ function normalizeBlindRecords(raw: unknown): Record<string, BlindPieceRecord> {
       r.textureMode === 'melody' || r.textureMode === 'chords' || r.textureMode === 'full'
         ? r.textureMode
         : undefined;
+    const validPieceTier: BlindGuidanceTier | undefined =
+      r.tier === 'guided' || r.tier === 'anchor' || r.tier === 'fingering' || r.tier === 'blind'
+        ? r.tier
+        : undefined;
+    const validL3ErrorMode: BlindErrorMode | undefined =
+      r.l3ErrorMode === 'gate' || r.l3ErrorMode === 'flow' ? r.l3ErrorMode : undefined;
     const mastery: Record<string, 0 | 1> = {};
     if (typeof r.phraseMastery === 'object' && r.phraseMastery !== null) {
       for (const [idx, m] of Object.entries(r.phraseMastery)) {
@@ -408,22 +418,40 @@ function normalizeBlindRecords(raw: unknown): Record<string, BlindPieceRecord> {
         if (m === 0 || m === 1) stageMastery[sid] = m;
       }
     }
+    const lastPhraseIndex =
+      typeof r.lastPhraseIndex === 'number' && r.lastPhraseIndex >= 0
+        ? Math.trunc(r.lastPhraseIndex)
+        : 0;
+    const transposeSemitones =
+      typeof r.transposeSemitones === 'number'
+        ? Math.max(-5, Math.min(6, Math.trunc(r.transposeSemitones)))
+        : 0;
+    const phraseCursorExplicit =
+      typeof r.phraseCursorExplicit === 'boolean'
+        ? r.phraseCursorExplicit
+        : lastPhraseIndex > 0 || Object.keys(mastery).length > 0
+          ? true
+          : undefined;
+    const transposeExplicit =
+      typeof r.transposeExplicit === 'boolean'
+        ? r.transposeExplicit
+        : transposeSemitones !== 0
+          ? true
+          : undefined;
     out[k] = {
       ...base,
-      lastPhraseIndex:
-        typeof r.lastPhraseIndex === 'number' && r.lastPhraseIndex >= 0
-          ? Math.trunc(r.lastPhraseIndex)
-          : 0,
-      transposeSemitones:
-        typeof r.transposeSemitones === 'number'
-          ? Math.max(-5, Math.min(6, Math.trunc(r.transposeSemitones)))
-          : 0,
+      lastPhraseIndex,
+      ...(phraseCursorExplicit === undefined ? {} : { phraseCursorExplicit }),
+      transposeSemitones,
+      ...(transposeExplicit === undefined ? {} : { transposeExplicit }),
       tempoScale: clampTempoScale(r.tempoScale),
       autoRamp: typeof r.autoRamp === 'boolean' ? r.autoRamp : false,
       ...(validScope === undefined ? {} : { scope: validScope }),
       ...(validHand === undefined ? {} : { handFocus: validHand }),
       ...(validBars === undefined ? {} : { barsPerPhrase: validBars }),
       ...(validTexture === undefined ? {} : { textureMode: validTexture }),
+      ...(validPieceTier === undefined ? {} : { tier: validPieceTier }),
+      ...(validL3ErrorMode === undefined ? {} : { l3ErrorMode: validL3ErrorMode }),
       bestTier: validTier,
       bestAccuracyPct:
         typeof r.bestAccuracyPct === 'number'
@@ -761,19 +789,44 @@ export function getBlindPieceRecord(pieceId: string): BlindPieceRecord {
   return rec ?? defaultBlindRecord();
 }
 
+export function getEffectiveBlindTier(
+  pieceId: string,
+  pieceHands?: 'rh' | 'lh' | 'both',
+): BlindGuidanceTier {
+  const rec = state.blindRecords[pieceId];
+  if (rec?.tier !== undefined) return rec.tier;
+  if (
+    pieceHands !== undefined &&
+    pieceHands !== 'both' &&
+    state.settings.blindTier === DEFAULT_SETTINGS.blindTier
+  ) {
+    return 'guided';
+  }
+  return state.settings.blindTier;
+}
+
+export function getEffectiveBlindL3ErrorMode(pieceId: string): BlindErrorMode {
+  const rec = state.blindRecords[pieceId];
+  return rec?.l3ErrorMode ?? state.settings.blindL3ErrorMode;
+}
+
 export function updateBlindPiecePrefs(
   pieceId: string,
   patch: Partial<
     Pick<
       BlindPieceRecord,
       | 'lastPhraseIndex'
+      | 'phraseCursorExplicit'
       | 'transposeSemitones'
+      | 'transposeExplicit'
       | 'tempoScale'
       | 'autoRamp'
       | 'scope'
       | 'handFocus'
       | 'barsPerPhrase'
       | 'textureMode'
+      | 'tier'
+      | 'l3ErrorMode'
     >
   >,
 ): void {
@@ -781,6 +834,9 @@ export function updateBlindPiecePrefs(
   state.blindRecords[pieceId] = {
     ...prev,
     ...patch,
+    ...(patch.lastPhraseIndex !== undefined
+      ? { phraseCursorExplicit: patch.phraseCursorExplicit ?? true }
+      : {}),
     ...(patch.tempoScale !== undefined ? { tempoScale: clampTempoScale(patch.tempoScale) } : {}),
     ...(patch.transposeSemitones !== undefined
       ? {

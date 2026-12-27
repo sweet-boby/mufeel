@@ -169,6 +169,8 @@ export interface BlindSongSegmentView {
   readonly difficulty?: 1 | 2 | 3;
   readonly isChorusHighlight?: boolean;
   readonly shortChords?: string;
+  /** 该切片第一拍强拍相对切片起点的偏移毫秒数（供节奏轨与节拍器逐句锁相）。 */
+  readonly barOffsetMs?: number;
 }
 
 export interface BlindPlayWindow {

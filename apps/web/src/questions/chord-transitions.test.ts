@@ -143,4 +143,27 @@ describe('chordtransitions 课程关卡与生成器适配测试', () => {
     expect(q.plan.chords).toHaveLength(4);
     expect(formatChordNodeSymbol(q.plan.chords[0]!, 67)).toBe('G');
   });
+
+  it('song-drill 切换 12 调主音时同步移调桥接和弦，保持所有和弦级数徽章 100% 准确', () => {
+    setSongChordDrillBridge({
+      songTitle: '晴天 · 周杰伦',
+      backHash: '#/practice/blindplay/pop909-516',
+      keyRoot: 67, // G 大调
+      rawChordSymbols: ['C:maj', 'G:maj/3', 'D:maj/5'], // IV → I/3 → V/5
+    });
+    const stored = getSongChordDrillBridge()!;
+    const mod = moduleById('chordtransitions')!;
+    const played: (readonly PlaybackEvent[])[] = [];
+
+    const qG = generateSongBridgeChordTransition(mod, stored, makeFakeContext(played));
+    expect(qG.plan.chords.map((c) => c.degree)).toEqual([4, 1, 5]);
+    expect(qG.plan.chords.map((c) => formatChordNodeSymbol(c, 67))).toEqual(['C', 'G/B', 'D/A']);
+
+    // 在下拉框切换到 C 大调（60）：和弦同步移调为 F → C/E → G/D，级数仍严格保持 4 → 1 → 5
+    setChordDrillKeyRoot('song-drill', 60);
+    const qC = generateSongBridgeChordTransition(mod, stored, makeFakeContext(played));
+    expect(qC.keyRoot).toBe(60);
+    expect(qC.plan.chords.map((c) => c.degree)).toEqual([4, 1, 5]);
+    expect(qC.plan.chords.map((c) => formatChordNodeSymbol(c, 60))).toEqual(['F', 'C/E', 'G/D']);
+  });
 });

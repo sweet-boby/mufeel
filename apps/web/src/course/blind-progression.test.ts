@@ -1,21 +1,43 @@
 import { describe, expect, it } from 'vitest';
+import type { RepertoireMusicalSection } from '@yuegan/core';
 import {
+  computeStitchNextAction,
   computeWhiteKeyTranspose,
   matchActiveBlindStage,
   recommendedNextStage,
   stagesForBlindQuestion,
 } from './blind-progression';
+import type { BlindSongSegmentView } from '../questions/types';
+
+function makeSeg(
+  phraseIndex: number,
+  startBar: number,
+  endBar: number,
+  musicalSection: RepertoireMusicalSection = 'verse',
+  isChorusHighlight = false,
+): BlindSongSegmentView {
+  return {
+    phraseIndex,
+    phraseId: `p-${phraseIndex}`,
+    cue: `第 ${startBar}–${endBar} 小节`,
+    startStep: phraseIndex * 4,
+    endStep: (phraseIndex + 1) * 4,
+    startBar,
+    endBar,
+    musicalSection,
+    isChorusHighlight,
+  };
+}
 
 describe('blind-progression', () => {
-  it('返回三套符合教学规律的进阶阶梯（POP909 双手 6 阶 / 传统双手 5 阶 / 单手 4 阶）', () => {
+  it('返回三套听觉优先进阶阶梯（POP909 双手 5 阶 / 传统双手 5 阶 / 单手 4 阶）', () => {
     const popBoth = stagesForBlindQuestion({ pieceHands: 'both', hasTexture: true, hasBars: true });
     expect(popBoth.map((s) => s.id)).toEqual([
-      's1-rh-melody',
-      's2-lh-harmony',
-      's3-slow-together',
-      's4-tempo-fade',
-      's5-full-texture',
-      's6-blind-run',
+      's1-ear-melody',
+      's2-ear-bass',
+      's3-ear-together',
+      's4-pure-ear',
+      's5-pop-play',
     ]);
     expect(popBoth[0]?.params).toEqual({
       scope: 'phrase',
@@ -23,18 +45,28 @@ describe('blind-progression', () => {
       textureMode: 'melody',
       handFocus: 'rh',
       tempoScale: 1,
-      tier: 'guided',
+      tier: 'anchor',
     });
-    // 前四阶保持同一套简版单音按键（1 右手 + 2 左手 === 3 双手），绝不中途突然冒出多音和弦
+    // 全部 5 阶均锁定 2 小节分句，切换阶段时小节数绝不突然翻倍
+    expect(popBoth.map((s) => s.params.barsPerPhrase)).toEqual([2, 2, 2, 2, 2]);
+    // 前 4 阶保持简版单音按键，第 3 阶开启 autoRamp，第 4 阶纯耳 L3 卡位
     expect(popBoth.slice(0, 4).map((s) => s.params.textureMode)).toEqual([
       'melody',
       'melody',
       'melody',
       'melody',
     ]);
-    // 前五阶分句练习全部锁定 2 小节，切换阶段时小节数绝不突然翻倍
-    expect(popBoth.slice(0, 5).map((s) => s.params.barsPerPhrase)).toEqual([2, 2, 2, 2, 2]);
-    // 第五阶升级到和弦丰富版时主动降回 0.75× 并重开引导
+    expect(popBoth[2]?.params.autoRamp).toBe(true);
+    expect(popBoth[3]?.params).toEqual({
+      scope: 'phrase',
+      barsPerPhrase: 2,
+      textureMode: 'melody',
+      handFocus: 'both',
+      tempoScale: 1,
+      tier: 'blind',
+      l3ErrorMode: 'gate',
+    });
+    // 第 5 阶升级到和弦丰富版，降回 0.75× 并开启完整引导
     expect(popBoth[4]?.params).toEqual({
       scope: 'phrase',
       barsPerPhrase: 2,
@@ -43,13 +75,20 @@ describe('blind-progression', () => {
       tempoScale: 0.75,
       tier: 'guided',
     });
-    // 第六阶完整盲弹
-    expect(popBoth[5]?.params.textureMode).toBe('full');
-    expect(popBoth[5]?.params.tier).toBe('blind');
 
     const tradBoth = stagesForBlindQuestion({ pieceHands: 'both', hasTexture: false, hasBars: false });
+    expect(tradBoth.map((s) => s.id)).toEqual([
+      's1-ear-melody',
+      's2-ear-bass',
+      's3-ear-together',
+      's4-pure-ear',
+      's5-trad-full',
+    ]);
     expect(tradBoth.map((s) => s.order)).toEqual([1, 2, 3, 4, 5]);
-    expect(tradBoth.some((s) => s.id === 's5-full-texture')).toBe(false);
+    expect(tradBoth.every((s, idx) => s.goalKey === `blindplay.stage.trad.s${idx + 1}.goal`)).toBe(true);
+    expect(tradBoth.every((s, idx) => s.summaryKey === `blindplay.stage.trad.s${idx + 1}.summary`)).toBe(true);
+    expect(tradBoth[4]?.shortLabelKey).toBe('blindplay.stage.trad.s5.short');
+    expect(tradBoth[4]?.params.scope).toBe('follow');
 
     const rhOnly = stagesForBlindQuestion({ pieceHands: 'rh', hasTexture: false, hasBars: false });
     expect(rhOnly.map((s) => s.id)).toEqual([
@@ -61,7 +100,7 @@ describe('blind-progression', () => {
     expect(rhOnly.every((s) => s.params.handFocus === 'rh')).toBe(true);
   });
 
-  it('精确匹配当前参数到阶段；微调后返回 null；忽略 follow 下的 barsPerPhrase', () => {
+  it('精确匹配当前参数到阶段；Stage 3 自动提速 0.75/0.9/1.0 均保持高亮；微调返回 null', () => {
     const stages = stagesForBlindQuestion({ pieceHands: 'both', hasTexture: true, hasBars: true });
 
     expect(
@@ -72,54 +111,169 @@ describe('blind-progression', () => {
           textureMode: 'melody',
           handFocus: 'rh',
           tempoScale: 1,
-          tier: 'guided',
+          tier: 'anchor',
         },
         stages,
       )?.id,
-    ).toBe('s1-rh-melody');
+    ).toBe('s1-ear-melody');
 
-    // 手动改了倍速到 0.6x → 视为微调自定义状态
+    // Stage 3 autoRamp：0.75 -> 0.9 -> 1.0 都应保持命中 s3-ear-together
+    for (const tempoScale of [0.75, 0.9, 1]) {
+      expect(
+        matchActiveBlindStage(
+          {
+            scope: 'phrase',
+            barsPerPhrase: 2,
+            textureMode: 'melody',
+            handFocus: 'both',
+            tempoScale,
+            tier: 'anchor',
+          },
+          stages,
+        )?.id,
+      ).toBe('s3-ear-together');
+    }
+
+    // 手动改了倍速到 0.6x 或 1.15x → 视为微调自定义状态
     expect(
       matchActiveBlindStage(
         {
           scope: 'phrase',
           barsPerPhrase: 2,
           textureMode: 'melody',
-          handFocus: 'rh',
+          handFocus: 'both',
           tempoScale: 0.6,
-          tier: 'guided',
+          tier: 'anchor',
         },
         stages,
       ),
     ).toBeNull();
 
-    // 第 6 阶 follow 模式下忽略 barsPerPhrase
+    // 传统双手第 5 阶 follow 模式下忽略 barsPerPhrase
+    const tradStages = stagesForBlindQuestion({ pieceHands: 'both', hasTexture: false, hasBars: false });
     expect(
       matchActiveBlindStage(
         {
           scope: 'follow',
           barsPerPhrase: 8,
-          textureMode: 'full',
           handFocus: 'both',
           tempoScale: 1,
           tier: 'blind',
         },
-        stages,
+        tradStages,
       )?.id,
-    ).toBe('s6-blind-run');
+    ).toBe('s5-trad-full');
   });
 
   it('正确推荐下一阶，全部通关后返回 null', () => {
     const stages = stagesForBlindQuestion({ pieceHands: 'both', hasTexture: true, hasBars: true });
 
-    expect(recommendedNextStage(stages, 's1-rh-melody', {})?.id).toBe('s2-lh-harmony');
-    expect(recommendedNextStage(stages, 's6-blind-run', {})).toBeNull();
+    expect(recommendedNextStage(stages, 's1-ear-melody', {})?.id).toBe('s2-ear-bass');
+    expect(recommendedNextStage(stages, 's5-pop-play', {})).toBeNull();
     expect(
       recommendedNextStage(stages, null, {
-        's1-rh-melody': 1,
-        's2-lh-harmony': 1,
+        's1-ear-melody': 1,
+        's2-ear-bass': 1,
       })?.id,
-    ).toBe('s3-slow-together');
+    ).toBe('s3-ear-together');
+  });
+
+  it('computeStitchNextAction 正确推进 2小节→4小节→整段副歌→全曲跟弹', () => {
+    const segments: readonly BlindSongSegmentView[] = [
+      makeSeg(0, 1, 2, 'verse', false),
+      makeSeg(1, 3, 4, 'verse', false),
+      makeSeg(2, 5, 6, 'chorus', true),
+      makeSeg(3, 7, 8, 'chorus', true),
+      makeSeg(4, 9, 10, 'chorus', true),
+      makeSeg(5, 11, 12, 'chorus', true),
+    ];
+
+    // 仅掌握第 0 句，同 4 小节对的相邻第 1 句未掌握 → null
+    expect(
+      computeStitchNextAction({
+        scope: 'phrase',
+        barsPerPhrase: 2,
+        phraseIndex: 0,
+        segments,
+        phraseMastery: { '0': 1 },
+      }),
+    ).toBeNull();
+
+    // 跨 4 小节对（1 与 2 分别属于 1-4 与 5-8）不触发 4 小节串句
+    expect(
+      computeStitchNextAction({
+        scope: 'phrase',
+        barsPerPhrase: 2,
+        phraseIndex: 1,
+        segments,
+        phraseMastery: { '1': 1, '2': 1 },
+      }),
+    ).toBeNull();
+
+    // 同 4 小节对（第 0 句 1-2 与第 1 句 3-4）均掌握 → stitch-4bar，起点为第 1 小节
+    expect(
+      computeStitchNextAction({
+        scope: 'phrase',
+        barsPerPhrase: 2,
+        phraseIndex: 1,
+        segments,
+        phraseMastery: { '0': 1, '1': 1 },
+      }),
+    ).toEqual({
+      kind: 'stitch-4bar',
+      labelKey: 'blindplay.stage.stitch4Bar',
+      startBar: 1,
+    });
+
+    // 所有副歌切片（2..5）均掌握 → stitch-chorus
+    expect(
+      computeStitchNextAction({
+        scope: 'phrase',
+        barsPerPhrase: 2,
+        phraseIndex: 5,
+        segments,
+        phraseMastery: { '2': 1, '3': 1, '4': 1, '5': 1 },
+      }),
+    ).toEqual({
+      kind: 'stitch-chorus',
+      labelKey: 'blindplay.stage.stitchChorus',
+      phraseRange: { start: 2, end: 5 },
+    });
+
+    // 4 小节分句且掌握 ≥4 句 → stitch-full
+    const fourBarSegs = [
+      makeSeg(0, 1, 4, 'verse', false),
+      makeSeg(1, 5, 8, 'chorus', true),
+      makeSeg(2, 9, 12, 'chorus', true),
+      makeSeg(3, 13, 16, 'outro', false),
+    ];
+    expect(
+      computeStitchNextAction({
+        scope: 'phrase',
+        barsPerPhrase: 4,
+        phraseIndex: 3,
+        segments: fourBarSegs,
+        phraseMastery: { '0': 1, '1': 1, '2': 1, '3': 1 },
+      }),
+    ).toEqual({
+      kind: 'stitch-full',
+      labelKey: 'blindplay.stage.stitchFull',
+    });
+
+    // 已在副歌区间跟弹且全部练熟 → stitch-full
+    expect(
+      computeStitchNextAction({
+        scope: 'follow',
+        barsPerPhrase: 2,
+        phraseIndex: 2,
+        segments,
+        phraseRange: { start: 2, end: 5 },
+        phraseMastery: { '2': 1, '3': 1, '4': 1, '5': 1 },
+      }),
+    ).toEqual({
+      kind: 'stitch-full',
+      labelKey: 'blindplay.stage.stitchFull',
+    });
   });
 
   it('覆盖 12 大调/小调白键简化移调计算（含 B 大调 5 黑键、F# 大调 6 黑键、C 大调无需简化）', () => {

@@ -1,13 +1,12 @@
 /**
- * 盲听盲弹（blindplay）进阶难度阶梯（产品课程层，遵循 AGENTS.md 边界）：
- *   把原本平铺的 7+ 个正交参数（篇幅/小节/织体/声部/倍速/引导梯度/错音模式）
- *   收拢为符合钢琴教学规律的单向进阶路线：
- *     1. 右手识曲（2 小节 · 先用最熟悉的右手主旋律建立耳朵校验）
- *     2. 左手低音（2 小节 · 慢速 0.75× 独立摸熟左手单音低音）
- *     3. 慢速合手（2 小节 · 0.75× 把前两阶练熟的右手旋律 + 左手低音原样合在一起）
- *     4. 原速脱键（2 小节 · 同一套双手按键提回原速 + L2 半盲仅看指法）
- *     5. 和弦进阶（2 小节 · 回到 0.75× 完整引导，升级成和弦丰富版）
- *     6. 完整盲弹（原速全曲跟弹 + 原曲完整版 + L3 纯盲卡位挑战）
+ * 盲听盲弹（blindplay）听觉优先 5 阶渐进路线（产品课程层，遵循 AGENTS.md 边界）：
+ *   把原本平铺的 7+ 个正交参数（篇幅/小节/密度/左右手/倍速/引导梯度/错音模式）
+ *   收拢为符合听觉内化规律的单向进阶路线（全部锁定 2 小节，绝不中途突然翻倍）：
+ *     1. 听唱旋律（2 小节 · 右手单音 · 原速 · L1+ 首音锚定）
+ *     2. 听找低音（2 小节 · 左手低音 · 0.75× · L1+ 首音锚定）
+ *     3. 双手听合（2 小节 · 双手合奏 · 0.75× 自动递增提速 · L1+ 首音锚定）
+ *     4. 纯耳盲弹（2 小节 · 双手合奏 · 原速 · L3 纯盲卡位）
+ *     5. 和弦弹唱（2 小节 · 双手和弦丰富版 · 0.75× · L1 全引导）
  */
 
 import type {
@@ -18,15 +17,19 @@ import type {
   RepertoireTextureMode,
 } from '@yuegan/core';
 import type { BlindTempoScale } from '../infrastructure/progress';
-import type { BlindPracticeScope } from '../questions/types';
+import type {
+  BlindPhraseRange,
+  BlindPracticeScope,
+  BlindSongSegmentView,
+} from '../questions/types';
 
 export type BlindStageId =
-  | 's1-rh-melody'
-  | 's2-lh-harmony'
-  | 's3-slow-together'
-  | 's4-tempo-fade'
-  | 's5-full-texture'
-  | 's6-blind-run'
+  | 's1-ear-melody'
+  | 's2-ear-bass'
+  | 's3-ear-together'
+  | 's4-pure-ear'
+  | 's5-pop-play'
+  | 's5-trad-full'
   | 'sh1-slow-guide'
   | 'sh2-tempo-guide'
   | 'sh3-semi-blind'
@@ -40,6 +43,7 @@ export interface BlindStageParams {
   readonly tempoScale: BlindTempoScale;
   readonly tier: BlindGuidanceTier;
   readonly l3ErrorMode?: BlindErrorMode;
+  readonly autoRamp?: boolean;
 }
 
 export interface BlindStageDef {
@@ -67,9 +71,34 @@ export interface BlindActiveParamsSnapshot {
   readonly tier: BlindGuidanceTier;
 }
 
+export type StitchNextAction =
+  | {
+      readonly kind: 'stitch-4bar';
+      readonly labelKey: 'blindplay.stage.stitch4Bar';
+      readonly startBar: number;
+    }
+  | {
+      readonly kind: 'stitch-chorus';
+      readonly labelKey: 'blindplay.stage.stitchChorus';
+      readonly phraseRange: BlindPhraseRange;
+    }
+  | {
+      readonly kind: 'stitch-full';
+      readonly labelKey: 'blindplay.stage.stitchFull';
+    };
+
+export interface StitchNextInput {
+  readonly scope: BlindPracticeScope;
+  readonly barsPerPhrase?: RepertoireBarsPerPhrase;
+  readonly phraseIndex: number;
+  readonly segments: readonly BlindSongSegmentView[];
+  readonly phraseMastery: Readonly<Record<string, 0 | 1>>;
+  readonly phraseRange?: BlindPhraseRange | null;
+}
+
 const POP_BOTH_STAGES: readonly BlindStageDef[] = [
   {
-    id: 's1-rh-melody',
+    id: 's1-ear-melody',
     order: 1,
     shortLabelKey: 'blindplay.stage.s1.short',
     goalKey: 'blindplay.stage.s1.goal',
@@ -81,11 +110,11 @@ const POP_BOTH_STAGES: readonly BlindStageDef[] = [
       textureMode: 'melody',
       handFocus: 'rh',
       tempoScale: 1,
-      tier: 'guided',
+      tier: 'anchor',
     },
   },
   {
-    id: 's2-lh-harmony',
+    id: 's2-ear-bass',
     order: 2,
     shortLabelKey: 'blindplay.stage.s2.short',
     goalKey: 'blindplay.stage.s2.goal',
@@ -97,11 +126,11 @@ const POP_BOTH_STAGES: readonly BlindStageDef[] = [
       textureMode: 'melody',
       handFocus: 'lh',
       tempoScale: 0.75,
-      tier: 'guided',
+      tier: 'anchor',
     },
   },
   {
-    id: 's3-slow-together',
+    id: 's3-ear-together',
     order: 3,
     shortLabelKey: 'blindplay.stage.s3.short',
     goalKey: 'blindplay.stage.s3.goal',
@@ -113,11 +142,12 @@ const POP_BOTH_STAGES: readonly BlindStageDef[] = [
       textureMode: 'melody',
       handFocus: 'both',
       tempoScale: 0.75,
-      tier: 'guided',
+      tier: 'anchor',
+      autoRamp: true,
     },
   },
   {
-    id: 's4-tempo-fade',
+    id: 's4-pure-ear',
     order: 4,
     shortLabelKey: 'blindplay.stage.s4.short',
     goalKey: 'blindplay.stage.s4.goal',
@@ -129,11 +159,12 @@ const POP_BOTH_STAGES: readonly BlindStageDef[] = [
       textureMode: 'melody',
       handFocus: 'both',
       tempoScale: 1,
-      tier: 'fingering',
+      tier: 'blind',
+      l3ErrorMode: 'gate',
     },
   },
   {
-    id: 's5-full-texture',
+    id: 's5-pop-play',
     order: 5,
     shortLabelKey: 'blindplay.stage.s5.short',
     goalKey: 'blindplay.stage.s5.goal',
@@ -148,87 +179,72 @@ const POP_BOTH_STAGES: readonly BlindStageDef[] = [
       tier: 'guided',
     },
   },
-  {
-    id: 's6-blind-run',
-    order: 6,
-    shortLabelKey: 'blindplay.stage.s6.short',
-    goalKey: 'blindplay.stage.s6.goal',
-    summaryKey: 'blindplay.stage.s6.summary',
-    passAccuracyPct: 85,
-    params: {
-      scope: 'follow',
-      barsPerPhrase: 4,
-      textureMode: 'full',
-      handFocus: 'both',
-      tempoScale: 1,
-      tier: 'blind',
-      l3ErrorMode: 'gate',
-    },
-  },
 ];
 
 const TRADITIONAL_BOTH_STAGES: readonly BlindStageDef[] = [
   {
-    id: 's1-rh-melody',
+    id: 's1-ear-melody',
     order: 1,
     shortLabelKey: 'blindplay.stage.s1.short',
-    goalKey: 'blindplay.stage.s1.goal',
+    goalKey: 'blindplay.stage.trad.s1.goal',
     summaryKey: 'blindplay.stage.trad.s1.summary',
     passAccuracyPct: 85,
     params: {
       scope: 'phrase',
       handFocus: 'rh',
       tempoScale: 1,
-      tier: 'guided',
+      tier: 'anchor',
     },
   },
   {
-    id: 's2-lh-harmony',
+    id: 's2-ear-bass',
     order: 2,
     shortLabelKey: 'blindplay.stage.s2.short',
-    goalKey: 'blindplay.stage.s2.goal',
+    goalKey: 'blindplay.stage.trad.s2.goal',
     summaryKey: 'blindplay.stage.trad.s2.summary',
     passAccuracyPct: 85,
     params: {
       scope: 'phrase',
       handFocus: 'lh',
       tempoScale: 0.75,
-      tier: 'guided',
+      tier: 'anchor',
     },
   },
   {
-    id: 's3-slow-together',
+    id: 's3-ear-together',
     order: 3,
     shortLabelKey: 'blindplay.stage.s3.short',
-    goalKey: 'blindplay.stage.s3.goal',
+    goalKey: 'blindplay.stage.trad.s3.goal',
     summaryKey: 'blindplay.stage.trad.s3.summary',
     passAccuracyPct: 85,
     params: {
       scope: 'phrase',
       handFocus: 'both',
       tempoScale: 0.75,
-      tier: 'guided',
+      tier: 'anchor',
+      autoRamp: true,
     },
   },
   {
-    id: 's4-tempo-fade',
+    id: 's4-pure-ear',
     order: 4,
     shortLabelKey: 'blindplay.stage.s4.short',
-    goalKey: 'blindplay.stage.s4.goal',
+    goalKey: 'blindplay.stage.trad.s4.goal',
     summaryKey: 'blindplay.stage.trad.s4.summary',
     passAccuracyPct: 85,
     params: {
       scope: 'phrase',
       handFocus: 'both',
       tempoScale: 1,
-      tier: 'fingering',
+      tier: 'blind',
+      l3ErrorMode: 'gate',
     },
   },
   {
-    id: 's6-blind-run',
+    id: 's5-trad-full',
     order: 5,
-    shortLabelKey: 'blindplay.stage.s6.short',
-    goalKey: 'blindplay.stage.s6.goal',
+    shortLabelKey: 'blindplay.stage.trad.s5.short',
+    goalKey: 'blindplay.stage.trad.s5.goal',
     summaryKey: 'blindplay.stage.trad.s5.summary',
     passAccuracyPct: 85,
     params: {
@@ -290,6 +306,7 @@ function singleHandStages(hand: 'rh' | 'lh'): readonly BlindStageDef[] {
 
 const SINGLE_HAND_RH_STAGES = singleHandStages('rh');
 const SINGLE_HAND_LH_STAGES = singleHandStages('lh');
+const AUTO_RAMP_MATCH_TEMPOS: readonly number[] = [0.75, 0.9, 1];
 
 export function stagesForBlindQuestion(caps: BlindQuestionCapabilities): readonly BlindStageDef[] {
   if (caps.pieceHands === 'both') {
@@ -307,7 +324,14 @@ export function matchActiveBlindStage(
     if (current.scope !== p.scope) continue;
     if (current.handFocus !== p.handFocus) continue;
     if (current.tier !== p.tier) continue;
-    if (Math.abs(current.tempoScale - p.tempoScale) >= 0.02) continue;
+    if (p.autoRamp === true) {
+      const tempoMatches = AUTO_RAMP_MATCH_TEMPOS.some(
+        (scale) => Math.abs(current.tempoScale - scale) < 0.02,
+      );
+      if (!tempoMatches) continue;
+    } else if (Math.abs(current.tempoScale - p.tempoScale) >= 0.02) {
+      continue;
+    }
     if (p.textureMode !== undefined && current.textureMode !== undefined) {
       if (current.textureMode !== p.textureMode) continue;
     }
@@ -316,6 +340,91 @@ export function matchActiveBlindStage(
     }
     return stage;
   }
+  return null;
+}
+
+function fourBarPairBucket(seg: BlindSongSegmentView): number {
+  if (seg.startBar !== undefined && Number.isFinite(seg.startBar)) {
+    return Math.floor(Math.max(0, seg.startBar - 1) / 4);
+  }
+  return Math.floor(Math.max(0, seg.phraseIndex) / 2);
+}
+
+/**
+ * 渐进串句建议：在掌握 2 小节分句后自然引导串成 4 小节、连弹副歌、再到全曲跟弹，
+ * 避免切换阶段时突然翻倍小节数造成认知过载。
+ */
+export function computeStitchNextAction(input: StitchNextInput): StitchNextAction | null {
+  const { scope, barsPerPhrase, phraseIndex, segments, phraseMastery, phraseRange } = input;
+  if (segments.length === 0) return null;
+
+  const chorusSlices = segments.filter(
+    (s) => s.isChorusHighlight === true || s.musicalSection === 'chorus',
+  );
+  const allChorusMastered =
+    chorusSlices.length >= 2 &&
+    chorusSlices.every((s) => phraseMastery[String(s.phraseIndex)] === 1);
+
+  const masteredCount = segments.filter((s) => phraseMastery[String(s.phraseIndex)] === 1).length;
+
+  // 已在副歌/A-B 区间跟弹且全部练熟 → 推荐串全曲
+  if (scope === 'follow' && phraseRange !== null && phraseRange !== undefined) {
+    const inRange = segments.filter(
+      (s) => s.phraseIndex >= phraseRange.start && s.phraseIndex <= phraseRange.end,
+    );
+    if (inRange.length > 0 && inRange.every((s) => phraseMastery[String(s.phraseIndex)] === 1)) {
+      return {
+        kind: 'stitch-full',
+        labelKey: 'blindplay.stage.stitchFull',
+      };
+    }
+    return null;
+  }
+
+  // 4 小节及以上分句练熟 ≥4 句（或副歌全熟）→ 推荐串全曲
+  if (scope === 'phrase' && barsPerPhrase !== undefined && barsPerPhrase >= 4) {
+    if (masteredCount >= 4 || allChorusMastered) {
+      return {
+        kind: 'stitch-full',
+        labelKey: 'blindplay.stage.stitchFull',
+      };
+    }
+  }
+
+  // 副歌全部切片（≥2 句）已掌握 → 推荐直接连弹整段副歌
+  if (allChorusMastered && scope === 'phrase') {
+    const firstChorusIdx = chorusSlices[0]!.phraseIndex;
+    const lastChorusIdx = chorusSlices[chorusSlices.length - 1]!.phraseIndex;
+    return {
+      kind: 'stitch-chorus',
+      labelKey: 'blindplay.stage.stitchChorus',
+      phraseRange: { start: firstChorusIdx, end: lastChorusIdx },
+    };
+  }
+
+  // 2 小节分句：当前句与同一 4 小节对的相邻句均已掌握 → 推荐合并为 4 小节连练
+  if (scope === 'phrase' && barsPerPhrase === 2) {
+    const cur = segments.find((s) => s.phraseIndex === phraseIndex);
+    if (cur !== undefined && phraseMastery[String(cur.phraseIndex)] === 1) {
+      const curBucket = fourBarPairBucket(cur);
+      const sibling = segments.find(
+        (s) =>
+          (s.phraseIndex === cur.phraseIndex + 1 || s.phraseIndex === cur.phraseIndex - 1) &&
+          fourBarPairBucket(s) === curBucket &&
+          phraseMastery[String(s.phraseIndex)] === 1,
+      );
+      if (sibling !== undefined) {
+        const curStartBar = cur.startBar ?? cur.phraseIndex * 2 + 1;
+        const sibStartBar = sibling.startBar ?? sibling.phraseIndex * 2 + 1;
+        return {
+          kind: 'stitch-4bar',
+          labelKey: 'blindplay.stage.stitch4Bar',
+          startBar: Math.min(curStartBar, sibStartBar),
+        };
+      }
+    }
+  }
+
   return null;
 }
 
