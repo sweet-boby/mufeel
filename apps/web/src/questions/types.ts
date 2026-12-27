@@ -137,6 +137,10 @@ export interface RankQuestion extends QuestionCommon {
 export interface BlindStepTiming {
   readonly startMs: number;
   readonly durMs: number;
+  /** 双手模式下左手独立持续时长（毫秒，受左手自身下一击起音间隔约束）。 */
+  readonly lhDurMs?: number;
+  /** 双手模式下右手独立持续时长（毫秒，受右手自身下一击起音间隔约束）。 */
+  readonly rhDurMs?: number;
 }
 
 export type BlindPracticeScope = 'phrase' | 'follow' | 'full';
@@ -207,6 +211,10 @@ export interface BlindPlayQuestion extends QuestionCommon {
   readonly pop909Id?: string;
   /** 八分音符拍长（秒），已按 `tempoScale` 缩放，供柔和木鱼节拍器按四分拍 `beatSec * 2` 打拍。 */
   readonly beatSec: number;
+  /** 标准化每小节拍数（如 4/4 为 4、华尔兹 3/4 为 3），供节奏轨小节线与重拍节拍器锁相。 */
+  readonly beatsPerBar?: number;
+  /** 第一个强拍（beat 1）相对乐句起点的偏移毫秒数（>0 表示存在弱起音或前奏引子）。 */
+  readonly firstDownbeatOffsetMs?: number;
   getPlayWindow(): BlindPlayWindow | null;
   /** 当前示范播放片段的 10 指全复音高帧率时间轴（供 <canvas> 60fps 直接渲染原谱多指和弦与琶音）。 */
   getDemoFrames?(): readonly RepertoireDemoFrame[];

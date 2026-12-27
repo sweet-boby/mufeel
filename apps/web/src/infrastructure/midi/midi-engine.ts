@@ -152,14 +152,33 @@ export class MidiEngine {
   #pedalDown = new Map<number, boolean>();
   #lastPedalAt = new Map<number, number>();
 
-  #outTimers: ReturnType<typeof globalThis.setTimeout>[] = [];
+  #outTimers = new Set<ReturnType<typeof globalThis.setTimeout>>();
   #outLookaheadTimer: ReturnType<typeof globalThis.setInterval> | null = null;
   #outStartPerfMs: number | null = null;
+  #outEpoch = 0;
   #activeOutNotes = new Set<number>();
   #outSettle: (() => void) | null = null;
+  #visibilityBound = false;
 
   constructor() {
     this.#snapshot = this.#computeSnapshot();
+    this.#bindVisibilityGuard();
+  }
+
+  #bindVisibilityGuard(): void {
+    if (
+      this.#visibilityBound ||
+      typeof document === 'undefined' ||
+      typeof document.addEventListener !== 'function'
+    ) {
+      return;
+    }
+    this.#visibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        this.#stopPlayback(false);
+      }
+    });
   }
 
   getPlaybackElapsedMs(): number | null {
@@ -677,6 +696,8 @@ export class MidiEngine {
     }
 
     const total = eventsDuration(events);
+    const maxOffMs = items.reduce((m, it) => Math.max(m, it.offMs), total * 1000);
+    const epoch = this.#outEpoch;
     let finish: (() => void) | null = null;
     const finished = new Promise<void>((resolve) => {
       finish = resolve;
@@ -695,7 +716,9 @@ export class MidiEngine {
       }
     };
 
-    const startPerfMs = performance.now() + 25;
+    // 仅在存在 Web MIDI 硬件时间戳输出口时保留 25ms 前瞻预留；纯 BLE-MIDI 模式立即起播以降低蓝牙延迟并对齐时钟
+    const leadMs = outputs.length > 0 ? 25 : 0;
+    const startPerfMs = performance.now() + leadMs;
     this.#outStartPerfMs = startPerfMs;
 
     // 1. Web MIDI 输出（高精度硬件时间戳 + 滑动前瞻窗口）
@@ -712,6 +735,7 @@ export class MidiEngine {
 
       let nextIdx = 0;
       const pump = (): void => {
+        if (epoch !== this.#outEpoch) return;
         const horizonMs = performance.now() - startPerfMs + 950;
         while (nextIdx < items.length && items[nextIdx]!.onMs <= horizonMs) {
           const item = items[nextIdx]!;
@@ -749,27 +773,37 @@ export class MidiEngine {
       const batches = groupIntoBatches(bleEvents, BLE_COALESCE_WINDOW_MS);
       for (const batch of batches) {
         const dispatch = (): void => {
+          if (epoch !== this.#outEpoch) return;
           for (const m of batch.trackActiveMidis) {
             this.#activeOutNotes.add(m);
           }
-          this.#enqueueBleMessages(batch.messages, Math.floor(batch.atMs) & 0x1fff);
+          const absTs = Math.floor(startPerfMs + batch.atMs) & 0x1fff;
+          this.#enqueueBleMessages(batch.messages, absTs);
         };
-        const delayMs = Math.round(batch.atMs);
+        const delayMs = Math.max(0, Math.round(startPerfMs + batch.atMs - performance.now()));
         if (delayMs <= 0) {
           dispatch();
         } else {
-          const timer = globalThis.setTimeout(dispatch, delayMs);
-          this.#outTimers.push(timer);
+          const timer = globalThis.setTimeout(() => {
+            this.#outTimers.delete(timer);
+            dispatch();
+          }, delayMs);
+          this.#outTimers.add(timer);
         }
       }
     }
 
     const endTimer = globalThis.setTimeout(() => {
-      this.#outTimers = [];
+      this.#outTimers.delete(endTimer);
+      if (epoch !== this.#outEpoch) return;
+      for (const timer of this.#outTimers) {
+        globalThis.clearTimeout(timer);
+      }
+      this.#outTimers.clear();
       this.#activeOutNotes.clear();
       this.#outSettle?.();
-    }, Math.ceil((total + 0.18) * 1000));
-    this.#outTimers.push(endTimer);
+    }, Math.ceil(maxOffMs + 180));
+    this.#outTimers.add(endTimer);
 
     await finished;
   }
@@ -779,9 +813,10 @@ export class MidiEngine {
   }
 
   #stopPlayback(sendIdleAllNotesOff: boolean): void {
+    this.#outEpoch += 1;
     const hadInFlight =
       this.#outLookaheadTimer !== null ||
-      this.#outTimers.length > 0 ||
+      this.#outTimers.size > 0 ||
       this.#outStartPerfMs !== null ||
       this.#activeOutNotes.size > 0;
 
@@ -792,7 +827,7 @@ export class MidiEngine {
     for (const timer of this.#outTimers) {
       globalThis.clearTimeout(timer);
     }
-    this.#outTimers = [];
+    this.#outTimers.clear();
 
     const activeNotes = [...this.#activeOutNotes];
 
