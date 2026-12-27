@@ -449,7 +449,8 @@ function buildBlindQuestion(
     input.hands === 'both' ? handFocus : input.hands;
   const isMinor = (input.keySignature ?? '').toLowerCase().includes('min');
   const tempoPref = levelTempo.get(input.levelId);
-  const tempoScale = tempoPref?.tempoScale ?? saved.tempoScale;
+  const tempoScale =
+    tempoPref?.tempoScale ?? Progress.getEffectiveBlindTempoScale(input.pieceId, input.hands);
   const autoRamp = tempoPref?.autoRamp ?? saved.autoRamp;
   const baseEffectiveBeatSec = input.beatSec / tempoScale;
   const initialFingeringEngine = getBlindFingeringEnginePref();

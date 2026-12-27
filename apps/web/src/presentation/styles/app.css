@@ -663,22 +663,36 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.26rem 0.6rem;
+  flex-wrap: nowrap;
+  gap: 0.26rem 0.5rem;
   padding: 0.2rem 0.45rem;
   border-radius: 8px;
   background: rgba(15, 21, 33, 0.42);
   border: 1px solid rgba(138, 148, 173, 0.12);
   font-size: 0.74rem;
   line-height: 1.25;
+  min-height: 1.95rem;
 }
 
 .blind-stage-goal {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 0.34rem;
   color: var(--text);
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.blind-stage-goal > span[aria-hidden='true'] {
+  flex-shrink: 0;
+}
+
+.blind-stage-goal > span:not(.blind-stage-goal-tag):not([aria-hidden='true']) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   min-width: 0;
 }
 
@@ -691,6 +705,7 @@
   padding: 0.06rem 0.38rem;
   border-radius: 999px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .blind-stage-snap-btn {
@@ -703,6 +718,7 @@
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .blind-stage-snap-btn:hover {
@@ -722,7 +738,18 @@
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+@media (max-width: 720px) {
+  .blind-stage-guide,
+  .blind-stage-goal {
+    flex-wrap: wrap;
+  }
+  .blind-stage-goal > span:not(.blind-stage-goal-tag):not([aria-hidden='true']) {
+    white-space: normal;
+  }
 }
 
 .blind-whitekey-pill:hover {

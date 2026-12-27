@@ -462,6 +462,7 @@ describe('盲弹课程与开源曲库适配层', () => {
         stages,
       );
       expect(matched, `Level ${lv.id} should match a progression stage on fresh entry`).not.toBeNull();
+      expect(matched?.order, `Level ${lv.id} should start on Stage 1`).toBe(1);
 
       if (lv.pieceId === 'elise-rh-am' || lv.pieceId === 'elise-both-am' || lv.pieceId === 'greensleeves-both-am') {
         expect(q.keySignature).toBe('A:min');
@@ -497,7 +498,6 @@ describe('盲弹课程与开源曲库适配层', () => {
       ],
     };
     const parsed = songPackToParsedPiece(pack);
-    const compiled = compileSongPack(pack, { handFocus: 'rh', tempoScale: 1, phraseIndices: [0] });
     const captured: PlaybackEvent[][] = [];
     const ctx: GenerateContext = {
       ...makeFakeContext('zh', captured),
@@ -518,6 +518,12 @@ describe('盲弹课程与开源曲库适配层', () => {
       },
       ctx,
     );
+    const compiled = compileSongPack(pack, {
+      handFocus: 'rh',
+      tempoScale: q.tempoScale,
+      phraseIndices: [0],
+    });
+    expect(q.tempoScale).toBe(0.75);
     expect(q.beatSec).toBeCloseTo(compiled.beatSec, 6);
     expect(q.keySignature).toBe('A:min');
     expect(q.handFocus).toBe('rh');

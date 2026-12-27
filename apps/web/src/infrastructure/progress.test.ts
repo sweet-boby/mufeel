@@ -100,4 +100,22 @@ describe('扩展音高课程的存档口径', () => {
     const clampedHigh = planMetronomeClicks(0, 4.5, { beatsPerBar: 4 }, 0, 7.0);
     expect(clampedHigh[1]!.atCtxSec - clampedHigh[0]!.atCtxSec).toBeCloseTo(3.0, 6);
   });
+
+  it('单手曲目默认 0.75× 精准落在第 1 阶，练完一句后不漂移，显式切换 1× 后持久保留', () => {
+    expect(Progress.getEffectiveBlindTempoScale('ode-rh-c', 'rh')).toBe(0.75);
+    expect(Progress.getEffectiveBlindTempoScale('pop909-236', 'both')).toBe(1);
+
+    Progress.recordBlindAttempt('ode-rh-c', {
+      tier: 'guided',
+      accuracyPct: 100,
+      speedNpm: 80,
+      rhythmPct: 95,
+      phraseResults: [{ phraseIndex: 0, clean: true }],
+    });
+    expect(Progress.getEffectiveBlindTempoScale('ode-rh-c', 'rh')).toBe(0.75);
+
+    Progress.updateBlindPiecePrefs('ode-rh-c', { tempoScale: 1 });
+    expect(Progress.getEffectiveBlindTempoScale('ode-rh-c', 'rh')).toBe(1);
+    expect(Progress.getBlindPieceRecord('ode-rh-c').tempoExplicit).toBe(true);
+  });
 });

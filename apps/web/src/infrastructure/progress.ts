@@ -106,6 +106,7 @@ export interface BlindPieceRecord {
   transposeSemitones: number;
   transposeExplicit?: boolean;
   tempoScale: BlindTempoScale;
+  tempoExplicit?: boolean;
   autoRamp: boolean;
   scope?: 'phrase' | 'follow' | 'full';
   handFocus?: BlindHandFocus;
@@ -438,13 +439,21 @@ function normalizeBlindRecords(raw: unknown): Record<string, BlindPieceRecord> {
         : transposeSemitones !== 0
           ? true
           : undefined;
+    const clampedTempo = clampTempoScale(r.tempoScale);
+    const tempoExplicit =
+      typeof r.tempoExplicit === 'boolean'
+        ? r.tempoExplicit
+        : Math.abs(clampedTempo - 1) > 0.02
+          ? true
+          : undefined;
     out[k] = {
       ...base,
       lastPhraseIndex,
       ...(phraseCursorExplicit === undefined ? {} : { phraseCursorExplicit }),
       transposeSemitones,
       ...(transposeExplicit === undefined ? {} : { transposeExplicit }),
-      tempoScale: clampTempoScale(r.tempoScale),
+      tempoScale: clampedTempo,
+      ...(tempoExplicit === undefined ? {} : { tempoExplicit }),
       autoRamp: typeof r.autoRamp === 'boolean' ? r.autoRamp : false,
       ...(validScope === undefined ? {} : { scope: validScope }),
       ...(validHand === undefined ? {} : { handFocus: validHand }),
@@ -810,6 +819,19 @@ export function getEffectiveBlindL3ErrorMode(pieceId: string): BlindErrorMode {
   return rec?.l3ErrorMode ?? state.settings.blindL3ErrorMode;
 }
 
+export function getEffectiveBlindTempoScale(
+  pieceId: string,
+  pieceHands?: 'rh' | 'lh' | 'both',
+): BlindTempoScale {
+  const rec = state.blindRecords[pieceId];
+  if (rec?.tempoExplicit === true) return rec.tempoScale;
+  if (rec !== undefined && Math.abs(rec.tempoScale - 1) > 0.02) return rec.tempoScale;
+  if (pieceHands !== undefined && pieceHands !== 'both') {
+    return 0.75;
+  }
+  return rec?.tempoScale ?? 1;
+}
+
 export function updateBlindPiecePrefs(
   pieceId: string,
   patch: Partial<
@@ -820,6 +842,7 @@ export function updateBlindPiecePrefs(
       | 'transposeSemitones'
       | 'transposeExplicit'
       | 'tempoScale'
+      | 'tempoExplicit'
       | 'autoRamp'
       | 'scope'
       | 'handFocus'
@@ -837,7 +860,12 @@ export function updateBlindPiecePrefs(
     ...(patch.lastPhraseIndex !== undefined
       ? { phraseCursorExplicit: patch.phraseCursorExplicit ?? true }
       : {}),
-    ...(patch.tempoScale !== undefined ? { tempoScale: clampTempoScale(patch.tempoScale) } : {}),
+    ...(patch.tempoScale !== undefined
+      ? {
+          tempoScale: clampTempoScale(patch.tempoScale),
+          tempoExplicit: patch.tempoExplicit ?? true,
+        }
+      : {}),
     ...(patch.transposeSemitones !== undefined
       ? {
           transposeSemitones: Math.max(-5, Math.min(6, Math.trunc(patch.transposeSemitones))),
