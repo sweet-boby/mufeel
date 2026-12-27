@@ -484,7 +484,10 @@ function buildBlindQuestion(
         );
       },
       grade(stream: BlindStreamState, elapsedMs?: number) {
-        const summary = summarizeBlindStream(stream, elapsedMs);
+        const summary = summarizeBlindStream(stream, elapsedMs, {
+          expectedEighthBeatMs: effectiveBeatSec * 1000,
+          expectedHoldMsByStep: timingsMs.map((tm) => tm.durMs),
+        });
         const itemResults: ItemResult[] = [{ key: `bp:L${input.levelIdx}`, correct: summary.isCorrect }];
         const phraseCleanMap = new Map<string, boolean>();
         const phraseResults: { phraseIndex: number; clean: boolean }[] = [];
@@ -654,7 +657,10 @@ function buildBlindQuestion(
       );
     },
     grade(stream: BlindStreamState, elapsedMs?: number) {
-      const summary = summarizeBlindStream(stream, elapsedMs);
+      const summary = summarizeBlindStream(stream, elapsedMs, {
+        expectedEighthBeatMs: effectiveBeatSec * 1000,
+        expectedHoldMsByStep: timingsMs.map((tm) => tm.durMs),
+      });
       const itemResults: ItemResult[] = [
         { key: `bp:L${input.levelIdx}`, correct: summary.isCorrect },
         { key: `bp:p:${plan.phraseId}`, correct: summary.isCorrect },
@@ -891,6 +897,8 @@ export function generateOpenRepertoireBlindPlay(
     const timingsMs: BlindStepTiming[] = rep.stepTimings.map((st) => ({
       startMs: st.startMs,
       durMs: st.durMs,
+      ...(st.lhDurMs === undefined ? {} : { lhDurMs: st.lhDurMs }),
+      ...(st.rhDurMs === undefined ? {} : { rhDurMs: st.rhDurMs }),
     }));
     const anchorEvents = anchorEventsFromPlan(plan);
     const anchorLeadSec = eventsDuration(anchorEvents) + 0.35;
@@ -1001,6 +1009,8 @@ export function generateOpenRepertoireBlindPlay(
       phraseRange: activeRange,
       isSubsetDrill: activeSubset !== null && activeSubset.length > 0,
       beatSec: rep.beatSec,
+      beatsPerBar: rep.beatsPerBar,
+      firstDownbeatOffsetMs: rep.firstDownbeatOffsetMs,
       getPlayWindow: () => activeWindow,
       getDemoFrames: () => activeDemoFrames,
       getDemoElapsedMs: readDemoElapsedMs,
@@ -1054,7 +1064,10 @@ export function generateOpenRepertoireBlindPlay(
         );
       },
       grade(stream: BlindStreamState, elapsedMs?: number) {
-        const summary = summarizeBlindStream(stream, elapsedMs);
+        const summary = summarizeBlindStream(stream, elapsedMs, {
+          expectedEighthBeatMs: rep.beatSec * 1000,
+          expectedHoldMsByStep: timingsMs.map((tm) => tm.durMs),
+        });
         const itemResults: ItemResult[] =
           levelIdx >= 0 ? [{ key: `bp:L${levelIdx}`, correct: summary.isCorrect }] : [];
         const phraseCleanMap = new Map<string, boolean>();
@@ -1152,6 +1165,8 @@ export function generateOpenRepertoireBlindPlay(
   const timingsMs: BlindStepTiming[] = rep.stepTimings.map((st) => ({
     startMs: st.startMs,
     durMs: st.durMs,
+    ...(st.lhDurMs === undefined ? {} : { lhDurMs: st.lhDurMs }),
+    ...(st.rhDurMs === undefined ? {} : { rhDurMs: st.rhDurMs }),
   }));
   const rawPhraseAudio = rep.sliceRawAudioForPhrase(activePhraseIndex);
   const singleDemoFrames = rep.sliceDemoFramesForPhrase(activePhraseIndex);
@@ -1237,6 +1252,8 @@ export function generateOpenRepertoireBlindPlay(
     phraseRange: null,
     isSubsetDrill: false,
     beatSec: rep.beatSec,
+    beatsPerBar: rep.beatsPerBar,
+    firstDownbeatOffsetMs: activeSlice?.barOffsetMs ?? rep.firstDownbeatOffsetMs,
     getPlayWindow: () => activeWindow,
     getDemoFrames: () => singleDemoFrames,
     getDemoElapsedMs: readSingleDemoElapsedMs,
@@ -1266,7 +1283,10 @@ export function generateOpenRepertoireBlindPlay(
       );
     },
     grade(stream: BlindStreamState, elapsedMs?: number) {
-      const summary = summarizeBlindStream(stream, elapsedMs);
+      const summary = summarizeBlindStream(stream, elapsedMs, {
+        expectedEighthBeatMs: rep.beatSec * 1000,
+        expectedHoldMsByStep: timingsMs.map((tm) => tm.durMs),
+      });
       const activePhraseId = activeSlice?.phraseId ?? `${pieceId}:p${activePhraseIndex}`;
       const itemResults: ItemResult[] = [
         ...(levelIdx >= 0 ? [{ key: `bp:L${levelIdx}`, correct: summary.isCorrect }] : []),

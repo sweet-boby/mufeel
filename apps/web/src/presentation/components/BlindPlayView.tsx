@@ -383,14 +383,19 @@ export function BlindPlayAnswer({
     void midiEngine.reconnectIfGranted();
   }, []);
 
-  // 柔和木鱼节拍器：跟随当前曲目四分拍速度；作答结算或离开时自动停拍
+  // 柔和木鱼节拍器：跟随当前曲目四分拍速度、真实拍号强弱拍与弱起相位；作答结算或离开时自动停拍
   useEffect(() => {
     if (metronomeOn && !answered) {
-      pianoEngine.startMetronome(question.beatSec * 2);
+      pianoEngine.startMetronome(question.beatSec * 2, {
+        ...(question.beatsPerBar === undefined ? {} : { beatsPerBar: question.beatsPerBar }),
+        ...(question.firstDownbeatOffsetMs === undefined
+          ? {}
+          : { firstBeatOffsetSec: question.firstDownbeatOffsetMs / 1000 }),
+      });
     } else {
       pianoEngine.stopMetronome();
     }
-  }, [answered, metronomeOn, question.beatSec]);
+  }, [answered, metronomeOn, question.beatSec, question.beatsPerBar, question.firstDownbeatOffsetMs]);
 
   useEffect(() => () => pianoEngine.stopMetronome(), []);
 
@@ -1622,6 +1627,8 @@ export function BlindPlayAnswer({
           stepTimingsMs={visibleTimingsMs}
           visibleStartStep={visibleStartStep}
           beatSec={question.beatSec}
+          beatsPerBar={question.beatsPerBar}
+          firstDownbeatOffsetMs={question.firstDownbeatOffsetMs}
           hands={question.hands}
           tier={tier}
           errorMode={errorMode}
