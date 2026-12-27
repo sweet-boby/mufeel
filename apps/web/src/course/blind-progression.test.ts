@@ -32,6 +32,8 @@ describe('blind-progression', () => {
       'melody',
       'melody',
     ]);
+    // 前五阶分句练习全部锁定 2 小节，切换阶段时小节数绝不突然翻倍
+    expect(popBoth.slice(0, 5).map((s) => s.params.barsPerPhrase)).toEqual([2, 2, 2, 2, 2]);
     // 第五阶升级到和弦丰富版时主动降回 0.75× 并重开引导
     expect(popBoth[4]?.params).toEqual({
       scope: 'phrase',
