@@ -700,3 +700,97 @@ describe('人体工学指法引擎 v2（10 对解剖跨度、短指避黑、二�
     }
   });
 });
+
+describe('盲弹流式状态机时值与按键生命周期硬化', () => {
+  it('activePresses 在同音重触发、撤销（含半步和弦撤销）、跳句与无时间戳松键时绝不泄漏残留', () => {
+    const steps = [
+      {
+        notes: [
+          { midi: 48, hand: 'L' as const, finger: 5 as const, gesture: 'home' as const },
+          { midi: 60, hand: 'R' as const, finger: 1 as const, gesture: 'home' as const },
+        ],
+        durBeats: 1,
+      },
+      {
+        notes: [{ midi: 60, hand: 'R' as const, finger: 1 as const, gesture: 'home' as const }],
+        durBeats: 2,
+      },
+    ];
+
+    // 1) 同音重触发（midi 60 未松键直接按第 2 步）：先结算旧按压时长并保持 activePresses 唯一
+    let s = createBlindStreamState(steps, 'gate');
+    s = advanceBlindStream(s, 48, 1000, 80);
+    s = advanceBlindStream(s, 60, 1010, 90);
+    s = advanceBlindStream(s, 60, 1410, 95); // re-trigger without release
+    expect(s.activePresses.filter((p) => p.midi === 60)).toHaveLength(1);
+    expect(s.activePresses.find((p) => p.midi === 60)?.stepIndex).toBe(1);
+    expect(s.heldMsByStep[0]).toBe(400);
+
+    // 2) 无时间戳 release 仍清理 activePresses
+    s = releaseBlindStreamNote(s, 48);
+    expect(s.activePresses.find((p) => p.midi === 48)).toBeUndefined();
+
+    // 3) flow 模式半步撤销清理 activePresses、velocitiesByStep 与 onsetMsByStep
+    let flow = createBlindStreamState(steps, 'flow');
+    flow = advanceBlindStream(flow, 48, 1000, 75);
+    expect(flow.activePresses).toHaveLength(1);
+    flow = undoBlindStream(flow);
+    expect(flow.currentPickedMidis).toEqual([]);
+    expect(flow.activePresses).toEqual([]);
+    expect(flow.velocitiesByStep[0]).toEqual([]);
+    expect(flow.onsetMsByStep[0]).toBeNull();
+
+    // 4) flow 模式整步撤销清理上一步 activePresses 与 velocitiesByStep
+    flow = advanceBlindStream(flow, 48, 1100, 72);
+    flow = advanceBlindStream(flow, 60, 1120, 94);
+    expect(flow.cursor).toBe(1);
+    flow = undoBlindStream(flow);
+    expect(flow.cursor).toBe(0);
+    expect(flow.activePresses).toEqual([]);
+    expect(flow.velocitiesByStep[0]).toEqual([]);
+    expect(flow.playedByStep[0]).toEqual([]);
+
+    // 5) jumpBlindStreamToStep(0) 完整清空 activePresses 与 velocitiesByStep
+    flow = advanceBlindStream(flow, 48, 1200, 70);
+    flow = advanceBlindStream(flow, 60, 1220, 98);
+    flow = jumpBlindStreamToStep(flow, 0);
+    expect(flow.activePresses).toEqual([]);
+    expect(flow.velocitiesByStep[0]).toEqual([]);
+    expect(flow.onsetMsByStep[0]).toBeNull();
+  });
+
+  it('evaluateTimingTags 支持 0.6x/1.15x 速度与 expectedHoldMsByStep，不误判跳音/休止步为 clipped', () => {
+    const steps = [
+      { notes: [{ midi: 60, hand: 'R' as const, finger: 1 as const, gesture: 'home' as const }], durBeats: 1 },
+      { notes: [{ midi: 62, hand: 'R' as const, finger: 2 as const, gesture: 'home' as const }], durBeats: 2.5 }, // 物理按键仅 250ms 后休止
+      { notes: [{ midi: 64, hand: 'R' as const, finger: 3 as const, gesture: 'home' as const }], durBeats: 1 },
+    ];
+
+    // 1.15x 偏快八分拍 = 160ms，仍稳评 steady
+    let fast = createBlindStreamState(steps, 'gate');
+    fast = advanceBlindStream(fast, 60, 0);
+    fast = releaseBlindStreamNote(fast, 60, 140);
+    fast = advanceBlindStream(fast, 62, 160);
+    fast = releaseBlindStreamNote(fast, 62, 340); // 只按 180ms（真实跳音）
+    fast = advanceBlindStream(fast, 64, 560);
+    const fastSum = summarizeBlindStream(fast, 560, {
+      expectedEighthBeatMs: 160,
+      expectedHoldMsByStep: [140, 200, 140],
+    });
+    expect(fastSum.rhythmScorePct).toBe(100);
+    expect(fastSum.stepResults.map((r) => r.timingTag)).toEqual(['steady', 'steady', null]);
+
+    // 0.6x 慢速抒情八分拍 = 950ms，2.5 拍间隔 = 2375ms，按住 2100ms 稳评 steady
+    let slow = createBlindStreamState(steps, 'gate');
+    slow = advanceBlindStream(slow, 60, 0);
+    slow = releaseBlindStreamNote(slow, 60, 880);
+    slow = advanceBlindStream(slow, 62, 950);
+    slow = releaseBlindStreamNote(slow, 62, 3050);
+    slow = advanceBlindStream(slow, 64, 3325);
+    const slowSum = summarizeBlindStream(slow, 3325, {
+      expectedEighthBeatMs: 950,
+    });
+    expect(slowSum.rhythmScorePct).toBe(100);
+    expect(slowSum.stepResults.map((r) => r.timingTag)).toEqual(['steady', 'steady', null]);
+  });
+});

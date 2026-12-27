@@ -1327,4 +1327,177 @@ describe('open-repertoire: 原版多轨 MIDI 无损解码与按小节切分练�
     expect(sIntro.stepTimings[intro.startStep + 1]!.durMs).toBeLessThanOrEqual(320);
     expect(sIntro.stepTimings[intro.startStep + 2]!.durMs).toBeLessThanOrEqual(320);
   });
+
+  it('自动修正 POP909 误标的 1/4 与 2/4 拍号头、暴露强拍偏移与双手独立物理时值，并在 0.6x/1.0x/1.15x 下线性缩放', () => {
+    // 1) 真实 POP909 不变量：不传 meta.bpm / meta.beatsPerBar 时仍精准恢复真实 BPM 与 4/4 拍号
+    const expectedBpmRange: Readonly<Record<string, readonly [number, number]>> = {
+      '001': [85, 95],
+      '074': [68, 78],
+      '236': [111, 121],
+      '330': [74, 84],
+      '516': [64, 74],
+      '640': [122, 133],
+      '714': [107, 117],
+    };
+
+    for (const [id, [loBpm, hiBpm]] of Object.entries(expectedBpmRange)) {
+      const perf = decodeRawMidiPerformance(
+        new Uint8Array(readFileSync(join(POP909_DIR, `${id}.mid`))),
+      );
+      const ann = loadPop909Annotation(id);
+      const bareMeta: OpenRepertoireSongMeta = { id, title: `#${id}`, artist: 'POP909' };
+
+      for (const [textureMode, handFocus] of [
+        ['melody', 'rh'],
+        ['chords', 'both'],
+        ['full', 'both'],
+      ] as const) {
+        const s = buildRepertoirePracticeSession(perf, bareMeta, ann, {
+          barsPerPhrase: 4,
+          handFocus,
+          textureMode,
+        });
+        expect(s.beatsPerBar, `${id}/${textureMode}`).toBe(4);
+        expect(s.estimatedBpm, `${id}/${textureMode}`).toBeGreaterThanOrEqual(loBpm);
+        expect(s.estimatedBpm, `${id}/${textureMode}`).toBeLessThanOrEqual(hiBpm);
+        expect(s.firstDownbeatOffsetMs, `${id}/${textureMode}`).toBeGreaterThanOrEqual(0);
+        expect(s.firstDownbeatOffsetMs).toBe(s.slices[0]!.barOffsetMs);
+
+        for (const sl of s.slices) {
+          expect(sl.barOffsetMs).toBeGreaterThanOrEqual(0);
+          for (let k = sl.startStep; k < sl.endStep; k += 1) {
+            const st = s.plan.steps[k]!;
+            const tm = s.stepTimings[k]!;
+            const hasL = st.notes.some((n) => n.hand === 'L');
+            const hasR = st.notes.some((n) => n.hand === 'R');
+
+            if (k < sl.endStep - 1) {
+              const ioiMs = s.stepTimings[k + 1]!.startMs - tm.startMs;
+              expect(tm.durMs, `${id}/${textureMode} step ${k}`).toBeLessThanOrEqual(ioiMs + 2);
+            }
+
+            if (hasL) {
+              expect(tm.lhDurMs).toBeDefined();
+              let nextL = -1;
+              for (let j = k + 1; j < sl.endStep; j += 1) {
+                if (s.plan.steps[j]!.notes.some((n) => n.hand === 'L')) {
+                  nextL = j;
+                  break;
+                }
+              }
+              if (nextL >= 0) {
+                expect(tm.lhDurMs!).toBeLessThanOrEqual(s.stepTimings[nextL]!.startMs - tm.startMs + 2);
+              }
+            } else {
+              expect(tm.lhDurMs).toBeUndefined();
+            }
+
+            if (hasR) {
+              expect(tm.rhDurMs).toBeDefined();
+              let nextR = -1;
+              for (let j = k + 1; j < sl.endStep; j += 1) {
+                if (s.plan.steps[j]!.notes.some((n) => n.hand === 'R')) {
+                  nextR = j;
+                  break;
+                }
+              }
+              if (nextR >= 0) {
+                expect(tm.rhDurMs!).toBeLessThanOrEqual(s.stepTimings[nextR]!.startMs - tm.startMs + 2);
+              }
+            } else {
+              expect(tm.rhDurMs).toBeUndefined();
+            }
+          }
+        }
+      }
+    }
+
+    // 2) 无外部标注但原始 MIDI 误标 1/4 时，仍能恢复真实 4/4 与 ~68 BPM（不再退化为 bpm=30）
+    const perf516 = decodeRawMidiPerformance(
+      new Uint8Array(readFileSync(join(POP909_DIR, '516.mid'))),
+    );
+    const s516NoAnn = buildRepertoirePracticeSession(
+      perf516,
+      { id: '516', title: '晴天', artist: '周杰伦' },
+      undefined,
+      { barsPerPhrase: 4, handFocus: 'rh', textureMode: 'melody' },
+    );
+    expect(s516NoAnn.beatsPerBar).toBe(4);
+    expect(s516NoAnn.estimatedBpm).toBeGreaterThanOrEqual(64);
+    expect(s516NoAnn.estimatedBpm).toBeLessThanOrEqual(74);
+
+    // 3) 弱起强拍偏移：#714 第 8 小节首句吸收了第 7 小节第 4 拍弱起 G4(67)，barOffsetMs 必须 > 0
+    const perf714 = decodeRawMidiPerformance(
+      new Uint8Array(readFileSync(join(POP909_DIR, '714.mid'))),
+    );
+    const ann714 = loadPop909Annotation('714');
+    const s714 = buildRepertoirePracticeSession(
+      perf714,
+      { id: '714', title: '红豆', artist: '王菲' },
+      ann714,
+      { barsPerPhrase: 8, handFocus: 'rh', textureMode: 'melody' },
+    );
+    const vocal714 = s714.slices.find((sl) => sl.sectionRole === 'melody')!;
+    expect(vocal714.startBar).toBe(8);
+    expect(vocal714.barOffsetMs).toBeGreaterThan(200);
+
+    // 4) tempoScale 线性缩放（0.6x / 1.0x / 1.15x）
+    const sBase = buildRepertoirePracticeSession(
+      perf714,
+      { id: '714', title: '红豆', artist: '王菲' },
+      ann714,
+      { barsPerPhrase: 2, handFocus: 'both', textureMode: 'chords', tempoScale: 1.0, phraseIndices: [vocal714.phraseIndex] },
+    );
+    for (const scale of [0.6, 1.15] as const) {
+      const sScaled = buildRepertoirePracticeSession(
+        perf714,
+        { id: '714', title: '红豆', artist: '王菲' },
+        ann714,
+        { barsPerPhrase: 2, handFocus: 'both', textureMode: 'chords', tempoScale: scale, phraseIndices: [vocal714.phraseIndex] },
+      );
+      expect(sScaled.beatSec).toBeCloseTo(sBase.beatSec / scale, 5);
+      expect(Math.abs(sScaled.firstDownbeatOffsetMs - sBase.firstDownbeatOffsetMs / scale)).toBeLessThanOrEqual(2);
+      for (let i = 0; i < Math.min(12, sBase.stepTimings.length); i += 1) {
+        const b = sBase.stepTimings[i]!;
+        const sc = sScaled.stepTimings[i]!;
+        expect(Math.abs(sc.startMs - b.startMs / scale)).toBeLessThanOrEqual(2);
+        expect(Math.abs(sc.durMs - b.durMs / scale)).toBeLessThanOrEqual(2);
+        if (b.lhDurMs !== undefined && sc.lhDurMs !== undefined) {
+          expect(Math.abs(sc.lhDurMs - b.lhDurMs / scale)).toBeLessThanOrEqual(2);
+        }
+        if (b.rhDurMs !== undefined && sc.rhDurMs !== undefined) {
+          expect(Math.abs(sc.rhDurMs - b.rhDurMs / scale)).toBeLessThanOrEqual(2);
+        }
+      }
+    }
+
+    // 5) 合成双手独立时值用例：左手 2 拍长低音 + 右手 4 个八分音符（每音 0.5 拍）
+    const tpq = 480;
+    const conductor = buildSmfTrack('', [
+      { tick: 0, bytes: timeSigMeta(4, 2) },
+      { tick: 0, bytes: tempoMeta(120) }, // 1 quarter = 500ms, 1 eighth = 250ms
+    ]);
+    const rhEvs: SyntheticTrackEvent[] = [0, 1, 2, 3].flatMap((i) => [
+      { tick: i * 240, bytes: [0x90, 64 + i * 2, 95] },
+      { tick: i * 240 + 210, bytes: [0x80, 64 + i * 2, 0] },
+    ]);
+    const lhEvs: SyntheticTrackEvent[] = [
+      { tick: 0, bytes: [0x91, 48, 82] },
+      { tick: 940, bytes: [0x81, 48, 0] }, // ~979ms
+    ];
+    const synthPerf = decodeRawMidiPerformance(
+      buildSmfFile(tpq, [conductor, buildSmfTrack('MELODY', rhEvs), buildSmfTrack('PIANO', lhEvs)]),
+    );
+    const synthSession = buildRepertoirePracticeSession(
+      synthPerf,
+      { id: 'indep-hands', title: 'Independent Hands', artist: 'Test' },
+      { downbeats: [0, 2] },
+      { barsPerPhrase: 1, handFocus: 'both', textureMode: 'chords' },
+    );
+    const firstTm = synthSession.stepTimings[0]!;
+    expect(firstTm.rhDurMs).toBeGreaterThanOrEqual(180);
+    expect(firstTm.rhDurMs).toBeLessThanOrEqual(260);
+    expect(firstTm.lhDurMs).toBeGreaterThan(firstTm.rhDurMs! * 3);
+    expect(firstTm.durMs).toBeLessThanOrEqual(synthSession.stepTimings[1]!.startMs - firstTm.startMs + 2);
+  }, 30_000);
 });

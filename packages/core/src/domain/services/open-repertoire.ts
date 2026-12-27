@@ -88,6 +88,11 @@ export interface RepertoireBarPhraseSlice {
   readonly isChorusHighlight: boolean;
   readonly startStep: number;
   readonly endStep: number;
+  /**
+   * 本分句首个真实小节强拍（第 1 拍）相对分句起点（`startSec`）的毫秒偏移（已按 `tempoScale` 缩放）。
+   * 常规整小节起点为 `0`；存在弱起/抢拍（anacrusis）时为正值，弱起音落在 `0..barOffsetMs` 之间。
+   */
+  readonly barOffsetMs: number;
 }
 
 export interface RepertoireStepTiming {
@@ -97,6 +102,10 @@ export interface RepertoireStepTiming {
   readonly rawDurSec: number;
   readonly startMs: number;
   readonly durMs: number;
+  /** 左手该步的物理按键时值（已剥离 CC64 踏板尾音，封顶于左手自身下一起音 IOI，按 `tempoScale` 缩放；仅左手有音时存在）。 */
+  readonly lhDurMs?: number;
+  /** 右手该步的物理按键时值（已剥离 CC64 踏板尾音，封顶于右手自身下一起音 IOI，按 `tempoScale` 缩放；仅右手有音时存在）。 */
+  readonly rhDurMs?: number;
 }
 
 export interface RepertoireAudioSliceEvent {
@@ -136,6 +145,10 @@ export interface RepertoirePracticeSession {
   readonly pieceId: string;
   readonly estimatedBpm: number;
   readonly beatSec: number;
+  /** 归一化后的每小节真实拍数（如 4/4 为 4、3/4 为 3、6/8 为 6；自动修正 POP909 等原始 MIDI 中误标的 `1/4`）。 */
+  readonly beatsPerBar: number;
+  /** 首个分句中第 1 个真实强拍相对该分句起点（`slices[0].startSec`）的毫秒偏移（已按 `tempoScale` 缩放）。 */
+  readonly firstDownbeatOffsetMs: number;
   readonly keyRoot: number;
   readonly pieceHands: 'rh' | 'lh' | 'both';
   readonly textureMode: RepertoireTextureMode;
@@ -1784,6 +1797,76 @@ function snapWindowsToMusicalBreaths(
   }
 }
 
+function normalizeMusicalBeatsPerBar(
+  metaBeatsPerBar: number | undefined,
+  perfTimeSigNumerator: number,
+  medianBarDurSec: number,
+  initialBpm: number,
+): number {
+  if (
+    metaBeatsPerBar !== undefined &&
+    Number.isFinite(metaBeatsPerBar) &&
+    metaBeatsPerBar >= 2 &&
+    metaBeatsPerBar <= 12
+  ) {
+    return Math.round(metaBeatsPerBar);
+  }
+
+  if (medianBarDurSec > 0.35 && initialBpm > 20) {
+    const impliedBeats = (medianBarDurSec * initialBpm) / 60;
+    const rounded = Math.round(impliedBeats);
+    if (
+      rounded >= 2 &&
+      rounded <= 12 &&
+      (perfTimeSigNumerator < 2
+        ? Math.abs(impliedBeats - rounded) <= 0.25
+        : perfTimeSigNumerator === 2 && (rounded === 3 || rounded === 4 || rounded === 6)
+          ? Math.abs(impliedBeats - rounded) <= 0.35
+          : ((perfTimeSigNumerator === 3 && rounded === 6) ||
+              (perfTimeSigNumerator === 4 && (rounded === 3 || rounded === 6))) &&
+            Math.abs(impliedBeats - rounded) <= 0.25)
+    ) {
+      return rounded;
+    }
+  }
+
+  if (
+    Number.isFinite(perfTimeSigNumerator) &&
+    perfTimeSigNumerator >= 2 &&
+    perfTimeSigNumerator <= 12
+  ) {
+    return Math.round(perfTimeSigNumerator);
+  }
+  return 4;
+}
+
+function computeBarOffsetMs(
+  sliceStartSec: number,
+  sliceEndSec: number,
+  sortedDownbeats: readonly number[],
+  tempoScale: number,
+): number {
+  if (sortedDownbeats.length === 0) return 0;
+  // 二分定位首个 >= sliceStartSec - DOWNBEAT_ANTICIPATION_SEC 的强拍
+  const target = sliceStartSec - DOWNBEAT_ANTICIPATION_SEC;
+  let lo = 0;
+  let hi = sortedDownbeats.length - 1;
+  let idx = sortedDownbeats.length;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (sortedDownbeats[mid]! >= target) {
+      idx = mid;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  const db = sortedDownbeats[idx];
+  if (db === undefined || db >= sliceEndSec) return 0;
+  const rawOffsetSec = Math.max(0, db - sliceStartSec);
+  return Math.max(0, Math.round((rawOffsetSec / tempoScale) * 1000));
+}
+
 function buildBarGroupWindows(
   perf: RawMidiPerformance,
   meta: OpenRepertoireSongMeta,
@@ -1792,13 +1875,16 @@ function buildBarGroupWindows(
 ): {
   readonly windows: readonly RawBarGroupWindow[];
   readonly estimatedBpm: number;
+  readonly beatsPerBar: number;
+  readonly sortedDownbeats: readonly number[];
   readonly medianBarDurSec: number;
 } {
-  const rawDownbeats =
-    annotation !== undefined && annotation.downbeats.length > 0
-      ? annotation.downbeats
-      : perf.inferredDownbeatsSec;
-  const sortedDownbeats: number[] = [];
+  const hasExternalDownbeats =
+    annotation !== undefined && annotation.downbeats.length > 0;
+  const rawDownbeats = hasExternalDownbeats
+    ? annotation.downbeats
+    : perf.inferredDownbeatsSec;
+  let sortedDownbeats: number[] = [];
   for (const t of [...rawDownbeats].sort((a, b) => a - b)) {
     if (!Number.isFinite(t) || t < 0) continue;
     const prev = sortedDownbeats[sortedDownbeats.length - 1];
@@ -1807,10 +1893,31 @@ function buildBarGroupWindows(
     }
   }
 
-  const beatsPerBar =
-    meta.beatsPerBar !== undefined && Number.isFinite(meta.beatsPerBar) && meta.beatsPerBar >= 1
-      ? meta.beatsPerBar
-      : perf.timeSigNumerator || 4;
+  const rawBarDeltas: number[] = [];
+  for (let i = 1; i < sortedDownbeats.length; i += 1) {
+    const dt = sortedDownbeats[i]! - sortedDownbeats[i - 1]!;
+    if (dt >= 0.35 && dt <= 12) {
+      rawBarDeltas.push(dt);
+    }
+  }
+  const rawMedianBarDurSec =
+    rawBarDeltas.length > 0 ? medianOf(rawBarDeltas, 0) : 0;
+
+  // 若无外部标注且 SMF 拍号为误标的 1/4，则先按目标拍数（默认 4）把单拍网格合并为真实小节强拍
+  const beatsPerBar = normalizeMusicalBeatsPerBar(
+    meta.beatsPerBar,
+    perf.timeSigNumerator,
+    hasExternalDownbeats ? rawMedianBarDurSec : 0,
+    perf.initialBpm || 92,
+  );
+
+  if (!hasExternalDownbeats && perf.timeSigNumerator < 2 && beatsPerBar >= 2 && sortedDownbeats.length >= beatsPerBar) {
+    const grouped: number[] = [];
+    for (let i = 0; i < sortedDownbeats.length; i += beatsPerBar) {
+      grouped.push(sortedDownbeats[i]!);
+    }
+    sortedDownbeats = grouped;
+  }
 
   const barDeltas: number[] = [];
   for (let i = 1; i < sortedDownbeats.length; i += 1) {
@@ -2031,7 +2138,7 @@ function buildBarGroupWindows(
     snapWindowsToMusicalBreaths(windows, perf.notes, estimatedBpm, barsPerPhrase);
   }
 
-  return { windows, estimatedBpm, medianBarDurSec };
+  return { windows, estimatedBpm, beatsPerBar, sortedDownbeats, medianBarDurSec };
 }
 
 function collectChordsForWindow(
@@ -2312,6 +2419,8 @@ function pacePolyphonicClusters(
 interface ExtractedRawStep {
   readonly rawStartSec: number;
   readonly rawDurSec: number;
+  readonly lhRawDurSec?: number;
+  readonly rhRawDurSec?: number;
   readonly lhMidis: readonly number[];
   readonly rhMidis: readonly number[];
 }
@@ -2486,11 +2595,19 @@ function cleanMelodyClusters(
       cl.topNote.midi === prev.topNote.midi &&
       cl.startSec - prev.startSec < 0.09
     ) {
-      if (cl.topNote.durSec > prev.topNote.durSec) {
+      if (cl.topNote.durSec > prev.topNote.durSec || cl.topNote.rawDurSec > prev.topNote.rawDurSec) {
+        const mergedTop: RawMidiNoteEvent = {
+          ...prev.topNote,
+          durSec: Math.max(prev.topNote.durSec, cl.topNote.durSec),
+          rawDurSec: Math.max(prev.topNote.rawDurSec, cl.topNote.rawDurSec),
+        };
+        const mergedNotes = [...prev.notes, ...cl.notes];
         deduped[deduped.length - 1] = {
           ...prev,
-          topNote: { ...prev.topNote, durSec: cl.topNote.durSec },
+          topNote: mergedTop,
           maxDurSec: Math.max(prev.maxDurSec, cl.maxDurSec),
+          fingerDurSec: computeClusterFingerDurSec(mergedNotes, mergedTop),
+          notes: mergedNotes,
         };
       }
       continue;
@@ -2645,6 +2762,28 @@ interface BuiltSliceInternal {
   readonly rawSteps: readonly ExtractedRawStep[];
 }
 
+function computeHandRawDurSec(
+  notes: readonly RawMidiNoteEvent[],
+  handMidis: readonly number[],
+  transposeSemitones: number,
+  preferMelodyRole: boolean,
+  fallbackDurSec: number,
+): number {
+  if (handMidis.length === 0) return fallbackDurSec;
+  const targetSet = new Set(handMidis);
+  let melRawMax = 0;
+  let anyRawMax = 0;
+  for (const n of notes) {
+    if (!targetSet.has(clampPianoMidi(n.midi + transposeSemitones))) continue;
+    if (n.rawDurSec > anyRawMax) anyRawMax = n.rawDurSec;
+    if (preferMelodyRole && n.role === 'melody' && n.rawDurSec > melRawMax) {
+      melRawMax = n.rawDurSec;
+    }
+  }
+  const best = melRawMax > 0 ? melRawMax : anyRawMax > 0 ? anyRawMax : fallbackDurSec;
+  return Math.max(0.04, best);
+}
+
 function extractPolyphonicTextureSteps(
   win: RawBarGroupWindow,
   groupNotes: readonly RawMidiNoteEvent[],
@@ -2678,9 +2817,19 @@ function extractPolyphonicTextureSteps(
 
     if (handFocus === 'both') {
       if (lh.length > 0 || rh.length > 0) {
+        const lhRawDurSec =
+          lh.length > 0
+            ? computeHandRawDurSec(cl.notes, lh, transposeSemitones, false, cl.fingerDurSec)
+            : undefined;
+        const rhRawDurSec =
+          rh.length > 0
+            ? computeHandRawDurSec(cl.notes, rh, transposeSemitones, true, cl.fingerDurSec)
+            : undefined;
         steps.push({
           rawStartSec: cl.startSec,
           rawDurSec: cl.fingerDurSec,
+          ...(lhRawDurSec === undefined ? {} : { lhRawDurSec }),
+          ...(rhRawDurSec === undefined ? {} : { rhRawDurSec }),
           lhMidis: lh,
           rhMidis: rh,
         });
@@ -2688,9 +2837,17 @@ function extractPolyphonicTextureSteps(
     } else if (handFocus === 'rh') {
       // 右手多音和弦或原谱全音模式：提取属于右手声部的完整和弦/琶音（若纯低音引子无右手音，在 full 下兜底提取高八度或跳过）
       if (rh.length > 0) {
+        const rhRawDurSec = computeHandRawDurSec(
+          cl.notes,
+          rh,
+          transposeSemitones,
+          true,
+          cl.fingerDurSec,
+        );
         steps.push({
           rawStartSec: cl.startSec,
-          rawDurSec: cl.fingerDurSec,
+          rawDurSec: rhRawDurSec,
+          rhRawDurSec,
           lhMidis: [],
           rhMidis: rh,
         });
@@ -2698,9 +2855,17 @@ function extractPolyphonicTextureSteps(
     } else {
       // handFocus === 'lh'：保留左手完整八度/五度双音与琶音织体
       if (lh.length > 0) {
+        const lhRawDurSec = computeHandRawDurSec(
+          cl.notes,
+          lh,
+          transposeSemitones,
+          false,
+          cl.fingerDurSec,
+        );
         steps.push({
           rawStartSec: cl.startSec,
-          rawDurSec: cl.fingerDurSec,
+          rawDurSec: lhRawDurSec,
+          lhRawDurSec,
           lhMidis: lh,
           rhMidis: [],
         });
@@ -2715,12 +2880,26 @@ function extractPolyphonicTextureSteps(
       if (handFocus === 'rh') {
         const rh = trimHandChordPitches('R', pitches);
         if (rh.length > 0) {
-          steps.push({ rawStartSec: cl.startSec, rawDurSec: cl.fingerDurSec, lhMidis: [], rhMidis: rh });
+          const rhRawDurSec = computeHandRawDurSec(
+            cl.notes,
+            rh,
+            transposeSemitones,
+            true,
+            cl.fingerDurSec,
+          );
+          steps.push({ rawStartSec: cl.startSec, rawDurSec: rhRawDurSec, rhRawDurSec, lhMidis: [], rhMidis: rh });
         }
       } else if (handFocus === 'lh') {
         const lh = trimHandChordPitches('L', pitches);
         if (lh.length > 0) {
-          steps.push({ rawStartSec: cl.startSec, rawDurSec: cl.fingerDurSec, lhMidis: lh, rhMidis: [] });
+          const lhRawDurSec = computeHandRawDurSec(
+            cl.notes,
+            lh,
+            transposeSemitones,
+            false,
+            cl.fingerDurSec,
+          );
+          steps.push({ rawStartSec: cl.startSec, rawDurSec: lhRawDurSec, lhRawDurSec, lhMidis: lh, rhMidis: [] });
         }
       }
     }
@@ -2829,6 +3008,7 @@ function extractStepsForBarWindow(
       steps: rhEvents.map((ev) => ({
         rawStartSec: ev.rawStartSec,
         rawDurSec: ev.rawDurSec,
+        rhRawDurSec: ev.rawDurSec,
         lhMidis: [],
         rhMidis: [ev.midi],
       })),
@@ -2864,6 +3044,7 @@ function extractStepsForBarWindow(
       steps: bassClusters.map((cl) => ({
         rawStartSec: cl.startSec,
         rawDurSec: cl.bottomNote.rawDurSec,
+        lhRawDurSec: cl.bottomNote.rawDurSec,
         lhMidis: [clampPianoMidi(cl.bottomNote.midi + transposeSemitones)],
         rhMidis: [],
       })),
@@ -2889,6 +3070,7 @@ function extractStepsForBarWindow(
       steps: bassClusters.map((cl) => ({
         rawStartSec: cl.startSec,
         rawDurSec: cl.bottomNote.rawDurSec,
+        lhRawDurSec: cl.bottomNote.rawDurSec,
         lhMidis: [clampPianoMidi(cl.bottomNote.midi + transposeSemitones)],
         rhMidis: [],
       })),
@@ -2931,6 +3113,8 @@ function extractStepsForBarWindow(
       combined.push({
         rawStartSec: rhEv.rawStartSec,
         rawDurSec: rhEv.rawDurSec,
+        lhRawDurSec: paired.durSec,
+        rhRawDurSec: rhEv.rawDurSec,
         lhMidis: [paired.midi],
         rhMidis: [rhEv.midi],
       });
@@ -2938,6 +3122,7 @@ function extractStepsForBarWindow(
       combined.push({
         rawStartSec: rhEv.rawStartSec,
         rawDurSec: rhEv.rawDurSec,
+        rhRawDurSec: rhEv.rawDurSec,
         lhMidis: [],
         rhMidis: [rhEv.midi],
       });
@@ -2961,6 +3146,7 @@ function extractStepsForBarWindow(
       combined.push({
         rawStartSec: bCl.startSec,
         rawDurSec: bCl.bottomNote.rawDurSec,
+        lhRawDurSec: bCl.bottomNote.rawDurSec,
         lhMidis: [lhMidi],
         rhMidis: [],
       });
@@ -3266,9 +3452,10 @@ function buildPolyphonicDemoFramesFromAudio(
     let maxEnd = atSec + 0.1;
     let maxHold = atSec + 0.12;
     const items: TaggedPitchItem[] = [];
+    const maxHoldSpan = Math.max(1.15, beatSec * 4);
     for (const ev of bucket) {
       if (ev.atSec + ev.durSec > maxEnd) maxEnd = ev.atSec + ev.durSec;
-      const physEnd = ev.atSec + Math.min(ev.durSec * 0.9, 1.15);
+      const physEnd = ev.atSec + Math.min(ev.durSec * 0.9, maxHoldSpan);
       if (physEnd > maxHold) maxHold = physEnd;
       items.push({ midi: ev.midi, role: ev.role, vel: ev.vel });
     }
@@ -3418,7 +3605,7 @@ export function buildRepertoirePracticeSession(
   const keyRoot = clampPianoMidi(parseKeyRootMidi(meta.key) + transposeSemitones);
   const pieceHands = detectPieceHands(perf.notes);
 
-  const { windows, estimatedBpm } = buildBarGroupWindows(
+  const { windows, estimatedBpm, beatsPerBar, sortedDownbeats } = buildBarGroupWindows(
     perf,
     meta,
     annotation,
@@ -3502,6 +3689,7 @@ export function buildRepertoirePracticeSession(
       noteCount: s.noteCount,
       difficulty: s.difficulty,
       isChorusHighlight: s.isChorusHighlight,
+      barOffsetMs: computeBarOffsetMs(s.startSec, s.endSec, sortedDownbeats, tempoScale),
     }));
 
   let selectedBuilt: BuiltSliceInternal[];
@@ -3538,9 +3726,15 @@ export function buildRepertoirePracticeSession(
 
   interface FlatStepRef {
     readonly sliceOrd: number;
+    readonly sliceEndStep: number;
     readonly phraseIndex: number;
     readonly rawStep: ExtractedRawStep;
     readonly rawIoiSec: number;
+    readonly lhRawIoiSec: number;
+    readonly rhRawIoiSec: number;
+    readonly nextStepInSliceIdx: number | null;
+    readonly nextLhStepInSliceIdx: number | null;
+    readonly nextRhStepInSliceIdx: number | null;
     readonly durBeats: number;
     readonly virtualStartSec: number;
     readonly accompany?: readonly AccompanyNoteEvent[];
@@ -3554,16 +3748,39 @@ export function buildRepertoirePracticeSession(
   for (let m = 0; m < selectedBuilt.length; m += 1) {
     const sl = selectedBuilt[m]!;
     const startStep = flatRefs.length;
+    const predictedEndStep = startStep + sl.rawSteps.length;
     if (m > 0) {
       sliceBreakSteps.add(startStep);
     }
     const vOffset = sliceVirtualOffsetSec[m]!;
+
+    // 预计算分句内每只手各自的下一次起音位置，确保双手独立时值绝不被对侧短音误截断
+    const nSl = sl.rawSteps.length;
+    const nextLhLocal: (number | null)[] = new Array<number | null>(nSl).fill(null);
+    const nextRhLocal: (number | null)[] = new Array<number | null>(nSl).fill(null);
+    let seenLh: number | null = null;
+    let seenRh: number | null = null;
+    for (let sIdx = nSl - 1; sIdx >= 0; sIdx -= 1) {
+      nextLhLocal[sIdx] = seenLh;
+      nextRhLocal[sIdx] = seenRh;
+      const st = sl.rawSteps[sIdx]!;
+      if (st.lhMidis.length > 0) seenLh = sIdx;
+      if (st.rhMidis.length > 0) seenRh = sIdx;
+    }
 
     for (let sIdx = 0; sIdx < sl.rawSteps.length; sIdx += 1) {
       const rawStep = sl.rawSteps[sIdx]!;
       const nextRawStart =
         sIdx + 1 < sl.rawSteps.length ? sl.rawSteps[sIdx + 1]!.rawStartSec : sl.endSec;
       const rawIoiSec = Math.max(0.04, nextRawStart - rawStep.rawStartSec);
+      const lhNextLocalIdx = nextLhLocal[sIdx]!;
+      const rhNextLocalIdx = nextRhLocal[sIdx]!;
+      const lhNextStart =
+        lhNextLocalIdx !== null ? sl.rawSteps[lhNextLocalIdx]!.rawStartSec : sl.endSec;
+      const rhNextStart =
+        rhNextLocalIdx !== null ? sl.rawSteps[rhNextLocalIdx]!.rawStartSec : sl.endSec;
+      const lhRawIoiSec = Math.max(0.04, lhNextStart - rawStep.rawStartSec);
+      const rhRawIoiSec = Math.max(0.04, rhNextStart - rawStep.rawStartSec);
       const ioiSec = Math.max(0.08, rawIoiSec);
       const durBeats = Math.max(
         0.25,
@@ -3592,9 +3809,15 @@ export function buildRepertoirePracticeSession(
 
       flatRefs.push({
         sliceOrd: m,
+        sliceEndStep: predictedEndStep,
         phraseIndex: sl.phraseIndex,
         rawStep,
         rawIoiSec,
+        lhRawIoiSec,
+        rhRawIoiSec,
+        nextStepInSliceIdx: sIdx + 1 < nSl ? startStep + sIdx + 1 : null,
+        nextLhStepInSliceIdx: lhNextLocalIdx !== null ? startStep + lhNextLocalIdx : null,
+        nextRhStepInSliceIdx: rhNextLocalIdx !== null ? startStep + rhNextLocalIdx : null,
         durBeats,
         virtualStartSec: Math.max(0, vOffset + (rawStep.rawStartSec - sl.startSec)),
         ...(accompany === undefined ? {} : { accompany }),
@@ -3602,6 +3825,7 @@ export function buildRepertoirePracticeSession(
     }
 
     const endStep = flatRefs.length;
+    const barOffsetMs = computeBarOffsetMs(sl.startSec, sl.endSec, sortedDownbeats, tempoScale);
     slices.push({
       phraseIndex: sl.phraseIndex,
       phraseId: sl.phraseId,
@@ -3617,6 +3841,7 @@ export function buildRepertoirePracticeSession(
       isChorusHighlight: sl.isChorusHighlight,
       startStep,
       endStep,
+      barOffsetMs,
     });
     segments.push({
       phraseId: sl.phraseId,
@@ -3657,17 +3882,56 @@ export function buildRepertoirePracticeSession(
     ...(ref.accompany === undefined ? {} : { accompany: ref.accompany }),
   }));
 
+  const startMsByStep = flatRefs.map((ref) =>
+    Math.max(0, Math.round((ref.virtualStartSec / tempoScale) * 1000)),
+  );
+
   const stepTimings: RepertoireStepTiming[] = flatRefs.map((ref, stepIndex) => {
     // 步进练习时长以「真实手指按压时长」为基准并封顶于本步 IOI，
     // 保留休止符空隙同时彻底阻断 CC64 延音踏板或低音长音把短音进度条撑长数倍。
+    const startMs = startMsByStep[stepIndex]!;
     const stepDurSec = Math.max(0.04, Math.min(ref.rawStep.rawDurSec, ref.rawIoiSec));
+    const maxStepMs =
+      ref.nextStepInSliceIdx !== null
+        ? Math.max(16, startMsByStep[ref.nextStepInSliceIdx]! - startMs)
+        : Math.max(16, Math.round((ref.rawIoiSec / tempoScale) * 1000));
+    const durMs = Math.min(maxStepMs, Math.max(Math.min(40, maxStepMs), Math.round((stepDurSec / tempoScale) * 1000)));
+
+    let lhDurMs: number | undefined;
+    if (ref.rawStep.lhMidis.length > 0) {
+      const lhDurSec = Math.max(
+        0.04,
+        Math.min(ref.rawStep.lhRawDurSec ?? ref.rawStep.rawDurSec, ref.lhRawIoiSec),
+      );
+      const maxLhMs =
+        ref.nextLhStepInSliceIdx !== null
+          ? Math.max(16, startMsByStep[ref.nextLhStepInSliceIdx]! - startMs)
+          : Math.max(16, Math.round((ref.lhRawIoiSec / tempoScale) * 1000));
+      lhDurMs = Math.min(maxLhMs, Math.max(Math.min(40, maxLhMs), Math.round((lhDurSec / tempoScale) * 1000)));
+    }
+
+    let rhDurMs: number | undefined;
+    if (ref.rawStep.rhMidis.length > 0) {
+      const rhDurSec = Math.max(
+        0.04,
+        Math.min(ref.rawStep.rhRawDurSec ?? ref.rawStep.rawDurSec, ref.rhRawIoiSec),
+      );
+      const maxRhMs =
+        ref.nextRhStepInSliceIdx !== null
+          ? Math.max(16, startMsByStep[ref.nextRhStepInSliceIdx]! - startMs)
+          : Math.max(16, Math.round((ref.rhRawIoiSec / tempoScale) * 1000));
+      rhDurMs = Math.min(maxRhMs, Math.max(Math.min(40, maxRhMs), Math.round((rhDurSec / tempoScale) * 1000)));
+    }
+
     return {
       stepIndex,
       phraseIndex: ref.phraseIndex,
       rawStartSec: ref.rawStep.rawStartSec,
       rawDurSec: stepDurSec,
-      startMs: Math.max(0, Math.round((ref.virtualStartSec / tempoScale) * 1000)),
-      durMs: Math.max(40, Math.round((stepDurSec / tempoScale) * 1000)),
+      startMs,
+      durMs,
+      ...(lhDurMs === undefined ? {} : { lhDurMs }),
+      ...(rhDurMs === undefined ? {} : { rhDurMs }),
     };
   });
 
@@ -3780,7 +4044,7 @@ export function buildRepertoirePracticeSession(
     const mStart = firstRef.sliceOrd;
     const mEnd = lastRef.sliceOrd;
 
-    const baseVirtualSec = (stepTimings[lo]!.startMs / 1000) * tempoScale;
+    const baseVirtualSec = firstRef.virtualStartSec;
 
     interface ContiguousBlock {
       readonly firstOrd: number;
@@ -3879,10 +4143,14 @@ export function buildRepertoirePracticeSession(
     return frames;
   };
 
+  const firstDownbeatOffsetMs = slices[0]?.barOffsetMs ?? 0;
+
   return {
     pieceId,
     estimatedBpm,
     beatSec,
+    beatsPerBar,
+    firstDownbeatOffsetMs,
     keyRoot,
     pieceHands,
     textureMode,

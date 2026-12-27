@@ -469,7 +469,8 @@ export function compileSongPack(
     let leadMax = 0;
     for (const acc of plan.leadInAccompany) {
       const atSec = acc.offsetBeats * beatSec;
-      const durSec = Math.max(0.16, acc.durBeats * beatSec * profile.legatoRatio);
+      const rawLeadDurSec = acc.durBeats * beatSec;
+      const durSec = Math.max(0.03, Math.min(rawLeadDurSec, rawLeadDurSec * profile.legatoRatio));
       audioEvents.push({
         midis: [acc.target.midi],
         atSec,
@@ -478,11 +479,16 @@ export function compileSongPack(
         isAccompany: true,
         stepIndex: -1,
       });
-      leadMax = Math.max(leadMax, atSec + acc.durBeats * beatSec);
+      leadMax = Math.max(leadMax, atSec + rawLeadDurSec);
     }
     cursorSec = leadMax;
   }
 
+  // 预计算每一步的权威起音时刻与步长（含 restBefore、swing 与 rubato），确保动画帧与音频事件零重叠并保留真实休止
+  const stepTimingsPlan: {
+    readonly onsetSec: number;
+    readonly stepSec: number;
+  }[] = [];
   let beatAccumulator = 0;
   for (let i = 0; i < plan.steps.length; i += 1) {
     const step = plan.steps[i]!;
@@ -499,14 +505,33 @@ export function compileSongPack(
     const rubatoMult = meta?.isPhraseEnd ? profile.phraseEndRubato : 1;
     const stepSec = beats * beatSec * rubatoMult;
     const onsetSec = cursorSec + swingShiftSec;
+    stepTimingsPlan.push({ onsetSec, stepSec });
+    cursorSec += stepSec;
+    beatAccumulator += beats;
+  }
+
+  let totalDurationSec = cursorSec;
+  for (let i = 0; i < plan.steps.length; i += 1) {
+    const step = plan.steps[i]!;
+    const meta = flatMeta[i];
+    const beats = step.durBeats ?? 1;
+    const { onsetSec, stepSec } = stepTimingsPlan[i]!;
+    const nextOnsetSec =
+      i + 1 < stepTimingsPlan.length ? stepTimingsPlan[i + 1]!.onsetSec : onsetSec + stepSec;
+    // 真实可用时值上限：取自身名义步长与下一起音 IOI 的较小值（消除 swing 重叠，同时保留 restBefore 留白）
+    const ioiSec = Math.max(0.03, nextOnsetSec - onsetSec);
+    const frameDurSec = Math.max(0.03, Math.min(stepSec, ioiSec));
+    if (onsetSec + frameDurSec > totalDurationSec) {
+      totalDurationSec = onsetSec + frameDurSec;
+    }
 
     const art = meta?.articulation;
     const artRatio =
       art === 'staccato'
         ? Math.min(0.48, profile.legatoRatio * 0.55)
         : art === 'tenuto'
-          ? Math.min(1.04, profile.legatoRatio * 1.08)
-          : Math.max(0.96, profile.legatoRatio);
+          ? Math.min(1.0, profile.legatoRatio * 1.08)
+          : profile.legatoRatio;
 
     const autoVel = meta?.isPhraseStart
       ? profile.velocity.accent
@@ -518,7 +543,7 @@ export function compileSongPack(
             ? profile.velocity.passing
             : profile.velocity.normal;
     const vel = Math.max(0.15, Math.min(1, meta?.vel ?? autoVel));
-    const rhDurSec = Math.max(0.14, stepSec * artRatio);
+    const rhDurSec = Math.max(0.03, Math.min(ioiSec, stepSec * artRatio));
 
     const rhMidis = step.notes.filter((n) => n.hand === 'R').map((n) => n.midi);
     const lhMidis = step.notes.filter((n) => n.hand === 'L').map((n) => n.midi);
@@ -537,19 +562,25 @@ export function compileSongPack(
     if (lhMidis.length > 0) {
       // 左手低音声部独立延音：一直托底共鸣到下一个左手音出现（上限 6 个八分拍），告别短音步把低音掐断的卡顿感
       let lhHoldBeats = beats;
+      let nextLhIdx: number | null = null;
       if (art !== 'staccato') {
         for (let j = i + 1; j < plan.steps.length && lhHoldBeats < 6; j += 1) {
           if (plan.steps[j]!.notes.some((n) => n.hand === 'L')) {
+            nextLhIdx = j;
             break;
           }
           const nextRest = flatMeta[j]?.restBeforeBeats ?? 0;
           lhHoldBeats += nextRest + (plan.steps[j]!.durBeats ?? 1);
         }
       }
+      const maxLhSpanSec =
+        nextLhIdx !== null
+          ? Math.max(0.03, stepTimingsPlan[nextLhIdx]!.onsetSec - onsetSec)
+          : Math.min(6, lhHoldBeats) * beatSec;
       const lhDurSec =
         art === 'staccato'
           ? rhDurSec
-          : Math.max(rhDurSec, Math.min(6, lhHoldBeats) * beatSec * 0.98);
+          : Math.max(rhDurSec, Math.min(maxLhSpanSec, Math.min(6, lhHoldBeats) * beatSec * 0.98));
       const lhVel = rhMidis.length > 0 ? Math.max(0.22, vel * 0.78) : vel;
       audioEvents.push({
         midis: lhMidis,
@@ -563,10 +594,11 @@ export function compileSongPack(
 
     if (step.accompany !== undefined && step.accompany.length > 0) {
       for (const acc of step.accompany) {
+        const rawAccDurSec = acc.durBeats * beatSec;
         audioEvents.push({
           midis: [acc.target.midi],
           atSec: onsetSec + acc.offsetBeats * beatSec,
-          durSec: Math.max(0.14, acc.durBeats * beatSec * profile.legatoRatio),
+          durSec: Math.max(0.03, Math.min(rawAccDurSec, rawAccDurSec * profile.legatoRatio)),
           vel: profile.velocity.accompany,
           isAccompany: true,
           stepIndex: i,
@@ -574,16 +606,20 @@ export function compileSongPack(
       }
     }
 
+    const startMs = Math.round(onsetSec * 1000);
+    const maxFrameMs =
+      i + 1 < stepTimingsPlan.length
+        ? Math.max(16, Math.round(stepTimingsPlan[i + 1]!.onsetSec * 1000) - startMs)
+        : Math.max(16, Math.round(frameDurSec * 1000));
+    const durMs = Math.min(maxFrameMs, Math.max(16, Math.round(frameDurSec * 1000)));
+
     animationFrames.push({
       stepIndex: i,
-      startMs: Math.round(onsetSec * 1000),
-      durMs: Math.round(stepSec * 1000),
+      startMs,
+      durMs,
       notes: step.notes,
       nextNotes: plan.steps[i + 1]?.notes ?? [],
     });
-
-    cursorSec += stepSec;
-    beatAccumulator += beats;
   }
 
   return {
@@ -593,7 +629,7 @@ export function compileSongPack(
     plan,
     audioEvents,
     animationFrames,
-    totalDurationSec: cursorSec,
+    totalDurationSec,
   };
 }
 

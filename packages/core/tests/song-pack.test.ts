@@ -245,4 +245,71 @@ describe('SongPackSpec v1 与统一演奏编译器（compileSongPack）', () => 
       ['PIANO', 'lh'],
     ]);
   });
+
+  it('compileSongPack 在 swing / restBefore / 多预设 / 0.6x-1.0x-1.15x 倍速下零重叠、保留真实休止并线性缩放', () => {
+    const spec: SongPackSpec = {
+      schemaVersion: 1,
+      id: 'timing-parity',
+      title: 'Timing Parity',
+      key: { root: 'C4', mode: 'major' },
+      meter: { timeSig: '4/4', bpm: 120, beatUnit: 'eighth' },
+      hands: 'both',
+      performance: { preset: 'baroque', swing: 0.25, phraseEndRubato: 1.0 },
+      phrases: [
+        {
+          id: 'p1',
+          cue: 'P1',
+          steps: [
+            { lh: 'C3', rh: 'C4', dur: 1 },
+            { rh: 'D4', dur: 1 }, // swung off-beat
+            { rh: 'E4', dur: 1 },
+            { rh: 'F4', dur: 0.5, restBefore: 1 },
+            { lh: 'G2', rh: 'G4', dur: 0.5 },
+          ],
+        },
+      ],
+    };
+
+    const base = compileSongPack(spec, { tempoScale: 1.0 });
+    // swing 下任意相邻动画帧严格零重叠
+    for (let i = 0; i < base.animationFrames.length - 1; i += 1) {
+      const curr = base.animationFrames[i]!;
+      const next = base.animationFrames[i + 1]!;
+      expect(curr.startMs + curr.durMs).toBeLessThanOrEqual(next.startMs + 1);
+    }
+    // restBefore=1 在 step 2 -> step 3 间保留真实休止空白
+    const step2 = base.animationFrames[2]!;
+    const step3 = base.animationFrames[3]!;
+    expect(step3.startMs - (step2.startMs + step2.durMs)).toBeGreaterThanOrEqual(200);
+
+    // baroque (legatoRatio=0.78) 应严格短于 folk-rubato (0.95)
+    const baroqueLeg = compileSongPack({
+      ...spec,
+      performance: { preset: 'baroque', swing: 0, phraseEndRubato: 1.0 },
+    });
+    const folkLeg = compileSongPack({
+      ...spec,
+      performance: { preset: 'folk-rubato', swing: 0, phraseEndRubato: 1.0 },
+    });
+    const bEv0 = baroqueLeg.audioEvents.find((e) => e.stepIndex === 0 && e.midis.includes(60))!;
+    const fEv0 = folkLeg.audioEvents.find((e) => e.stepIndex === 0 && e.midis.includes(60))!;
+    expect(bEv0.durSec).toBeLessThan(fEv0.durSec * 0.9);
+
+    // 0.6x / 1.0x / 1.15x 严格线性缩放
+    for (const scale of [0.6, 1.15] as const) {
+      const scaled = compileSongPack(spec, { tempoScale: scale });
+      expect(scaled.beatSec).toBeCloseTo(base.beatSec / scale, 5);
+      expect(scaled.totalDurationSec).toBeCloseTo(base.totalDurationSec / scale, 3);
+      for (let i = 0; i < base.animationFrames.length; i += 1) {
+        expect(Math.abs(scaled.animationFrames[i]!.startMs - base.animationFrames[i]!.startMs / scale)).toBeLessThanOrEqual(2);
+        expect(Math.abs(scaled.animationFrames[i]!.durMs - base.animationFrames[i]!.durMs / scale)).toBeLessThanOrEqual(2);
+      }
+    }
+
+    // 超快十六分音符（tempoScale=1.6）绝不被 140ms 下限撑长超出 IOI
+    const fast = compileSongPack(spec, { tempoScale: 1.6 });
+    const fastRh3 = fast.audioEvents.find((e) => e.stepIndex === 3 && e.midis.includes(65))!;
+    const fastIoi3 = (fast.animationFrames[4]!.startMs - fast.animationFrames[3]!.startMs) / 1000;
+    expect(fastRh3.durSec).toBeLessThanOrEqual(fastIoi3 + 0.002);
+  });
 });

@@ -76,6 +76,13 @@ export interface BlindStepResult {
   readonly timingTag: BlindTimingTag | null;
 }
 
+export interface BlindStreamSummaryOptions {
+  /** 可选目标八分拍时长（ms，已包含 `tempoScale`）；传入后即使短句也能准确评估快慢与早松。 */
+  readonly expectedEighthBeatMs?: number;
+  /** 可选逐拍物理期望按键时值（ms，已包含 `tempoScale`），避免休止/跳音步被误判为 `clipped`。 */
+  readonly expectedHoldMsByStep?: readonly (number | null)[];
+}
+
 export interface BlindStreamSummary {
   readonly isCorrect: boolean;
   readonly totalSteps: number;
@@ -180,16 +187,25 @@ export function advanceBlindStream(
       stamp === null
         ? state.onsetMsByStep
         : state.onsetMsByStep.map((v, i) => (i === stepIdx && v === null ? stamp : v));
+    // 同音重触发时先清理并结算旧的未松键记录，防止 activePresses 跨步泄漏
+    const prevSame = state.activePresses.find((p) => p.midi === midi);
+    const nextHeld =
+      prevSame !== undefined && stamp !== null && stamp >= prevSame.downAtMs
+        ? state.heldMsByStep.map((prev, i) =>
+            i === prevSame.stepIndex ? Math.max(prev ?? 0, stamp - prevSame.downAtMs) : prev,
+          )
+        : state.heldMsByStep;
+    const withoutSame = state.activePresses.filter((p) => p.midi !== midi);
     const nextActive =
       stamp === null
-        ? state.activePresses
-        : [...state.activePresses, { midi, stepIndex: stepIdx, downAtMs: stamp }];
+        ? withoutSame
+        : [...withoutSame, { midi, stepIndex: stepIdx, downAtMs: stamp }];
     const matchedNote = step.notes.find((n) => n.midi === midi);
     const hand = matchedNote?.hand ?? (midi < 60 ? 'L' : 'R');
     const nextVels = state.velocitiesByStep.map((arr, i) =>
       i === stepIdx ? [...arr, { midi, hand, velocity: clampedVel }] : arr,
     );
-    return { nextOnset, nextActive, nextVels };
+    return { nextOnset, nextHeld, nextActive, nextVels };
   };
 
   if (state.errorMode === 'gate') {
@@ -197,7 +213,7 @@ export function advanceBlindStream(
       return { ...state, lastOutcome: 'already-matched', lastMidi: midi };
     }
     if (targets.includes(midi)) {
-      const { nextOnset, nextActive, nextVels } = recordOnsetAndPress(state.cursor);
+      const { nextOnset, nextHeld, nextActive, nextVels } = recordOnsetAndPress(state.cursor);
       const nextMatched = [...state.currentMatchedMidis, midi];
       if (nextMatched.length >= targets.length) {
         const nextPlayed = state.playedByStep.map((arr, idx) =>
@@ -210,6 +226,7 @@ export function advanceBlindStream(
           currentMatchedMidis: [],
           playedByStep: nextPlayed,
           onsetMsByStep: nextOnset,
+          heldMsByStep: nextHeld,
           velocitiesByStep: nextVels,
           activePresses: nextActive,
           completed: nextCursor >= state.steps.length,
@@ -222,6 +239,7 @@ export function advanceBlindStream(
         ...state,
         currentMatchedMidis: nextMatched,
         onsetMsByStep: nextOnset,
+        heldMsByStep: nextHeld,
         velocitiesByStep: nextVels,
         activePresses: nextActive,
         lastOutcome: 'partial',
@@ -266,13 +284,14 @@ export function advanceBlindStream(
   if (state.currentPickedMidis.includes(midi)) {
     return { ...state, lastOutcome: 'already-matched', lastMidi: midi };
   }
-  const { nextOnset, nextActive, nextVels } = recordOnsetAndPress(state.cursor);
+  const { nextOnset, nextHeld, nextActive, nextVels } = recordOnsetAndPress(state.cursor);
   const nextPicked = [...state.currentPickedMidis, midi];
   if (nextPicked.length < targets.length) {
     return {
       ...state,
       currentPickedMidis: nextPicked,
       onsetMsByStep: nextOnset,
+      heldMsByStep: nextHeld,
       velocitiesByStep: nextVels,
       activePresses: nextActive,
       lastOutcome: 'partial',
@@ -290,6 +309,7 @@ export function advanceBlindStream(
     currentPickedMidis: [],
     playedByStep: nextPlayed,
     onsetMsByStep: nextOnset,
+    heldMsByStep: nextHeld,
     velocitiesByStep: nextVels,
     activePresses: nextActive,
     completed: nextCursor >= state.steps.length,
@@ -306,7 +326,7 @@ export function releaseBlindStreamNote(
   nowMs?: number,
   pedalHeld = false,
 ): BlindStreamState {
-  if (nowMs === undefined || !Number.isFinite(nowMs) || state.activePresses.length === 0) {
+  if (state.activePresses.length === 0) {
     return state;
   }
   const matchIdx = state.activePresses.findIndex((p) => p.midi === midi);
@@ -314,10 +334,16 @@ export function releaseBlindStreamNote(
     return state;
   }
   const entry = state.activePresses[matchIdx]!;
+  const nextActive = state.activePresses.filter((_, i) => i !== matchIdx);
+  if (nowMs === undefined || !Number.isFinite(nowMs)) {
+    return {
+      ...state,
+      activePresses: nextActive,
+    };
+  }
   const rawHeld = Math.max(0, nowMs - entry.downAtMs);
   // 延音踏板踩下期间松键视为充分延音
   const effectiveHeld = pedalHeld ? Math.max(rawHeld, 4000) : rawHeld;
-  const nextActive = state.activePresses.filter((_, i) => i !== matchIdx);
   const nextHeld = state.heldMsByStep.map((prev, i) =>
     i === entry.stepIndex ? Math.max(prev ?? 0, effectiveHeld) : prev,
   );
@@ -334,9 +360,35 @@ export function undoBlindStream(state: BlindStreamState): BlindStreamState {
     return state;
   }
   if (state.currentPickedMidis.length > 0) {
+    const undoneMidi = state.currentPickedMidis[state.currentPickedMidis.length - 1]!;
+    const nextPicked = state.currentPickedMidis.slice(0, -1);
+    const nextActive = state.activePresses.filter(
+      (p) => !(p.stepIndex === state.cursor && p.midi === undoneMidi),
+    );
+    const nextVels = state.velocitiesByStep.map((arr, idx) => {
+      if (idx !== state.cursor) return arr;
+      for (let k = arr.length - 1; k >= 0; k -= 1) {
+        if (arr[k]!.midi === undoneMidi) {
+          return arr.filter((_, j) => j !== k);
+        }
+      }
+      return arr;
+    });
+    const nextOnset =
+      nextPicked.length === 0
+        ? state.onsetMsByStep.map((v, idx) => (idx === state.cursor ? null : v))
+        : state.onsetMsByStep;
+    const nextHeld =
+      nextPicked.length === 0
+        ? state.heldMsByStep.map((v, idx) => (idx === state.cursor ? null : v))
+        : state.heldMsByStep;
     return {
       ...state,
-      currentPickedMidis: state.currentPickedMidis.slice(0, -1),
+      currentPickedMidis: nextPicked,
+      onsetMsByStep: nextOnset,
+      heldMsByStep: nextHeld,
+      velocitiesByStep: nextVels,
+      activePresses: nextActive,
       lastOutcome: null,
       lastMidi: null,
     };
@@ -348,12 +400,16 @@ export function undoBlindStream(state: BlindStreamState): BlindStreamState {
   const nextPlayed = state.playedByStep.map((arr, idx) => (idx === prevCursor ? [] : arr));
   const nextOnset = state.onsetMsByStep.map((v, idx) => (idx === prevCursor ? null : v));
   const nextHeld = state.heldMsByStep.map((v, idx) => (idx === prevCursor ? null : v));
+  const nextVels = state.velocitiesByStep.map((arr, idx) => (idx === prevCursor ? [] : arr));
+  const nextActive = state.activePresses.filter((p) => p.stepIndex < prevCursor);
   return {
     ...state,
     cursor: prevCursor,
     playedByStep: nextPlayed,
     onsetMsByStep: nextOnset,
     heldMsByStep: nextHeld,
+    velocitiesByStep: nextVels,
+    activePresses: nextActive,
     lastOutcome: null,
     lastMidi: null,
   };
@@ -384,6 +440,9 @@ export function jumpBlindStreamToStep(
   const nextHeld = state.heldMsByStep.map((v, idx) =>
     idx >= clamped && idx <= clearEnd ? null : v,
   );
+  const nextVels = state.velocitiesByStep.map((arr, idx) =>
+    idx >= clamped && idx <= clearEnd ? [] : arr,
+  );
   const totalMistakes = nextMistakes.reduce((sum, arr) => sum + arr.length, 0);
 
   return {
@@ -395,6 +454,7 @@ export function jumpBlindStreamToStep(
     mistakesByStep: nextMistakes,
     onsetMsByStep: nextOnset,
     heldMsByStep: nextHeld,
+    velocitiesByStep: nextVels,
     activePresses: [],
     totalMistakes,
     completed: false,
@@ -407,28 +467,47 @@ function evaluateTimingTags(
   steps: readonly BlindStep[],
   onsetMsByStep: readonly (number | null)[],
   heldMsByStep: readonly (number | null)[],
+  options?: BlindStreamSummaryOptions,
 ): { tags: (BlindTimingTag | null)[]; scorePct: number | null } {
-  const perBeatSamples: number[] = [];
-  for (let i = 0; i < steps.length - 1; i += 1) {
-    const a = onsetMsByStep[i];
-    const b = onsetMsByStep[i + 1];
-    if (a === null || a === undefined || b === null || b === undefined) continue;
-    const dt = b - a;
-    const beats = steps[i]?.durBeats ?? 1;
-    if (dt >= 80 && dt <= 6000 && beats > 0) {
-      perBeatSamples.push(dt / beats);
+  const explicitBeatMs =
+    options?.expectedEighthBeatMs !== undefined &&
+    Number.isFinite(options.expectedEighthBeatMs) &&
+    options.expectedEighthBeatMs > 0
+      ? Math.max(120, Math.min(2400, options.expectedEighthBeatMs))
+      : null;
+
+  let baselineBeatMs: number;
+  if (explicitBeatMs !== null) {
+    baselineBeatMs = explicitBeatMs;
+  } else {
+    const perBeatSamples: number[] = [];
+    for (let i = 0; i < steps.length - 1; i += 1) {
+      const a = onsetMsByStep[i];
+      const b = onsetMsByStep[i + 1];
+      if (a === null || a === undefined || b === null || b === undefined) continue;
+      const dt = b - a;
+      const beats = steps[i]?.durBeats ?? 1;
+      if (dt >= 80 && dt <= 8000 && beats > 0) {
+        perBeatSamples.push(dt / beats);
+      }
     }
-  }
 
-  if (perBeatSamples.length === 0) {
-    return { tags: steps.map(() => null), scorePct: null };
-  }
+    if (perBeatSamples.length === 0) {
+      return { tags: steps.map(() => null), scorePct: null };
+    }
 
-  perBeatSamples.sort((a, b) => a - b);
-  const medianBeatMs = Math.max(
-    180,
-    Math.min(1800, perBeatSamples[Math.floor(perBeatSamples.length / 2)] ?? 400),
-  );
+    perBeatSamples.sort((a, b) => a - b);
+    const roughMedian = perBeatSamples[Math.floor(perBeatSamples.length / 2)] ?? 400;
+    // 二次剔除超长换气离群样本，防止短句中单次停顿拉偏基准速度
+    const inliers = perBeatSamples.filter(
+      (s) => s >= roughMedian * 0.35 && s <= roughMedian * 3.2,
+    );
+    const chosen = inliers.length >= 3 ? inliers : perBeatSamples;
+    baselineBeatMs = Math.max(
+      120,
+      Math.min(2400, chosen[Math.floor(chosen.length / 2)] ?? roughMedian),
+    );
+  }
 
   let evaluated = 0;
   let scoreSum = 0;
@@ -436,12 +515,19 @@ function evaluateTimingTags(
     const tCurr = onsetMsByStep[i];
     const tNext = onsetMsByStep[i + 1];
     const beats = step.durBeats ?? 1;
-    const expectedMs = beats * medianBeatMs;
+    const expectedMs = beats * baselineBeatMs;
+    const explicitHold = options?.expectedHoldMsByStep?.[i];
+    const targetHoldMs =
+      explicitHold !== null && explicitHold !== undefined && Number.isFinite(explicitHold) && explicitHold > 0
+        ? Math.min(expectedMs, explicitHold)
+        : expectedMs;
+    // 若物理期望按住时长显著短于 IOI（如跳音或后接休止符），不对正常松键误判 clipped
+    const checkClipped = beats >= 2 && targetHoldMs >= Math.min(expectedMs, 350);
 
     if (tCurr !== null && tCurr !== undefined && tNext !== null && tNext !== undefined) {
       const ratio = (tNext - tCurr) / Math.max(120, expectedMs);
       evaluated += 1;
-      // 剔除乐句间超长换气停顿（ratio > 3.2 不计入扣分）
+      // 剔除乐句间超长换气停顿（ratio > 3.2 不计入拖拍扣分）
       if (ratio > 3.2) {
         scoreSum += 0.9;
         return 'steady';
@@ -454,9 +540,9 @@ function evaluateTimingTags(
         scoreSum += 0.45;
         return 'dragged';
       }
-      // 长音（>= 2 八分音符拍）若记录到了松键，检查是否按足约一半以上时长
+      // 长音（>= 2 八分音符拍）若记录到了松键，检查是否按足期望物理时长约 42% 以上
       const held = heldMsByStep[i];
-      if (beats >= 2 && held !== null && held !== undefined && held < expectedMs * 0.42) {
+      if (checkClipped && held !== null && held !== undefined && held < targetHoldMs * 0.42) {
         scoreSum += 0.65;
         return 'clipped';
       }
@@ -465,9 +551,9 @@ function evaluateTimingTags(
     }
 
     const held = heldMsByStep[i];
-    if (beats >= 2 && held !== null && held !== undefined) {
+    if (checkClipped && held !== null && held !== undefined) {
       evaluated += 1;
-      if (held < expectedMs * 0.42) {
+      if (held < targetHoldMs * 0.42) {
         scoreSum += 0.65;
         return 'clipped';
       }
@@ -486,11 +572,13 @@ function evaluateTimingTags(
 export function summarizeBlindStream(
   state: BlindStreamState,
   elapsedMs?: number,
+  options?: BlindStreamSummaryOptions,
 ): BlindStreamSummary {
   const { tags, scorePct } = evaluateTimingTags(
     state.steps,
     state.onsetMsByStep,
     state.heldMsByStep,
+    options,
   );
 
   const stepResults: BlindStepResult[] = state.steps.map((step, index) => {
