@@ -5,8 +5,10 @@ import { describe, expect, it } from 'vitest';
 import {
   advanceBlindStream,
   buildRepertoirePracticeSession,
+  compareFingeringSteps,
   createBlindStreamState,
   decodeRawMidiPerformance,
+  evaluateFingeringMetrics,
   solveAnatomicalChordFingering,
   summarizeBlindStream,
   type OpenRepertoireAnnotation,
@@ -1499,5 +1501,135 @@ describe('open-repertoire: 原版多轨 MIDI 无损解码与按小节切分练�
     expect(firstTm.rhDurMs).toBeLessThanOrEqual(260);
     expect(firstTm.lhDurMs).toBeGreaterThan(firstTm.rhDurMs! * 3);
     expect(firstTm.durMs).toBeLessThanOrEqual(synthSession.stepTimings[1]!.startMs - firstTm.startMs + 2);
+  }, 30_000);
+
+  it('ergonomic-v3 联合复调 Beam/Viterbi 在真实 POP909 #236 与合成和弦-旋律混合句上零解剖违例且支持 S/M/L 手型', () => {
+    const tpq = 480;
+    const conductor = buildSmfTrack('', [
+      { tick: 0, bytes: timeSigMeta(4, 2) },
+      { tick: 0, bytes: tempoMeta(120) },
+    ]);
+    // 右手：和弦 [C4, E4, G4] -> 上行旋律 A4, B4, C5 -> 和弦 [F4, A4, C5]
+    // 考验前瞻：和弦不能盲目用完 5 指导致紧接着上行被迫尴尬穿跳
+    const rhEvs: SyntheticTrackEvent[] = [
+      { tick: 0, bytes: [0x90, 60, 92] },
+      { tick: 0, bytes: [0x90, 64, 92] },
+      { tick: 0, bytes: [0x90, 67, 92] },
+      { tick: 440, bytes: [0x80, 60, 0] },
+      { tick: 440, bytes: [0x80, 64, 0] },
+      { tick: 440, bytes: [0x80, 67, 0] },
+      { tick: 480, bytes: [0x90, 69, 95] },
+      { tick: 900, bytes: [0x80, 69, 0] },
+      { tick: 960, bytes: [0x90, 71, 95] },
+      { tick: 1380, bytes: [0x80, 71, 0] },
+      { tick: 1440, bytes: [0x90, 72, 96] },
+      { tick: 1860, bytes: [0x80, 72, 0] },
+      { tick: 1920, bytes: [0x90, 65, 92] },
+      { tick: 1920, bytes: [0x90, 69, 92] },
+      { tick: 1920, bytes: [0x90, 72, 92] },
+      { tick: 2800, bytes: [0x80, 65, 0] },
+      { tick: 2800, bytes: [0x80, 69, 0] },
+      { tick: 2800, bytes: [0x80, 72, 0] },
+    ];
+    const perf = decodeRawMidiPerformance(buildSmfFile(tpq, [conductor, buildSmfTrack('PIANO', rhEvs)]));
+    const meta: OpenRepertoireSongMeta = {
+      id: 'joint-dp-test',
+      title: 'Joint DP',
+      artist: 'Test',
+      key: 'C:maj',
+      bpm: 120,
+      beatsPerBar: 4,
+    };
+    const ann: OpenRepertoireAnnotation = { downbeats: [0, 2] };
+
+    const sClassic = buildRepertoirePracticeSession(perf, meta, ann, {
+      barsPerPhrase: 2,
+      handFocus: 'both',
+      textureMode: 'chords',
+      fingeringEngine: 'classic-v2',
+      handSize: 'medium',
+    });
+    const sErgo = buildRepertoirePracticeSession(perf, meta, ann, {
+      barsPerPhrase: 2,
+      handFocus: 'both',
+      textureMode: 'chords',
+      fingeringEngine: 'ergonomic-v3',
+      handSize: 'medium',
+    });
+
+    const mClassic = evaluateFingeringMetrics(sClassic.plan.steps, 'medium');
+    const mErgo = evaluateFingeringMetrics(sErgo.plan.steps, 'medium');
+    expect(mErgo.anatomicalViolations).toBe(0);
+    expect(mErgo.ergonomicScore).toBeGreaterThanOrEqual(mClassic.ergonomicScore);
+    expect(compareFingeringSteps(sClassic.plan.steps, sErgo.plan.steps).totalComparedNotes).toBeGreaterThan(0);
+
+    // 真实 POP909 #236《发如雪》上测试 S/M/L 三档手型全链路
+    const faRuXuePath = join(POP909_DIR, '236.mid');
+    const perf236 = decodeRawMidiPerformance(new Uint8Array(readFileSync(faRuXuePath)));
+    const ann236 = loadPop909Annotation('236');
+    const meta236: OpenRepertoireSongMeta = { id: '236', title: '发如雪', artist: '周杰伦', key: 'B:maj' };
+
+    for (const handSize of ['small', 'medium', 'large'] as const) {
+      const session = buildRepertoirePracticeSession(perf236, meta236, ann236, {
+        barsPerPhrase: 2,
+        handFocus: 'both',
+        textureMode: 'full',
+        fingeringEngine: 'ergonomic-v3',
+        handSize,
+      });
+      const metrics = evaluateFingeringMetrics(session.plan.steps, handSize);
+      let chordViols = 0;
+      for (const st of session.plan.steps) {
+        for (const h of ['L', 'R'] as const) {
+          const ns = st.notes.filter((n) => n.hand === h).sort((a, b) => a.midi - b.midi);
+          for (let i = 0; i < ns.length; i += 1) {
+            for (let j = i + 1; j < ns.length; j += 1) {
+              const a = ns[i]!;
+              const b = ns[j]!;
+              if (h === 'R' ? b.finger <= a.finger : b.finger >= a.finger) chordViols += 1;
+            }
+          }
+        }
+      }
+      expect(chordViols).toBe(0);
+      expect(metrics.totalNotes).toBeGreaterThan(200);
+      expect(metrics.ergonomicScore).toBeGreaterThan(50);
+
+      // Demo 帧同样通过 ergonomic-v3 零和弦违例校验
+      const firstVocal = session.slices.find((s) => s.musicalSection === 'verse') ?? session.slices[0]!;
+      const frames = session.sliceDemoFramesForPhrase(firstVocal.phraseIndex);
+      expect(frames.length).toBeGreaterThan(0);
+      for (const f of frames) {
+        for (const h of ['L', 'R'] as const) {
+          const ns = f.notes.filter((n) => n.hand === h).sort((a, b) => a.midi - b.midi);
+          for (let i = 1; i < ns.length; i += 1) {
+            if (h === 'R') expect(ns[i]!.finger).toBeGreaterThan(ns[i - 1]!.finger);
+            else expect(ns[i]!.finger).toBeLessThan(ns[i - 1]!.finger);
+          }
+        }
+      }
+    }
+
+    // 验证 #236 上 ergonomic-v3 与 classic-v2 确实产生真实 A/B 差异且均具备高流畅度
+    const base236 = buildRepertoirePracticeSession(perf236, meta236, ann236, {
+      barsPerPhrase: 2,
+      handFocus: 'both',
+      textureMode: 'full',
+      fingeringEngine: 'classic-v2',
+    });
+    const ergo236 = buildRepertoirePracticeSession(perf236, meta236, ann236, {
+      barsPerPhrase: 2,
+      handFocus: 'both',
+      textureMode: 'full',
+      fingeringEngine: 'ergonomic-v3',
+    });
+    const diff = compareFingeringSteps(base236.plan.steps, ergo236.plan.steps);
+    expect(diff.totalComparedNotes).toBeGreaterThan(200);
+    expect(diff.changedNotes).toBeGreaterThan(0);
+    expect(diff.agreementPct).toBeLessThan(100);
+    const mBase236 = evaluateFingeringMetrics(base236.plan.steps, 'medium');
+    const mErgo236 = evaluateFingeringMetrics(ergo236.plan.steps, 'medium');
+    expect(mBase236.ergonomicScore).toBeGreaterThan(40);
+    expect(mErgo236.ergonomicScore).toBeGreaterThan(40);
   }, 30_000);
 });
