@@ -38,6 +38,12 @@ import {
   type StepChordDegreeInfo,
 } from '@yuegan/core';
 import { moduleById } from '../../course/curriculum';
+import {
+  computeWhiteKeyTranspose,
+  matchActiveBlindStage,
+  recommendedNextStage,
+  stagesForBlindQuestion,
+} from '../../course/blind-progression';
 import { useT } from '../../i18n';
 import { intervalNameKey, midiName } from '../../i18n/domain-labels';
 import { pianoEngine } from '../../infrastructure/audio/piano-engine';
@@ -73,6 +79,7 @@ import {
 import { HandFingeringDiagram, type FlashKeyFeedback } from './HandFingeringDiagram';
 import { MidiConnectControls } from './MidiConnectControls';
 import { Piano, type PianoHandle } from './Piano';
+import '../styles/app.css';
 
 const TIERS: readonly { id: BlindGuidanceTier; labelKey: string }[] = [
   { id: 'guided', labelKey: 'blindplay.tier.guided' },
@@ -367,6 +374,7 @@ export function BlindPlayAnswer({
     () => question.phraseRange?.end ?? Math.max(0, question.totalPhrases - 1),
   );
   const [cmdToast, setCmdToast] = useState<string | null>(null);
+  const [customControlsOpen, setCustomControlsOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [fingeringEngine, setFingeringEngine] = useState<FingeringEngineId>(
     () => question.initialFingeringEngine ?? getBlindFingeringEnginePref(),
@@ -1489,6 +1497,55 @@ export function BlindPlayAnswer({
       ? Math.round(((stream?.cursor ?? 0) / question.plan.steps.length) * 100)
       : 0;
   const originalKeyRoot = question.effectiveKeyRoot - question.transposeSemitones;
+  const stageMastery = pieceRecord.stageMastery ?? {};
+  const stages = useMemo(
+    () =>
+      stagesForBlindQuestion({
+        pieceHands: question.pieceHands,
+        hasTexture: question.textureMode !== undefined,
+        hasBars: question.barsPerPhrase !== undefined,
+      }),
+    [question.barsPerPhrase, question.pieceHands, question.textureMode],
+  );
+  const activeStage = useMemo(
+    () =>
+      matchActiveBlindStage(
+        {
+          scope: question.scope,
+          ...(question.barsPerPhrase !== undefined
+            ? { barsPerPhrase: question.barsPerPhrase }
+            : {}),
+          ...(question.textureMode !== undefined ? { textureMode: question.textureMode } : {}),
+          handFocus: question.handFocus,
+          tempoScale: question.tempoScale,
+          tier,
+        },
+        stages,
+      ),
+    [
+      question.barsPerPhrase,
+      question.handFocus,
+      question.scope,
+      question.tempoScale,
+      question.textureMode,
+      stages,
+      tier,
+    ],
+  );
+  const recommendedStage = useMemo(
+    () => recommendedNextStage(stages, activeStage?.id ?? null, stageMastery),
+    [activeStage?.id, stageMastery, stages],
+  );
+  const whiteKeyInfo = useMemo(
+    () => computeWhiteKeyTranspose(originalKeyRoot, question.keySignature),
+    [originalKeyRoot, question.keySignature],
+  );
+  const isWhiteKeyActive =
+    whiteKeyInfo.needsFriendlyKey &&
+    question.transposeSemitones === whiteKeyInfo.semitones;
+  const showWhiteKeyPill =
+    whiteKeyInfo.needsFriendlyKey &&
+    (question.transposeSemitones === 0 || isWhiteKeyActive);
   const rangeLabel = question.isSubsetDrill
     ? t('blindplay.subsetTag', { n: question.segments.length })
     : question.phraseRange !== null
@@ -1569,164 +1626,277 @@ export function BlindPlayAnswer({
             </div>
           </div>
 
-          <div className="blind-hud-controls">
-            <div className="blind-seg" role="group" aria-label={t('blindplay.scopeLabel')}>
-              {(['phrase', 'follow', 'full'] as readonly BlindPracticeScope[]).map((scopeOption) => (
-                <button
-                  key={scopeOption}
-                  type="button"
-                  className={question.scope === scopeOption ? 'blind-seg-btn active' : 'blind-seg-btn'}
-                  onClick={() => session.setBlindScope(scopeOption)}
-                >
-                  {t(`blindplay.scope.${scopeOption}`)}
-                </button>
-              ))}
+          <div className="blind-stage-bar">
+            <div
+              className="blind-stage-stepper"
+              role="group"
+              aria-label={t('blindplay.stage.aria')}
+            >
+              {stages.map((stage) => {
+                const isActive = activeStage?.id === stage.id;
+                const isMastered = stageMastery[stage.id] === 1;
+                return (
+                  <button
+                    key={stage.id}
+                    type="button"
+                    className={`blind-stage-btn${isActive ? ' active' : ''}${isMastered ? ' mastered' : ''}`}
+                    title={t(stage.goalKey)}
+                    onClick={() => {
+                      setCustomControlsOpen(false);
+                      session.applyBlindStagePreset(stage.params);
+                    }}
+                  >
+                    <span className="blind-stage-num">
+                      {isMastered ? '✓' : stage.order}
+                    </span>
+                    <span>{t(stage.shortLabelKey)}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="blind-stage-utils">
+              <button
+                type="button"
+                className={`blind-custom-pill${customControlsOpen ? ' active' : ''}${activeStage === null ? ' is-customized' : ''}`}
+                aria-expanded={customControlsOpen}
+                onClick={() => setCustomControlsOpen((v) => !v)}
+              >
+                <span aria-hidden="true">⚙</span>
+                <span>{t('blindplay.stage.customToggle')}</span>
+                {activeStage === null ? <span className="blind-custom-dot" aria-hidden="true" /> : null}
+              </button>
+
+              <button
+                type="button"
+                className={`blind-engine-pill${compareOpen ? ' active' : ''}${lumikeyLoadState === 'loading' && fingeringEngine === 'lumikey-ai' ? ' is-loading' : ''}`}
+                aria-label={t('blindplay.fingering.triggerLabel')}
+                title={t('blindplay.fingering.triggerLabel')}
+                onClick={() => setCompareOpen((v) => !v)}
+              >
+                <span>⇄</span>
+                <span>{t(`blindplay.fingering.short.${fingeringEngine}`)}</span>
+                <span className="blind-engine-pill-sep">·</span>
+                <span className="blind-engine-pill-size">
+                  {t(`blindplay.fingering.handSizeShort.${handSize}`)}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="blind-stage-guide">
+          <div className="blind-stage-goal">
+            {activeStage !== null ? (
+              <>
+                <span aria-hidden="true">🎯</span>
+                <span>{t(activeStage.goalKey)}</span>
+                <span className="blind-stage-goal-tag">{t(activeStage.summaryKey)}</span>
+              </>
+            ) : (
+              <>
+                <span aria-hidden="true">🛠</span>
+                <span>{t('blindplay.stage.customHint')}</span>
+                {recommendedStage !== null ? (
+                  <button
+                    type="button"
+                    className="blind-stage-snap-btn"
+                    onClick={() => {
+                      setCustomControlsOpen(false);
+                      session.applyBlindStagePreset(recommendedStage.params);
+                    }}
+                  >
+                    {t('blindplay.stage.snapBack', {
+                      name: t(recommendedStage.shortLabelKey),
+                    })}
+                  </button>
+                ) : null}
+              </>
+            )}
+          </div>
+
+          {showWhiteKeyPill ? (
+            <button
+              type="button"
+              className={`blind-whitekey-pill${isWhiteKeyActive ? ' is-active' : ''}`}
+              onClick={() =>
+                session.setBlindTranspose(isWhiteKeyActive ? 0 : whiteKeyInfo.semitones)
+              }
+            >
+              <span aria-hidden="true">{isWhiteKeyActive ? '✓' : '🎹'}</span>
+              <span>
+                {isWhiteKeyActive
+                  ? t('blindplay.stage.whiteKeyActive')
+                  : t('blindplay.stage.whiteKeySuggest', {
+                      n: whiteKeyInfo.sharpFlatCount,
+                    })}
+              </span>
+            </button>
+          ) : null}
+        </div>
+
+        {customControlsOpen ? (
+          <div className="blind-custom-panel">
+            <div className="blind-custom-group">
+              <span className="blind-custom-label">{t('blindplay.stage.groupScope')}</span>
+              <div className="blind-seg" role="group" aria-label={t('blindplay.scopeLabel')}>
+                {(['phrase', 'follow', 'full'] as readonly BlindPracticeScope[]).map((scopeOption) => (
+                  <button
+                    key={scopeOption}
+                    type="button"
+                    className={question.scope === scopeOption ? 'blind-seg-btn active' : 'blind-seg-btn'}
+                    onClick={() => session.setBlindScope(scopeOption)}
+                  >
+                    {t(`blindplay.scope.${scopeOption}`)}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {question.barsPerPhrase !== undefined ? (
-              <div className="blind-seg" role="group" aria-label={t('blindplay.barsPerPhraseLabel')}>
-                {BARS_PER_PHRASE_OPTIONS.map((bars) => (
-                  <button
-                    key={bars}
-                    type="button"
-                    className={
-                      question.barsPerPhrase === bars ? 'blind-seg-btn active' : 'blind-seg-btn'
-                    }
-                    onClick={() => session.setBlindBarsPerPhrase(bars)}
-                  >
-                    {t('blindplay.barsPerPhraseShort', { n: bars })}
-                  </button>
-                ))}
+              <div className="blind-custom-group">
+                <span className="blind-custom-label">{t('blindplay.stage.groupBars')}</span>
+                <div className="blind-seg" role="group" aria-label={t('blindplay.barsPerPhraseLabel')}>
+                  {BARS_PER_PHRASE_OPTIONS.map((bars) => (
+                    <button
+                      key={bars}
+                      type="button"
+                      className={
+                        question.barsPerPhrase === bars ? 'blind-seg-btn active' : 'blind-seg-btn'
+                      }
+                      onClick={() => session.setBlindBarsPerPhrase(bars)}
+                    >
+                      {t('blindplay.barsPerPhraseShort', { n: bars })}
+                    </button>
+                  ))}
+                </div>
               </div>
             ) : null}
 
             {question.textureMode !== undefined ? (
-              <div className="blind-seg" role="group" aria-label={t('blindplay.textureLabel')}>
-                {TEXTURE_MODE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className={
-                      question.textureMode === opt.id ? 'blind-seg-btn active' : 'blind-seg-btn'
-                    }
-                    onClick={() => session.setBlindTextureMode(opt.id)}
-                  >
-                    {t(opt.labelKey)}
-                  </button>
-                ))}
+              <div className="blind-custom-group">
+                <span className="blind-custom-label">{t('blindplay.stage.groupTexture')}</span>
+                <div className="blind-seg" role="group" aria-label={t('blindplay.textureLabel')}>
+                  {TEXTURE_MODE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={
+                        question.textureMode === opt.id ? 'blind-seg-btn active' : 'blind-seg-btn'
+                      }
+                      onClick={() => session.setBlindTextureMode(opt.id)}
+                    >
+                      {t(opt.labelKey)}
+                    </button>
+                  ))}
+                </div>
               </div>
             ) : null}
 
             {question.pieceHands === 'both' ? (
-              <div className="blind-seg" role="group" aria-label={t('blindplay.handFocusLabel')}>
-                {HAND_FOCUS_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className={question.handFocus === opt.id ? 'blind-seg-btn active' : 'blind-seg-btn'}
-                    onClick={() => session.setBlindHandFocus(opt.id)}
-                  >
-                    {t(opt.labelKey)}
-                  </button>
-                ))}
+              <div className="blind-custom-group">
+                <span className="blind-custom-label">{t('blindplay.stage.groupHands')}</span>
+                <div className="blind-seg" role="group" aria-label={t('blindplay.handFocusLabel')}>
+                  {HAND_FOCUS_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={question.handFocus === opt.id ? 'blind-seg-btn active' : 'blind-seg-btn'}
+                      onClick={() => session.setBlindHandFocus(opt.id)}
+                    >
+                      {t(opt.labelKey)}
+                    </button>
+                  ))}
+                </div>
               </div>
             ) : null}
 
-            <select
-              className="blind-select-key"
-              aria-label={t('blindplay.transposeLabel')}
-              value={question.transposeSemitones}
-              onChange={(e) => session.setBlindTranspose(Number(e.target.value))}
-            >
-              {TRANSPOSE_OFFSETS.map((semi) => {
-                const keyName = midiName(originalKeyRoot + semi).replace(/\d+$/, '');
-                const suffix =
-                  semi === 0
-                    ? t('blindplay.transposeOriginal')
-                    : semi > 0
-                      ? `+${semi}`
-                      : String(semi);
-                return (
-                  <option key={semi} value={semi}>
-                    {keyName} ({suffix})
+            <div className="blind-custom-group">
+              <span className="blind-custom-label">{t('blindplay.stage.groupKeySpeed')}</span>
+              <select
+                className="blind-select-key"
+                aria-label={t('blindplay.transposeLabel')}
+                value={question.transposeSemitones}
+                onChange={(e) => session.setBlindTranspose(Number(e.target.value))}
+              >
+                {TRANSPOSE_OFFSETS.map((semi) => {
+                  const keyName = midiName(originalKeyRoot + semi).replace(/\d+$/, '');
+                  const suffix =
+                    semi === 0
+                      ? t('blindplay.transposeOriginal')
+                      : semi > 0
+                        ? `+${semi}`
+                        : String(semi);
+                  return (
+                    <option key={semi} value={semi}>
+                      {keyName} ({suffix})
+                    </option>
+                  );
+                })}
+              </select>
+
+              <select
+                className="blind-select-key"
+                aria-label={t('blindplay.tempoLabel')}
+                value={String(question.tempoScale)}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw === 'toggle-ramp') {
+                    session.setBlindTempo(
+                      question.tempoScale as Progress.BlindTempoScale,
+                      !question.autoRamp,
+                    );
+                  } else {
+                    session.setBlindTempo(
+                      Number(raw) as Progress.BlindTempoScale,
+                      question.autoRamp,
+                    );
+                  }
+                }}
+              >
+                {TEMPO_OPTIONS.map((spd) => (
+                  <option key={spd} value={String(spd)}>
+                    {question.autoRamp ? `⚡${spd}×` : `${spd}×`}
                   </option>
-                );
-              })}
-            </select>
-
-            <select
-              className="blind-select-key"
-              aria-label={t('blindplay.tempoLabel')}
-              value={String(question.tempoScale)}
-              onChange={(e) => {
-                const raw = e.target.value;
-                if (raw === 'toggle-ramp') {
-                  session.setBlindTempo(
-                    question.tempoScale as Progress.BlindTempoScale,
-                    !question.autoRamp,
-                  );
-                } else {
-                  session.setBlindTempo(
-                    Number(raw) as Progress.BlindTempoScale,
-                    question.autoRamp,
-                  );
-                }
-              }}
-            >
-              {TEMPO_OPTIONS.map((spd) => (
-                <option key={spd} value={String(spd)}>
-                  {question.autoRamp ? `⚡${spd}×` : `${spd}×`}
+                ))}
+                <option value="toggle-ramp">
+                  {question.autoRamp ? t('blindplay.tempoRampOn') : t('blindplay.tempoRampOff')}
                 </option>
-              ))}
-              <option value="toggle-ramp">
-                {question.autoRamp ? t('blindplay.tempoRampOn') : t('blindplay.tempoRampOff')}
-              </option>
-            </select>
-
-            <div className="blind-seg" role="group" aria-label={t('blindplay.tierLabel')}>
-              {TIERS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={tier === item.id ? 'blind-seg-btn active' : 'blind-seg-btn'}
-                  onClick={() => session.setBlindGuidance(item.id)}
-                >
-                  {t(item.labelKey)}
-                </button>
-              ))}
+              </select>
             </div>
 
-            {tier === 'blind' ? (
-              <div className="blind-seg" role="group" aria-label={t('blindplay.errorModeLabel')}>
-                {(['gate', 'flow'] as readonly BlindErrorMode[]).map((mode) => (
+            <div className="blind-custom-group">
+              <span className="blind-custom-label">{t('blindplay.stage.groupGuide')}</span>
+              <div className="blind-seg" role="group" aria-label={t('blindplay.tierLabel')}>
+                {TIERS.map((item) => (
                   <button
-                    key={mode}
+                    key={item.id}
                     type="button"
-                    className={l3Mode === mode ? 'blind-seg-btn active' : 'blind-seg-btn'}
-                    onClick={() => session.setBlindGuidance('blind', mode)}
+                    className={tier === item.id ? 'blind-seg-btn active' : 'blind-seg-btn'}
+                    onClick={() => session.setBlindGuidance(item.id)}
                   >
-                    {t(mode === 'gate' ? 'blindplay.errorMode.gate' : 'blindplay.errorMode.flow')}
+                    {t(item.labelKey)}
                   </button>
                 ))}
               </div>
-            ) : null}
 
-            <button
-              type="button"
-              className={`blind-engine-pill${compareOpen ? ' active' : ''}${lumikeyLoadState === 'loading' && fingeringEngine === 'lumikey-ai' ? ' is-loading' : ''}`}
-              aria-label={t('blindplay.fingering.triggerLabel')}
-              title={t('blindplay.fingering.triggerLabel')}
-              onClick={() => setCompareOpen((v) => !v)}
-            >
-              <span>⇄</span>
-              <span>{t(`blindplay.fingering.short.${fingeringEngine}`)}</span>
-              <span className="blind-engine-pill-sep">·</span>
-              <span className="blind-engine-pill-size">
-                {t(`blindplay.fingering.handSizeShort.${handSize}`)}
-              </span>
-            </button>
+              {tier === 'blind' ? (
+                <div className="blind-seg" role="group" aria-label={t('blindplay.errorModeLabel')}>
+                  {(['gate', 'flow'] as readonly BlindErrorMode[]).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={l3Mode === mode ? 'blind-seg-btn active' : 'blind-seg-btn'}
+                      onClick={() => session.setBlindGuidance('blind', mode)}
+                    >
+                      {t(mode === 'gate' ? 'blindplay.errorMode.gate' : 'blindplay.errorMode.flow')}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
           </div>
-        </div>
+        ) : null}
 
         {rangeOpen && question.totalPhrases > 1 ? (
           <div className="blind-range-pop">
@@ -2256,6 +2426,32 @@ export function BlindPlayFeedback({
         })
         .map((seg) => seg.phraseIndex)
     : [];
+  const fbStages = stagesForBlindQuestion({
+    pieceHands: question.pieceHands,
+    hasTexture: question.textureMode !== undefined,
+    hasBars: question.barsPerPhrase !== undefined,
+  });
+  const fbActiveStage = matchActiveBlindStage(
+    {
+      scope: question.scope,
+      ...(question.barsPerPhrase !== undefined ? { barsPerPhrase: question.barsPerPhrase } : {}),
+      ...(question.textureMode !== undefined ? { textureMode: question.textureMode } : {}),
+      handFocus: question.handFocus,
+      tempoScale: question.tempoScale,
+      tier: settings.blindTier,
+    },
+    fbStages,
+  );
+  const fbStageMastery = Progress.getBlindPieceRecord(question.pieceId).stageMastery ?? {};
+  const fbNextStage = recommendedNextStage(
+    fbStages,
+    fbActiveStage?.id ?? null,
+    fbStageMastery,
+  );
+  const canAdvanceStage =
+    fbActiveStage !== null &&
+    summary.firstTryAccuracyPct >= fbActiveStage.passAccuracyPct &&
+    fbNextStage !== null;
 
   return (
     <div className="blind-feedback">
@@ -2381,6 +2577,15 @@ export function BlindPlayFeedback({
       )}
 
       <div className="fb-compare">
+        {canAdvanceStage && fbNextStage !== null ? (
+          <button
+            type="button"
+            className="btn small blind-next-stage-btn"
+            onClick={() => session.applyBlindStagePreset(fbNextStage.params)}
+          >
+            {t('blindplay.stage.advanceCta', { name: t(fbNextStage.shortLabelKey) })}
+          </button>
+        ) : null}
         {isFullStream ? (
           <>
             <button type="button" className="btn small" onClick={() => session.playFullBlindDemo(0)}>

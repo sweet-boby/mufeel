@@ -536,3 +536,236 @@
     min-width: 68px;
   }
 }
+
+/* ── BlindPlay Guided Progressive Difficulty Ladder ───────────────────────── */
+
+.blind-stage-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.32rem 0.42rem;
+  width: 100%;
+}
+
+.blind-stage-stepper {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.24rem;
+  padding: 0.16rem;
+  border-radius: 10px;
+  background: rgba(15, 21, 33, 0.72);
+  border: 1px solid rgba(138, 148, 173, 0.2);
+}
+
+.blind-stage-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.22rem 0.5rem 0.22rem 0.28rem;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.blind-stage-btn:hover {
+  color: var(--text);
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.blind-stage-btn.active {
+  color: #ecfeff;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(45, 212, 191, 0.22));
+  border-color: rgba(45, 212, 191, 0.55);
+  box-shadow: 0 0 0 1px rgba(45, 212, 191, 0.14);
+}
+
+.blind-stage-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--text-dim);
+}
+
+.blind-stage-btn.active .blind-stage-num {
+  background: #2dd4bf;
+  color: #042f2e;
+}
+
+.blind-stage-btn.mastered:not(.active) .blind-stage-num {
+  background: rgba(16, 185, 129, 0.22);
+  color: #34d399;
+}
+
+.blind-stage-btn.mastered.active .blind-stage-num {
+  background: #34d399;
+  color: #022c22;
+}
+
+.blind-stage-utils {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  margin-left: auto;
+}
+
+.blind-custom-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.24rem 0.56rem;
+  border-radius: 999px;
+  border: 1px solid rgba(138, 148, 173, 0.28);
+  background: rgba(15, 21, 33, 0.62);
+  color: var(--text-dim);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.blind-custom-pill:hover,
+.blind-custom-pill.active {
+  color: var(--text);
+  border-color: rgba(138, 148, 173, 0.55);
+  background: rgba(30, 41, 59, 0.76);
+}
+
+.blind-custom-pill.is-customized {
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+}
+
+.blind-custom-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #fbbf24;
+  box-shadow: 0 0 6px rgba(251, 191, 36, 0.7);
+}
+
+.blind-stage-guide {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.26rem 0.6rem;
+  padding: 0.2rem 0.45rem;
+  border-radius: 8px;
+  background: rgba(15, 21, 33, 0.42);
+  border: 1px solid rgba(138, 148, 173, 0.12);
+  font-size: 0.74rem;
+  line-height: 1.25;
+}
+
+.blind-stage-goal {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.34rem;
+  color: var(--text);
+  min-width: 0;
+}
+
+.blind-stage-goal-tag {
+  font-size: 0.67rem;
+  font-weight: 600;
+  color: #5eead4;
+  background: rgba(45, 212, 191, 0.1);
+  border: 1px solid rgba(45, 212, 191, 0.22);
+  padding: 0.06rem 0.38rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.blind-stage-snap-btn {
+  padding: 0.1rem 0.44rem;
+  border-radius: 999px;
+  border: 1px solid rgba(45, 212, 191, 0.42);
+  background: rgba(45, 212, 191, 0.12);
+  color: #99f6e4;
+  font-size: 0.69rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.blind-stage-snap-btn:hover {
+  background: rgba(45, 212, 191, 0.22);
+}
+
+.blind-whitekey-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.14rem 0.52rem;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.48);
+  background: rgba(251, 191, 36, 0.12);
+  color: #fde68a;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.blind-whitekey-pill:hover {
+  background: rgba(251, 191, 36, 0.22);
+}
+
+.blind-whitekey-pill.is-active {
+  border-color: rgba(52, 211, 153, 0.52);
+  background: rgba(16, 185, 129, 0.18);
+  color: #a7f3d0;
+}
+
+.blind-custom-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.34rem 0.55rem;
+  padding: 0.42rem 0.56rem;
+  border-radius: 9px;
+  background: rgba(10, 14, 24, 0.68);
+  border: 1px solid rgba(138, 148, 173, 0.2);
+}
+
+.blind-custom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+}
+
+.blind-custom-label {
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.blind-next-stage-btn {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.9), rgba(20, 184, 166, 0.9));
+  border-color: rgba(94, 234, 212, 0.6);
+  color: #022c22;
+  font-weight: 700;
+}
+
+.blind-next-stage-btn:hover {
+  filter: brightness(1.06);
+}

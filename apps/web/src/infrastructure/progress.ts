@@ -114,6 +114,7 @@ export interface BlindPieceRecord {
   bestSpeedNpm: number | null;
   bestRhythmPct: number | null;
   phraseMastery: Record<string, 0 | 1>;
+  stageMastery?: Record<string, 0 | 1>;
 }
 
 export interface SongJourneyRecord {
@@ -401,6 +402,12 @@ function normalizeBlindRecords(raw: unknown): Record<string, BlindPieceRecord> {
         if (m === 0 || m === 1) mastery[idx] = m;
       }
     }
+    const stageMastery: Record<string, 0 | 1> = {};
+    if (typeof r.stageMastery === 'object' && r.stageMastery !== null) {
+      for (const [sid, m] of Object.entries(r.stageMastery)) {
+        if (m === 0 || m === 1) stageMastery[sid] = m;
+      }
+    }
     out[k] = {
       ...base,
       lastPhraseIndex:
@@ -425,6 +432,7 @@ function normalizeBlindRecords(raw: unknown): Record<string, BlindPieceRecord> {
       bestSpeedNpm: typeof r.bestSpeedNpm === 'number' ? Math.round(r.bestSpeedNpm) : null,
       bestRhythmPct: typeof r.bestRhythmPct === 'number' ? Math.round(r.bestRhythmPct) : null,
       phraseMastery: mastery,
+      ...(Object.keys(stageMastery).length === 0 ? {} : { stageMastery }),
     };
   }
   return out;
@@ -834,6 +842,17 @@ export function recordBlindAttempt(
           ? input.rhythmPct
           : Math.max(prev.bestRhythmPct, input.rhythmPct),
     phraseMastery: nextMastery,
+  };
+  save();
+  emit();
+}
+
+export function markBlindStageMastered(pieceId: string, stageId: string): void {
+  const prev = state.blindRecords[pieceId] ?? defaultBlindRecord();
+  if (prev.stageMastery?.[stageId] === 1) return;
+  state.blindRecords[pieceId] = {
+    ...prev,
+    stageMastery: { ...(prev.stageMastery ?? {}), [stageId]: 1 },
   };
   save();
   emit();
