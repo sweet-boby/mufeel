@@ -19,6 +19,7 @@ import type {
 } from '@yuegan/core';
 import type { Lang } from '../i18n/types';
 import { DEFAULT_LANG, isLang } from '../i18n/languages';
+import type { FingeringEngineId, HandSize } from './fingering/external-engines';
 
 const KEY = 'yuegan.progress.v1';
 
@@ -90,6 +91,10 @@ export interface Settings {
   chordTransitionTier: ChordTransitionMasteryTier;
   /** 单手练习时是否自动叠加另一只手的背景伴奏（默认关，避免干扰听音与节奏）。 */
   blindAutoAccompany: boolean;
+  /** 盲弹指法求解引擎。 */
+  blindFingeringEngine: FingeringEngineId;
+  /** 盲弹手掌跨度档位（small / medium / large）。 */
+  blindHandSize: HandSize;
 }
 
 export type BlindTempoScale = 0.6 | 0.75 | 0.9 | 1 | 1.15;
@@ -178,6 +183,8 @@ export const DEFAULT_SETTINGS: Settings = {
   repertoireScopeV2: true,
   chordTransitionTier: 'learn',
   blindAutoAccompany: false,
+  blindFingeringEngine: 'ergonomic-v3',
+  blindHandSize: 'medium',
 };
 
 function blank(): ProgressState {
@@ -318,7 +325,24 @@ function normalizeSettings(raw: unknown): Settings {
       typeof input.blindAutoAccompany === 'boolean'
         ? input.blindAutoAccompany
         : DEFAULT_SETTINGS.blindAutoAccompany,
+    blindFingeringEngine: normalizeFingeringEngine(input.blindFingeringEngine),
+    blindHandSize: normalizeHandSize(input.blindHandSize),
   };
+}
+
+function normalizeFingeringEngine(raw: unknown): FingeringEngineId {
+  return raw === 'classic-v2' ||
+    raw === 'ergonomic-v3' ||
+    raw === 'ackit-beam' ||
+    raw === 'lumikey-ai'
+    ? raw
+    : DEFAULT_SETTINGS.blindFingeringEngine;
+}
+
+function normalizeHandSize(raw: unknown): HandSize {
+  return raw === 'small' || raw === 'medium' || raw === 'large'
+    ? raw
+    : DEFAULT_SETTINGS.blindHandSize;
 }
 
 const TEMPO_SCALES: readonly BlindTempoScale[] = [0.6, 0.75, 0.9, 1, 1.15];
@@ -448,6 +472,14 @@ export function updateSettings(patch: Partial<Settings>): void {
   state.settings = { ...state.settings, ...patch };
   save();
   emit();
+}
+
+export function setBlindFingeringEngine(engine: FingeringEngineId): void {
+  updateSettings({ blindFingeringEngine: normalizeFingeringEngine(engine) });
+}
+
+export function setBlindHandSize(handSize: HandSize): void {
+  updateSettings({ blindHandSize: normalizeHandSize(handSize) });
 }
 
 const today = (): string => new Date().toISOString().slice(0, 10);
